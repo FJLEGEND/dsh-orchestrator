@@ -72,6 +72,50 @@ async function activated(overrides: Record<string, unknown> = {}, id = 's-goal')
   return { env, session, agent }
 }
 
+/** A session that never selected the virtual route: an ordinary model chat. */
+async function ordinary(overrides: Record<string, unknown> = {}) {
+  const env = await mountRealSessionOrchestrator(overrides)
+  const session = await createSession(env, 's-goal-ordinary')
+  const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+  env.agents.set(session.header.id, agent)
+  return { env, session, agent }
+}
+
+test('an ordinary session (orchestrator never enabled) never asks the goal site', async () => {
+  const { env, agent } = await ordinary({ decisionEnabled: true, decisionGoal: true })
+  let calls = 0
+  arm(env, (async () => { calls += 1; return jsonResponse(GOAL_WANTS) }) as unknown as typeof fetch)
+  try {
+    const decision = await preStep(env, agent, [userMsg('build a big multi-step thing', 'm-ordinary-goal')])
+    assert.equal(calls, 0, 'a normal model turn never pays for a goal verdict')
+    assert.equal(decisionNotices(decision).length, 0, 'and gets no goal hint')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('a goal message presented while closed keeps its id eligible after re-opening', async () => {
+  const { env, session, agent } = await activated({ decisionEnabled: true, decisionGoal: true })
+  let calls = 0
+  arm(env, (async () => { calls += 1; return jsonResponse(GOAL_WANTS) }) as unknown as typeof fetch)
+  try {
+    const cmd = env.commands.get('orchestrator')
+    assert.ok(cmd)
+    await cmd({ agent, rawInput: 'off', signal: new AbortController().signal })
+    const message = userMsg('build a big multi-step thing', 'm-closed-goal-id')
+    const closed = await preStep(env, agent, [message])
+    assert.equal(calls, 0, 'a closed session does not ask')
+    assert.equal(decisionNotices(closed).length, 0)
+    await cmd({ agent, rawInput: 'on', signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    const live = await preStep(env, agent, [message])
+    assert.equal(calls, 1, 'the closed presentation did not burn the message id')
+    assert.equal(decisionNotices(live).length, 1)
+  } finally {
+    await env.dispose()
+  }
+})
+
 /** A pre-step decision, with the messages it enters the step carrying. */
 interface StepDecision {
   kind: string

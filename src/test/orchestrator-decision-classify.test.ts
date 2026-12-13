@@ -109,6 +109,56 @@ async function activated(overrides: Record<string, unknown> = {}) {
   return { env, session, agent }
 }
 
+/**
+ * A mounted session that NEVER selected the virtual route: an ordinary chat
+ * with a real model. The loop is inactive (`state.role === null`) and the model
+ * menu shows a real model, so the decision layer must stay out entirely.
+ */
+async function ordinary(overrides: Record<string, unknown> = {}) {
+  const env = await mountRealSessionOrchestrator(overrides)
+  const session = await createSession(env, 's-decision-ordinary')
+  const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+  env.agents.set(session.header.id, agent)
+  return { env, session, agent }
+}
+
+test('an ordinary session (orchestrator never enabled) is never classified', async () => {
+  const { env, agent } = await ordinary({ decisionEnabled: true, decisionClassify: true })
+  let calls = 0
+  armDecision(env, (async () => { calls += 1; return jsonResponse(CLASSIFY_OK) }) as unknown as typeof fetch)
+  try {
+    const decision = await preStep(env, agent, [userMessage('just chatting', 'm-ordinary')])
+    assert.equal(decision.kind, 'enter')
+    assert.equal(calls, 0, 'a normal model turn never reaches the decision model')
+    assert.equal(decisionNotices(decision).length, 0, 'and gets no classification notice')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('a message presented while closed keeps its id eligible after re-opening', async () => {
+  const { env, session, agent } = await activated({ decisionEnabled: true, decisionClassify: true })
+  let calls = 0
+  armDecision(env, (async () => { calls += 1; return jsonResponse(CLASSIFY_OK) }) as unknown as typeof fetch)
+  try {
+    const cmd = env.commands.get('orchestrator')
+    assert.ok(cmd)
+    await cmd({ agent, rawInput: 'off', signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, null)
+    const message = userMessage('please fix the bug', 'm-closed-id')
+    const closed = await preStep(env, agent, [message])
+    assert.equal(calls, 0, 'a closed session does not classify')
+    assert.equal(decisionNotices(closed).length, 0)
+    await cmd({ agent, rawInput: 'on', signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    const live = await preStep(env, agent, [message])
+    assert.equal(calls, 1, 'the closed presentation did not burn the message id')
+    assert.equal(decisionNotices(live).length, 1)
+  } finally {
+    await env.dispose()
+  }
+})
+
 test('classify off: zero fetch calls and no notice', async () => {
   const { env, agent } = await activated({ decisionEnabled: true, decisionClassify: false })
   let calls = 0

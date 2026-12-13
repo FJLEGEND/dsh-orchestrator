@@ -1125,14 +1125,15 @@ export default class Orchestrator extends Service {
    */
   private async classifyInput(
     session: Session,
+    agent: Agent,
     messages: readonly UserMessage[],
     decision: PreStepDecision,
     signal: AbortSignal,
   ): Promise<PreStepDecision> {
     if (this.config.decisionEnabled.get() !== true || this.config.decisionClassify.get() !== true) return decision
-    // The decision layer belongs to the loop: a session the user closed must
-    // not be billed or shown a classification for an ordinary model turn.
-    if (this.userClosed(session)) return decision
+    // The decision layer belongs to the loop: an ordinary model turn (or a
+    // session the user closed) must not be billed or shown a classification.
+    if (!this.decisionLayerActive(session, agent)) return decision
     // An aborted step will not run, so a verdict bought for it would be spent
     // and thrown away. Check before the dedupe marker so the message stays
     // eligible if the host presents it again with a live signal.
@@ -1245,11 +1246,12 @@ export default class Orchestrator extends Service {
    */
   private async warmGoalHint(
     session: Session,
+    agent: Agent,
     messages: readonly UserMessage[],
     signal: AbortSignal,
   ): Promise<string | undefined> {
     if (this.config.decisionEnabled.get() !== true || this.config.decisionGoal.get() !== true) return undefined
-    if (this.userClosed(session)) return undefined
+    if (!this.decisionLayerActive(session, agent)) return undefined
     if (this.state(session).plan !== null) return undefined
     // An aborted step is a step that will not run: paying for a verdict it can
     // never use is pure spend.
@@ -1349,12 +1351,12 @@ export default class Orchestrator extends Service {
         // Classification runs before atStepStart so the notice is in the
         // decision the step actually enters with. It is advisory: an off,
         // failed, or timed-out call returns the decision untouched.
-        const classified = await this.classifyInput(session, messages, decision, signal)
+        const classified = await this.classifyInput(session, agent, messages, decision, signal)
         // Both hints ride notices, not the system-prompt section: the host
         // assembles the prompt BEFORE `pre-step` runs, so anything written to a
         // WeakMap here could never appear in this step's prompt. A notice is
         // part of the step's own message list, so ordering does not matter.
-        const goalHint = await this.warmGoalHint(session, messages, signal)
+        const goalHint = await this.warmGoalHint(session, agent, messages, signal)
         const hinted = goalHint === undefined ? classified : withNotice(classified, goalHint)
         const nextDecision = this.atStepStart(agent, messages, hinted)
         const withSkills = await this.injectSkills(agent, messages, nextDecision, signal)
@@ -2175,6 +2177,27 @@ export default class Orchestrator extends Service {
     const state = this.state(session)
     const last = state.history[state.history.length - 1]
     return state.role === null && last !== undefined && last.role === null && last.reason === 'off'
+  }
+
+  /**
+   * Whether the decision layer belongs to this session at all.
+   *
+   * The layer is part of the orchestrator loop, not a global service: an
+   * ordinary conversation (the user's currently selected model is a real model,
+   * not the `dsh-orchestrator` virtual route) must never be billed by jev or
+   * shown a classification / goal notice. "On" means the current selection is
+   * the virtual route, or an activation is queued (`/orchestrator on` or the
+   * model-menu toggle). `userClosed` keeps an explicitly closed session quiet
+   * even while the virtual route is still selected.
+   *
+   * This is deliberately a selection-based test, not `state.role !== null`:
+   * the role projection can still be `planner` on the step where the user picks
+   * a real model (the loop closes in `atStepStart`, which runs AFTER the
+   * decision hooks), and the model menu is the user-visible switch.
+   */
+  private decisionLayerActive(session: Session, agent: Agent): boolean {
+    if (this.userClosed(session)) return false
+    return agent.model.current()?.provider === ROUTE || this.pendingActivate.has(session)
   }
 
   /** Append a role transition; counters reset with the event. */
