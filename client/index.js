@@ -3746,15 +3746,17 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 
     /** Stylesheet of the model-menu toggle row (only host alias/radius tokens). */
     const TOGGLE_CSS = `
-.dsh-orc-toggleRow{display:flex;align-items:center;min-height:34px;padding:0 8px;gap:16px;border-radius:var(--dsw-radius-md);font-size:13px;color:var(--dsw-alias-label-primary)}
-.dsh-orc-toggleLabel{flex:1 1 0%;min-width:0;display:inline-flex;align-items:center;gap:6px}
-.dsh-orc-toggleHint{color:var(--dsw-alias-label-secondary);cursor:help}
+[data-model-menu]:has(.dsh-orc-toggleRow){width:fit-content;min-width:min(360px,calc(100vw - 24px))}
+.dsh-orc-toggleRow{display:flex;align-items:center;min-height:34px;padding:0 8px;gap:10px;border-radius:var(--dsw-radius-md);font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dsh-orc-toggleLabel{flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.dsh-orc-toggleText{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-orc-toggleHint{flex:none;color:var(--dsw-alias-label-secondary);cursor:help}
 .dsh-orc-toggleSwitch{position:relative;width:36px;height:20px;border-radius:999px;border:none;background:var(--dsw-alias-fill-secondary);cursor:pointer;padding:0;transition:background .15s ease;flex:none}
 .dsh-orc-toggleSwitch[aria-checked="true"]{background:var(--dsw-alias-brand-primary)}
 .dsh-orc-toggleSwitch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-label-primary-foreground);transition:transform .15s ease}
 .dsh-orc-toggleSwitch[aria-checked="true"]::after{transform:translateX(16px)}
 .dsh-orc-toggleSwitch:disabled{cursor:default;opacity:.5}
-.dsh-orc-toggleCombo{flex:none;max-width:132px;padding:2px 6px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.dsh-orc-toggleCombo{flex:0 1 auto;min-width:0;max-width:176px;padding:2px 6px;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:inherit;font:inherit;font-size:12px;cursor:pointer}
 .dsh-orc-toggleCombo:disabled{cursor:default;opacity:.5}
 @media (prefers-reduced-motion:reduce){.dsh-orc-toggleSwitch,.dsh-orc-toggleSwitch::after{transition:none}}
 `
@@ -4445,7 +4447,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         } finally { setBusy(false) }
       }
       return h('div', { className: 'dsh-orc-toggleRow', role: 'group', 'data-checked': checked ? '1' : '0' },
-        h('span', { className: 'dsh-orc-toggleLabel' }, t('toggle.label'),
+        h('span', { className: 'dsh-orc-toggleLabel' },
+          h('span', { className: 'dsh-orc-toggleText' }, t('toggle.label')),
           h('span', { className: 'dsh-orc-toggleHint', title: t('toggle.description') }, 'ⓘ')),
         control,
         h('select', {

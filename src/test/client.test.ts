@@ -1058,6 +1058,23 @@ describe('model-menu toggle', () => {
     assert.equal(failures.length, 1)
     assert.ok(failures[0]?.includes('toggle.failed'))
   })
+
+  it('TOGGLE_CSS widens [data-model-menu] when the toggle row is mounted and prevents label wrapping or combo clipping', async () => {
+    const css = __test.TOGGLE_CSS
+    assert.match(css, /\[data-model-menu\]:has\(\.dsh-orc-toggleRow\)\{[^}]*width:fit-content[^}]*min-width:min\(360px,calc\(100vw - 24px\)\)/)
+    assert.match(css, /\.dsh-orc-toggleLabel\{[^}]*flex:1 1 auto[^}]*min-width:0[^}]*white-space:nowrap/)
+    assert.match(css, /\.dsh-orc-toggleText\{[^}]*min-width:0[^}]*overflow:hidden[^}]*text-overflow:ellipsis[^}]*white-space:nowrap/)
+    assert.match(css, /\.dsh-orc-toggleHint\{[^}]*flex:none/)
+    assert.match(css, /\.dsh-orc-toggleCombo\{[^}]*flex:0 1 auto[^}]*min-width:0[^}]*max-width:176px/)
+
+    const { element } = await renderToggle(
+      { modelSelection: { next: { provider: 'p', model: 'm' } }, orchestrator: null },
+      { session: { id: 'layout-s1', running: false } },
+    )
+    assert.equal(propsOf(element, 'dsh-orc-toggleLabel').length, 1)
+    assert.equal(propsOf(element, 'dsh-orc-toggleText').length, 1)
+    assert.equal(propsOf(element, 'dsh-orc-toggleHint').length, 1)
+  })
 })
 
 describe('named combination editing in the config page and model-menu select', () => {
