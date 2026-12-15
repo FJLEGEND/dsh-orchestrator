@@ -1572,7 +1572,7 @@ describe('transcript phase cards timeline', () => {
     assert.equal(fDef.match(sealEv), null)
   })
 
-  it('a direct done record closes the planner without its replies and opens a direct Final card', () => {
+  it('a direct done record closes the planner keeping its replies and opens a direct Final card', () => {
     const pDef = __test.plannerTimelineDefinition
     const fDef = __test.finalTimelineDefinition
     const openEv = roleEvent({
@@ -1601,9 +1601,14 @@ describe('transcript phase cards timeline', () => {
     assert.equal(closed.closed, true)
     assert.equal(closed.closedDirect, true)
     assert.equal(closed.closedReason, 'done')
-    assert.deepEqual((closed.closedCard as { replies: unknown[] }).replies, [], 'the final card owns the reply text')
-    // Zero tool use: the planner row disappears and only the final card remains
-    assert.equal(pDef.buildViewNode({ key: 'k', id: '10', state: closed, matches: [{ location: { kind: 'turn', turn: 1 } }] }), null)
+    // The replies stay on the card (TUI keeps the previews); the final card
+    // repeats only the last one as its summary, and the display-level dropLast
+    // hides that duplicate on the planner card.
+    assert.deepEqual((closed.closedCard as { replies: { seq: number, text: string }[] }).replies, [{ seq: 12, text: 'Just run `pnpm test`.' }])
+    // The row stays because the STATE carries replies (hasPhaseWork is true,
+    // same shell TUI renders); nothing of the last reply shows on the card —
+    // display-level dropLast hands that text to the final card's summary.
+    assert.ok(pDef.buildViewNode({ key: 'k', id: '10', state: closed, matches: [{ location: { kind: 'turn', turn: 1 } }] }), 'the planner row survives: state carries replies, TUI keeps the same shell')
 
     const finalState = fDef.start({}, { id: '18', role: 'start', event: directEv, location: { kind: 'turn', turn: 1 } })
     assert.equal(finalState.direct, true)
@@ -1612,14 +1617,15 @@ describe('transcript phase cards timeline', () => {
     assert.equal(node.kind, 'orchestrator-final')
     assert.equal(node.anchorSeq, 18)
 
-    // With tool use before the direct answer the planner row stays, minus the replies
-    const tooled = pDef.update({ state: opened }, {
-      id: '10',
-      role: 'end',
-      event: roleEvent({ ...directEv, data: { ...directEv.data, phase: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 0 } } }),
-      location: { kind: 'turn', turn: 1 },
-    })!
-    assert.ok(pDef.buildViewNode({ key: 'k2', id: '10', state: tooled, matches: [{ location: { kind: 'turn', turn: 1 } }] }))
+    // A direct answer with no work at all still leaves no phantom planner row.
+    const empty = pDef.update({ state: opened }, { id: '10', role: 'end', event: roleEvent({
+      ...directEv,
+      data: {
+        ...directEv.data, phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 0 }, phaseSteps: 0,
+        closedCard: { ...plannerCardSnapshot({ openSeq: 10, latestTool: null, asks: [] }), replies: [] },
+      },
+    }), location: { kind: 'turn', turn: 1 } })!
+    assert.equal(pDef.buildViewNode({ key: 'k3', id: '10', state: empty, matches: [{ location: { kind: 'turn', turn: 1 } }] }), null)
 
     // A planned done keeps its replies on the planner card (review text)
     const planned = pDef.update({ state: opened }, { id: '10', role: 'end', event: roleEvent({
@@ -1903,16 +1909,16 @@ describe('the dock displays whole-session state and phase cards live in the tran
 
   const tWithParams: Translate = (key, params) => key + JSON.stringify(params ?? {})
 
-  // A PLANNED planner phase in review (plan !== ''), NOT a plan-less direct
-  // answer: its replies stay click-to-expand "LLM reply" lines. Plan-less
-  // planner phases render the answer expanded — see the
-  // "answer card & role split" describe below.
-  it('Planner phase card shows latest tool (1 line), ask_user_question Q->A, and click-to-expand Markdown replies', () => {
+  // A PLANNED planner phase sealed by review (plan !== '', closedReason
+  // 'review'), NOT a plan-less direct answer: its last reply auto-expands as
+  // full Markdown (TUI expandLast). Plan-less planner phases render the answer
+  // expanded — see the "answer card & role split" describe below.
+  it('Planner phase card shows latest tool (1 line), ask_user_question Q->A, and the sealed last reply fully expanded', () => {
     resetFakeState()
     const plannerClosed = {
       seq: 10, time: 1_700_000_000_000, closeTime: 1_700_000_005_000,
       role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
-      plan: '# P', model: 'glm-5.4', closed: true, closedReason: 'done',
+      plan: '# P', model: 'glm-5.4', closed: true, closedReason: 'review',
       closedCard: {
         openSeq: 10, role: 'planner', startedAt: 1_700_000_000_000,
         latestTool: { callId: 'c2', name: 'grep', content: 'src/projection.ts', status: 'done' },
@@ -1923,28 +1929,20 @@ describe('the dock displays whole-session state and phase cards live in the tran
       phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 },
       phaseSteps: 0,
     }
-    const render = () => renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: plannerClosed } }))
-    const collapsed = render()
-    const collapsedClasses = classNamesOf(collapsed)
-    const collapsedTexts = textsOf(collapsed)
+    const el = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: plannerClosed } }))
+    const classes = classNamesOf(el)
+    const texts = textsOf(el)
 
-    assert.ok(collapsedClasses.includes('dsh-orc-tool'))
-    assert.ok(collapsedTexts.includes('grep'))
-    assert.ok(collapsedTexts.includes('Target scope?'))
-    assert.ok(collapsedTexts.includes('Phase cards'))
-    assert.equal(collapsedClasses.includes('dsh-orc-todoBox'), false)
-    assert.equal(collapsedClasses.includes('dsh-orc-replyBody'), false, 'reply starts collapsed to 1 line')
-    assert.equal(collapsedTexts.some(text => text.startsWith('cardSteps')), false, 'planner has no step metric')
-
-    const btn = propsOf(collapsed, 'dsh-orc-replyBtn')[0]
-    assert.equal(btn?.['aria-expanded'], 'false')
-    ;(btn?.onClick as () => void)()
-
-    const expanded = render()
-    const expandedClasses = classNamesOf(expanded)
-    assert.equal(propsOf(expanded, 'dsh-orc-replyBtn')[0]?.['aria-expanded'], 'true')
-    assert.ok(expandedClasses.includes('dsh-orc-replyBody'), 'clicking 1-line reply expands full Markdown body')
-    assert.ok(textsOf(expanded).includes('## Findings\n\nChecked `src/projection.ts`.'))
+    assert.ok(classes.includes('dsh-orc-tool'))
+    assert.ok(texts.includes('grep'))
+    assert.ok(texts.includes('Target scope?'))
+    assert.ok(texts.includes('Phase cards'))
+    assert.equal(classes.includes('dsh-orc-todoBox'), false)
+    assert.equal(texts.some(text => text.startsWith('cardSteps')), false, 'planner has no step metric')
+    assert.ok(classes.includes('dsh-orc-replyBody'), 'the sealed last reply is auto-expanded (TUI expandLast)')
+    assert.ok(texts.includes('## Findings\n\nChecked `src/projection.ts`.'), 'full Markdown visible without any click')
+    assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'single reply needs no click-to-expand button')
+    assert.equal(propsOf(el, 'dsh-orc-reply').filter(p => p['data-auto'] === '1').length, 1, 'auto-expanded row is marked')
   })
 
   it('Executor phase card shows live Todo checklist, latest tool, replies, and closed failure metrics', () => {
@@ -2224,13 +2222,13 @@ describe('the dock displays whole-session state and phase cards live in the tran
       walk(node)
       return found.join('')
     }
-    // Hook slot order in OrchestratorPhaseCard: openReplies(0), showAllReplies(1),
-    // showReport(2), catalog(3), thinkText(4), thinkOpen(5). The mirror effect
+    // Hook slot order in OrchestratorPhaseCard: openReplies(0), showReport(1),
+    // catalog(2), thinkText(3), thinkOpen(4). The mirror effect
     // only runs against a real transcript, so seed the slots to exercise the
     // rendering itself.
     const seedThink = (text: string, open: boolean) => {
-      currentFakeState[4] = text
-      currentFakeState[5] = open
+      currentFakeState[3] = text
+      currentFakeState[4] = open
     }
 
     // Planner, live, collapsed: one row, aria-expanded=false.
@@ -2301,19 +2299,19 @@ describe('the dock displays whole-session state and phase cards live in the tran
     assert.equal(classNamesOf(closedEl).includes('dsh-orc-actSpark'), false, 'no animation on a closed card')
   })
 
-  it('collapses phase card LLM replies to the latest 2 by default and expands/collapses on click', () => {
+  it('sealed phase card shows every reply: earlier ones as one-line previews (click to expand) and the last one fully expanded', () => {
     resetFakeState()
     const manyReplies = [
       { seq: 11, text: 'Reply #1' },
-      { seq: 12, text: 'Reply #2' },
+      { seq: 12, text: 'Reply #2 with **markdown** markup' },
       { seq: 13, text: 'Reply #3' },
       { seq: 14, text: 'Reply #4' },
-      { seq: 15, text: 'Reply #5' },
+      { seq: 15, text: '## Reply #5\n\nFull **conclusion** paragraph.' },
     ]
     const cardData = {
       seq: 10, time: 1_700_000_000_000, closeTime: 1_700_000_005_000,
-      // A planned PLANNER card in review: the owner of the legacy
-      // click-to-expand reply rows (the executor card reports collapsed).
+      // A planned PLANNER card sealed by review: the owner of the preview
+      // reply rows (the executor card reports, the answer card expands all).
       role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
       plan: '# P', model: 'glm-5.3', closed: true, closedReason: 'review',
       closedCard: {
@@ -2326,24 +2324,47 @@ describe('the dock displays whole-session state and phase cards live in the tran
     }
     const render = () => renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: cardData } }))
 
-    const collapsed = render()
-    assert.equal(propsOf(collapsed, 'dsh-orc-replyBtn').length, 2, 'only latest 2 replies are visible initially')
-    assert.equal(textsOf(collapsed).includes('Reply #3'), false)
-    assert.ok(textsOf(collapsed).includes('Reply #4'))
-    assert.ok(textsOf(collapsed).includes('Reply #5'))
-    const toggle = propsOf(collapsed, 'dsh-orc-repliesToggle')[0]
-    assert.equal(toggle?.['aria-expanded'], 'false')
-    assert.ok(textsOf(collapsed).some(text => text.includes('"hidden":"3"') && text.includes('"total":"5"')))
+    const sealed = render()
+    // No "latest 2" limit anymore: all five replies render.
+    assert.equal(propsOf(sealed, 'dsh-orc-reply').length, 5, 'every reply renders (no RECENT_REPLIES_LIMIT folding)')
+    assert.equal(propsOf(sealed, 'dsh-orc-repliesToggle').length, 0, 'the fold toggle is gone')
+    // Earlier replies are one-line previews behind the click-to-expand button;
+    // markdown markup is stripped from the preview line.
+    const previewButtons = propsOf(sealed, 'dsh-orc-replyBtn')
+    assert.equal(previewButtons.length, 4, 'the first four replies stay preview rows')
+    assert.equal(previewButtons.every(p => p['aria-expanded'] === 'false'), true)
+    assert.ok(textsOf(sealed).includes('Reply #2 with markdown markup'), 'preview strips markdown markup')
+    assert.equal(textsOf(sealed).includes('Reply #2 with **markdown** markup'), false, 'raw markup never shows on a preview line')
+    // The last reply auto-expands as full Markdown without any click.
+    assert.ok(textsOf(sealed).includes('## Reply #5\n\nFull **conclusion** paragraph.'), 'last reply fully expanded by default')
+    assert.equal(textsOf(sealed).filter(text => text.startsWith('replyLabel')).length, 5, 'one label per reply row')
 
-    ;(toggle?.onClick as () => void)()
-    const expanded = render()
-    assert.equal(propsOf(expanded, 'dsh-orc-replyBtn').length, 5, 'clicking toggle shows all 5 replies')
-    assert.equal(propsOf(expanded, 'dsh-orc-repliesToggle')[0]?.['aria-expanded'], 'true')
-    assert.ok(textsOf(expanded).includes('Reply #1'))
+    // Clicking an earlier preview still expands it.
+    ;(previewButtons[0]?.onClick as () => void)()
+    const clicked = render()
+    assert.equal(propsOf(clicked, 'dsh-orc-replyBtn')[0]?.['aria-expanded'], 'true')
+    assert.ok(classNamesOf(clicked).includes('dsh-orc-replyBody'), 'clicking a preview row expands its full body')
+    assert.ok(textsOf(clicked).includes('Reply #1'))
 
-    ;(propsOf(expanded, 'dsh-orc-repliesToggle')[0]?.onClick as () => void)()
-    const reCollapsed = render()
-    assert.equal(propsOf(reCollapsed, 'dsh-orc-replyBtn').length, 2, 'clicking toggle again folds back to latest 2')
+    // A LIVE card keeps every reply as a plain preview row, none auto-expanded.
+    resetFakeState()
+    const liveEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { ...cardData, closed: false, closeTime: null, closedReason: '', closedCard: null } },
+      useProjection: () => ({ activeCard: cardData.closedCard }),
+    }))
+    assert.equal(propsOf(liveEl, 'dsh-orc-replyBtn').length, 5, 'live card renders all replies as preview rows')
+    assert.equal(textsOf(liveEl).includes('## Reply #5\n\nFull **conclusion** paragraph.'), false, 'no auto-expanded markdown on a live card')
+
+    // A planner card sealed by `done` drops its LAST reply (the final card owns
+    // that text as its summary) and expands nothing: survivors are previews.
+    resetFakeState()
+    const doneEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams, node: { data: { ...cardData, closedReason: 'done' } },
+    }))
+    assert.equal(textsOf(doneEl).includes('## Reply #5\n\nFull **conclusion** paragraph.'), false, 'last reply dropped on a done-sealed planner card')
+    assert.equal(propsOf(doneEl, 'dsh-orc-reply').length, 4, 'earlier replies survive as context previews')
+    assert.equal(propsOf(doneEl, 'dsh-orc-replyBtn').length, 4)
   })
 
   it('FinalReplyCard renders Markdown via host MarkdownText when available and falls back safely in Node tests', () => {
@@ -2442,9 +2463,81 @@ describe('the dock displays whole-session state and phase cards live in the tran
       assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'no reply button while the answer streams either')
     })
 
-    it('(c) executor card: replies live in a collapsed internal-report block, never labelled as LLM/answer', () => {
+    it('(b2) plan-less planner sealed by done: dropLast applies to the answer branch too — earlier replies render, the last is hidden', () => {
+      resetFakeState()
+      const earlier = '先看了一下日志。'
+      const conclusion = '## 结论\n\n直接回答的末段，由终卡 summary 呈现。'
+      const el = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 30, time: 1_700_000_010_000, closeTime: 1_700_000_015_000,
+            role: 'planner', prev: 'off', reason: 'user', reviewRound: 0,
+            plan: '', model: 'glm-5.4', closed: true, closedReason: 'done',
+            closedCard: {
+              openSeq: 30, role: 'planner', startedAt: 1_700_000_010_000,
+              latestTool: null, asks: [], todos: [],
+              replies: [
+                { seq: 31, text: earlier },
+                { seq: 33, text: '中间过程记录。' },
+                { seq: 35, text: conclusion },
+              ],
+            },
+            phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 2 },
+            phaseSteps: 0,
+          },
+        },
+      }))
+      const texts = textsOf(el)
+      const answerBlocks = propsOf(el, 'dsh-orc-finalBody').filter(p => p['data-kind'] === 'answer')
+      assert.equal(answerBlocks.length, 2, 'the first n-1 replies render as answer blocks')
+      assert.ok(texts.includes(earlier), 'earlier answer replies stay visible')
+      assert.equal(texts.some(text => text.includes('直接回答的末段')), false, 'the last reply is dropped (the final card owns it as its summary)')
+    })
+
+    it('(c) executor card: internal report expanded by default with the last reply in full, never labelled as LLM/answer', () => {
       resetFakeState()
       const el = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 42, time: 1_700_000_010_000, closeTime: 1_700_000_020_000,
+            role: 'executor', prev: 'planner', reason: 'handoff', reviewRound: 1,
+            plan: '# P', model: 'cheap · low', closed: true, closedReason: 'review',
+            closedCard: {
+              openSeq: 42, role: 'executor', startedAt: 1_700_000_010_000,
+              latestTool: null, asks: [], todos: [],
+              replies: [
+                { seq: 46, text: '步骤 1：构建通过。' },
+                { seq: 48, text: '报告：构建通过，测试全绿。' },
+              ],
+            },
+            phase: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 1 },
+            phaseSteps: 4,
+          },
+        },
+      }))
+      const texts = textsOf(el)
+      assert.ok(texts.some(text => text.startsWith('internalReportLabel')), 'the block is labelled as an internal report')
+      const reportBtn = propsOf(el, 'dsh-orc-reportBtn')[0]
+      assert.ok(reportBtn, 'the internal report has its own toggle button')
+      assert.equal(reportBtn?.['aria-expanded'], 'true', 'the internal report starts EXPANDED (TUI parity)')
+      assert.ok(classNamesOf(el).includes('dsh-orc-reportBody'), 'the report body renders without any click')
+      // Exactly ONE preview row (the earlier reply): if the last reply were
+      // also rendered as a preview alongside its expanded body, the count
+      // would be 2 and the text would appear twice — this pairing proves the
+      // last reply renders once, expanded only.
+      assert.equal(propsOf(el, 'dsh-orc-reportPreview').length, 1, 'the earlier reply is the single preview row; the last is never double-rendered')
+      assert.ok(texts.includes('报告：构建通过，测试全绿。'), 'the sealed last reply is fully expanded by default')
+      assert.ok(texts.includes('步骤 1：构建通过。'), 'earlier replies still show as preview lines')
+      assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'executor previews carry no click-to-expand buttons')
+      assert.equal(texts.some(text => text.startsWith('replyLabel')), false, 'no "LLM 回复" label on the executor card')
+      assert.equal(texts.some(text => text.startsWith('answerLabel')), false, 'no answer label on the executor card')
+
+      // The toggle still collapses the report on demand (slot 1 = showReport).
+      resetFakeState()
+      currentFakeState[1] = false
+      const foldedEl = renderWithState(() => __test.OrchestratorPhaseCard({
         t: tWithParams,
         node: {
           data: {
@@ -2461,17 +2554,11 @@ describe('the dock displays whole-session state and phase cards live in the tran
           },
         },
       }))
-      const texts = textsOf(el)
-      assert.ok(texts.some(text => text.startsWith('internalReportLabel')), 'the block is labelled as an internal report')
-      const reportBtn = propsOf(el, 'dsh-orc-reportBtn')[0]
-      assert.ok(reportBtn, 'the internal report has its own toggle button')
-      assert.equal(reportBtn?.['aria-expanded'], 'false', 'the internal report starts collapsed')
-      assert.ok(classNamesOf(el).includes('dsh-orc-internalReport'), 'the internal report carries its own block class')
-      assert.equal(texts.some(text => text.startsWith('replyLabel')), false, 'no "LLM 回复" label on the executor card')
-      assert.equal(texts.some(text => text.startsWith('answerLabel')), false, 'no answer label on the executor card')
+      assert.equal(propsOf(foldedEl, 'dsh-orc-reportBtn')[0]?.['aria-expanded'], 'false', 'collapsing hides the report body')
+      assert.equal(classNamesOf(foldedEl).includes('dsh-orc-reportBody'), false)
     })
 
-    it('(d) review-state planner (review/progress/tool-failures or closed as such) keeps the old collapsed LLM-reply lines', () => {
+    it('(d) review-state planner (review/progress/tool-failures or closed as such): last reply auto-expanded, no click needed', () => {
       resetFakeState()
       const el = renderWithState(() => __test.OrchestratorPhaseCard({
         t: tWithParams,
@@ -2492,8 +2579,9 @@ describe('the dock displays whole-session state and phase cards live in the tran
       }))
       const texts = textsOf(el)
       assert.ok(texts.some(text => text.startsWith('replyLabel')), 'review-state planner keeps the LLM-reply label')
-      assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 1, 'replies stay behind the click-to-expand button')
-      assert.equal(propsOf(el, 'dsh-orc-replyBtn')[0]?.['aria-expanded'], 'false', 'and start collapsed')
+      assert.ok(texts.includes('复核完成：步骤全部通过。'), 'the reply is fully visible without any click (TUI expandLast)')
+      assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'a single sealed reply needs no click-to-expand button')
+      assert.ok(classNamesOf(el).includes('dsh-orc-replyBody'))
       assert.equal(texts.some(text => text.startsWith('answerLabel')), false, 'not labelled as an answer')
       assert.equal(texts.some(text => text.startsWith('internalReportLabel')), false, 'planner is never an internal report')
     })
@@ -2518,6 +2606,96 @@ describe('the dock displays whole-session state and phase cards live in the tran
       assert.ok(classNamesOf(el).includes('dsh-orc-finalBody'))
       assert.ok(textsOf(el).some(text => text.startsWith('badgeFinal')))
       assert.equal(textsOf(el).some(text => text.startsWith('answerLabel')), false)
+    })
+
+    it('(g) empty final summary is backfilled from the just-sealed planner card, whose display then drops that reply', () => {
+      resetFakeState()
+      const doneRecord = (summary: unknown) => ({
+        type: __test.ROLE_RECORD,
+        seq: 75,
+        time: 1_700_000_050_000,
+        data: {
+          role: 'planner', prev: 'planner', reason: 'done', reviewRound: 1, plan: '# P',
+          notes: null, selection: { model: 'strong' },
+          ...(summary === undefined ? {} : { summary }),
+          closedCard: {
+            openSeq: 60, role: 'planner', startedAt: 1_700_000_030_000,
+            latestTool: null, asks: [], todos: [],
+            replies: [
+              { seq: 63, text: '复核进行中。' },
+              { seq: 68, text: '## 结论\n\n全部通过，可以合入。' },
+            ],
+          },
+        },
+      })
+      const fDef = __test.finalTimelineDefinition
+      assert.deepEqual(fDef.match(doneRecord('x')), { id: '75', role: 'start' })
+
+      // No summary on the record: backfill from the sealed card's LAST reply.
+      const backfilled = fDef.start({}, { id: '75', role: 'start', event: doneRecord(undefined), location: { kind: 'turn', turn: 1 } })
+      assert.equal(backfilled.summary, '## 结论\n\n全部通过，可以合入。')
+
+      // A present summary wins untouched; blank string counts as empty.
+      assert.equal(fDef.start({}, { id: '75', role: 'start', event: doneRecord('自带总结'), location: { kind: 'turn', turn: 1 } }).summary, '自带总结')
+      assert.equal(fDef.start({}, { id: '75', role: 'start', event: doneRecord('  '), location: { kind: 'turn', turn: 1 } }).summary, '## 结论\n\n全部通过，可以合入。')
+      // No sealed card / no replies: summary stays empty (FinalReplyCard falls back).
+      const noCard = fDef.start({}, {
+        id: '75', role: 'start',
+        event: { type: __test.ROLE_RECORD, seq: 75, time: 1, data: { role: 'planner', reason: 'done', closedCard: null } },
+        location: { kind: 'turn', turn: 1 },
+      })
+      assert.equal(noCard.summary, '')
+
+      // Display pairing: the final card shows the backfilled text exactly once,
+      // and the done-sealed planner card drops it from its own replies.
+      resetFakeState()
+      const finalEl = renderWithState(() => __test.FinalReplyCard({ t: tWithParams, node: { data: backfilled } }))
+      const finalOccurrences = textsOf(finalEl).filter(text => text.includes('全部通过，可以合入。')).length
+      assert.ok(finalOccurrences >= 1, 'the final card shows the backfilled conclusion')
+
+      resetFakeState()
+      const plannerEl = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 60, time: 1_700_000_030_000, closeTime: 1_700_000_050_000,
+            role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
+            plan: '# P', model: 'glm-5.4', closed: true, closedReason: 'done',
+            closedCard: doneRecord(undefined).data.closedCard,
+            phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 },
+            phaseSteps: 0,
+          },
+        },
+      }))
+      const plannerTexts = textsOf(plannerEl)
+      assert.equal(plannerTexts.some(text => text.includes('全部通过，可以合入。')), false, 'the dropped reply never repeats on the planner card')
+      assert.ok(plannerTexts.includes('复核进行中。'), 'earlier replies survive as context previews')
+    })
+
+    it('(h) planner with only reasoning blocks and a tool call but no reply text renders without replies and without crashing', () => {
+      resetFakeState()
+      const el = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 20, time: 1_700_000_010_000, closeTime: 1_700_000_015_000,
+            role: 'planner', prev: 'off', reason: 'user', reviewRound: 0,
+            plan: '# P', model: 'glm-5.4', closed: true, closedReason: 'handoff',
+            closedCard: {
+              openSeq: 20, role: 'planner', startedAt: 1_700_000_010_000,
+              latestTool: { callId: 't9', name: 'read', content: 'src/index.ts', status: 'done' },
+              asks: [], todos: [],
+              replies: [],
+            },
+            phase: { toolCalls: 4, toolFailures: 0, reasoningBlocks: 3 },
+            phaseSteps: 0,
+          },
+        },
+      }))
+      assert.equal(propsOf(el, 'dsh-orc-reply').length, 0, 'no reply rows without reply text')
+      assert.equal(propsOf(el, 'dsh-orc-replies').length, 0, 'no reply region at all')
+      assert.ok(classNamesOf(el).includes('dsh-orc-card'), 'the card itself still renders')
+      assert.ok(textsOf(el).includes('read'), 'the tool row keeps rendering')
     })
   })
 

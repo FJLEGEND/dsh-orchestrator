@@ -245,10 +245,6 @@ window.__ModuleLoader__.load({
         replyLabel: 'LLM 回复',
         replyExpand: '点击展开',
         replyCollapse: '收起',
-        repliesCollapsedTitle: '已折叠较早 {hidden} 条 LLM 回复（共 {total} 条）',
-        repliesAllTitle: '全部 {total} 条 LLM 回复',
-        repliesExpandAll: '展开全部',
-        repliesCollapseRecent: '仅显示最近 {count} 条',
         cardCopy: '复制',
         cardCopied: '已复制',
         cardCopyFailed: '复制失败',
@@ -497,10 +493,6 @@ window.__ModuleLoader__.load({
         replyLabel: 'LLM reply',
         replyExpand: 'Expand',
         replyCollapse: 'Collapse',
-        repliesCollapsedTitle: '{hidden} earlier LLM replies collapsed ({total} total)',
-        repliesAllTitle: 'All {total} LLM replies',
-        repliesExpandAll: 'Show all',
-        repliesCollapseRecent: 'Latest {count} only',
         cardCopy: 'Copy',
         cardCopied: 'Copied',
         cardCopyFailed: 'Copy failed',
@@ -2739,6 +2731,34 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Reply-text budget shared with the host projection (REPLY_MAX_CHARS):
+     * applied defensively to a backfilled final summary, mirroring the TUI's
+     * `capReplyText` at orchestrator-state level.
+     */
+    const REPLY_MAX_CHARS = 4000
+    function capReplyText(raw) {
+      const trimmed = typeof raw === 'string' ? raw.trim() : ''
+      if (trimmed.length <= REPLY_MAX_CHARS) return trimmed
+      return `${trimmed.slice(0, REPLY_MAX_CHARS - 1)}…`
+    }
+
+    /**
+     * The final card owns the closing summary. A `done` record often carries
+     * none (the plugin's summary comes from the last step's text), so — exactly
+     * like the TUI — an empty summary is backfilled from the just-sealed card's
+     * last reply; without this the turn's conclusion would be visible nowhere,
+     * because the planner card drops that same reply from its own display
+     * (dropLast below) to avoid showing the paragraph twice.
+     */
+    function finalSummaryOf(data) {
+      const summary = typeof data.summary === 'string' ? data.summary : ''
+      if (summary.trim() !== '') return summary
+      const sealed = cardOf(data.closedCard)
+      const last = sealed !== null && sealed.replies.length > 0 ? sealed.replies[sealed.replies.length - 1] : null
+      return last !== null ? capReplyText(last.text) : summary
+    }
+
     function selectionModelOf(data) {
       const selection = data && data.selection !== null && typeof data.selection === 'object' ? data.selection : {}
       return typeof selection.model === 'string' && selection.model !== ''
@@ -2888,15 +2908,7 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    /**
-     * Build a timeline definition for one phase card role (`planner` or `executor`).
-     * Each phase opens at `ROLE_RECORD` (`data.role === phaseRole`) and closes
-     * in place when a subsequent `ROLE_RECORD` (carrying `closedCard`) or
-     * direct-answer `PHASE_RECORD` freezes it. A `direct` `'done'` record
-     * (planner answered without a plan) also closes it, but hands its replies
-     * to the final card. `groupTree: 'turn'` keeps every card outside the
-     * Turn's folded process disclosure.
-     */
+    /** Tool / ask / todo / reply activity of a closed card: what still deserves its own row. */
     function hasPhaseWork(data) {
       const card = cardOf(data && data.closedCard)
       if (card && (card.latestTool !== null || card.asks.length > 0 || card.todos.length > 0 || card.replies.length > 0)) return true
@@ -2906,14 +2918,17 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    /** Tool / ask / todo activity of a closed card: what still deserves its own row once the replies moved to the final card. */
-    function hasToolWork(data) {
-      const card = cardOf(data && data.closedCard)
-      if (card && (card.latestTool !== null || card.asks.length > 0 || card.todos.length > 0)) return true
-      const phase = phaseOf(data)
-      return phase !== null && (phase.toolCalls > 0 || phase.toolFailures > 0)
-    }
-
+    /**
+     * Build a timeline definition for one phase card role (`planner` or `executor`).
+     * Each phase opens at `ROLE_RECORD` (`data.role === phaseRole`) and closes
+     * in place when a subsequent `ROLE_RECORD` (carrying `closedCard`) or
+     * direct-answer `PHASE_RECORD` freezes it. A `direct` `'done'` record
+     * (planner answered without a plan) also closes it; the replies stay on the
+     * card as previews and the final card repeats only the last one as its
+     * summary — the display-level `dropLast` below removes that duplicate.
+     * `groupTree: 'turn'` keeps every card outside the Turn's folded process
+     * disclosure.
+     */
     function makePhaseTimelineDefinition(phaseRole, kind) {
       return {
         kind,
@@ -2970,7 +2985,9 @@ window.__ModuleLoader__.load({
           const data = match.event.data || {}
           const closedCard = cardOf(data.closedCard) ?? null
           if (data.direct === true) {
-            // Direct answer: the final card that follows carries the reply in full.
+            // Direct answer: the replies stay on the card as previews (TUI keeps
+            // them); the final card that follows repeats only the LAST one as its
+            // summary, and the display-level dropLast hides that duplicate here.
             return {
               ...context.state,
               closed: true,
@@ -2978,7 +2995,7 @@ window.__ModuleLoader__.load({
               closeSeq: Number(match.event.seq),
               closedReason: typeof data.reason === 'string' ? data.reason : '',
               closedDirect: true,
-              closedCard: closedCard === null ? context.state.closedCard : { ...closedCard, replies: [] },
+              closedCard: closedCard ?? context.state.closedCard,
               phase: phaseOf(data) ?? context.state.phase,
               phaseSteps: Number.isInteger(data.phaseSteps) && data.phaseSteps >= 0 ? data.phaseSteps : context.state.phaseSteps,
             }
@@ -3007,9 +3024,11 @@ window.__ModuleLoader__.load({
         buildViewNode(context) {
           const state = context.state
           if (state === undefined) return null
-          // A direct answer only leaves a row when the planner actually used tools;
-          // otherwise the final card alone is the reply.
-          if (state.closed === true && state.closedDirect === true && !hasToolWork(state)) return null
+          // A direct answer leaves its own row whenever the phase did any work
+          // at all (tools / asks / todos / replies — TUI keeps the reply
+          // previews); a truly empty one stays hidden so the final card alone
+          // is the reply.
+          if (state.closed === true && state.closedDirect === true && !hasPhaseWork(state)) return null
           // Empty toggle-on/user-reset/off phases with zero agent activity should not leave phantom cards.
           if (state.closed === true
             && state.closedReason !== 'handoff'
@@ -3068,7 +3087,9 @@ window.__ModuleLoader__.load({
           reviewRound: Number.isInteger(data.reviewRound) ? data.reviewRound : 0,
           model: selectionModelOf(data),
           provider: selectionProviderOf(data),
-          summary: typeof data.summary === 'string' ? data.summary : '',
+          // Backfilled from the just-sealed card's last reply when the record
+          // carries no summary (see finalSummaryOf).
+          summary: finalSummaryOf(data),
           phase: phaseOf(data),
           phaseSteps: Number.isInteger(data.phaseSteps) && data.phaseSteps >= 0 ? data.phaseSteps : null,
         }
@@ -3189,15 +3210,19 @@ window.__ModuleLoader__.load({
       return data.role !== 'executor' && data.plan === ''
     }
 
-    const RECENT_REPLIES_LIMIT = 2
-
-    /** Transcript card for one Planner or Executor phase (tool latest, ask/todo, clickable 1-line replies). */
+    /**
+     * Transcript card for one Planner or Executor phase (tool latest, ask/todo,
+     * replies). Reply display follows the TUI rules: every reply is shown —
+     * earlier ones as one-line previews (click to expand), and on a SEALED card
+     * the last one auto-expands as full Markdown. A planner card closed by
+     * `done` drops its last reply: the final card shows that same text as its
+     * summary, so expanding it twice would duplicate a whole paragraph.
+     */
     function OrchestratorPhaseCard(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const liveView = typeof props.useProjection === 'function' ? props.useProjection('orchestrator') : undefined
       const [openReplies, setOpenReplies] = useState({})
-      const [showAllReplies, setShowAllReplies] = useState(false)
-      const [showReport, setShowReport] = useState(false)
+      const [showReport, setShowReport] = useState(true)
       // Last rendered live counter values, so a changed number can flash once.
       const lastActivity = useRef({ think: 0, tool: 0 })
       // Same catalog as the settings picker; the model name is resolved at
@@ -3279,11 +3304,27 @@ window.__ModuleLoader__.load({
       const copyData = card ? { replies } : {}
       const isAnswer = isAnswerPhase(data)
       const isExecutor = role === 'executor'
-      const hasMoreReplies = replies.length > RECENT_REPLIES_LIMIT
-      const visibleReplies = hasMoreReplies && !showAllReplies
-        ? replies.slice(-RECENT_REPLIES_LIMIT)
-        : replies
-      const hiddenRepliesCount = replies.length - visibleReplies.length
+      // TUI-aligned reply display (orchestrator-cards.ts expandLast/dropLast):
+      // a planner card sealed by `done` drops its LAST reply only — the final
+      // card that immediately follows renders that same text as its summary,
+      // so expanding it twice would duplicate a whole paragraph. Every sealed
+      // card auto-expands its last remaining reply as full Markdown; earlier
+      // replies stay one-line previews (they are usually passing remarks).
+      // An OPEN card keeps all replies as previews.
+      // Protocol premise: a `done` record always seals the PLANNER card. The
+      // host emits `done` only as `transition(session, 'planner', 'done', …)`
+      // (src/index.ts:1501 abort path, :1567 decision-gate accept, :1676
+      // completion — all reached with `state.role === 'planner'`), and the
+      // record's `closedCard` is `state.activeCard`, the planner card still
+      // open at that moment (src/projection.ts roleEvent :958-962). An
+      // executor card closes via review/progress/tool-failures records only,
+      // so `role === 'planner'` below can never double-drop an executor
+      // report whose final reply IS its own conclusion.
+      const dropLast = closed && data.closedReason === 'done' && role === 'planner'
+      const shownReplies = dropLast ? replies.slice(0, -1) : replies
+      const expandLast = closed && !dropLast && shownReplies.length > 0
+      const previewReplies = expandLast ? shownReplies.slice(0, -1) : shownReplies
+      const expandedReply = expandLast ? shownReplies[shownReplies.length - 1] : null
       // Live cards read the current phase counters straight from the wired
       // projection (folded on every tool/call and assistant/message), while a
       // closed card keeps the frozen snapshot in its role record. Without
@@ -3314,21 +3355,24 @@ window.__ModuleLoader__.load({
       // Reply region, by role (handoff §2: only the planner talks to the user):
       //  - plan-less planner → the ANSWER, one expanded body per reply, zero
       //    clicks (live and sealed look the same, so reload changes nothing);
-      //  - executor → the internal report, collapsed by default, never styled
-      //    or labelled as a user-facing reply;
-      //  - planner with a plan → the legacy click-to-expand "LLM reply" rows.
+      //  - executor → the internal report, expanded by default (TUI parity),
+      //    never styled or labelled as a user-facing reply;
+      //  - planner with a plan → one-line preview rows plus the sealed card's
+      //    auto-expanded last reply (TUI expandLast).
       let repliesNode = null
       if (isAnswer) {
         // One wrapper element: array children would be invisible to the fake
         // DOM helpers and complicate keyed reconciliation downstream.
-        repliesNode = h('div', { className: 'dsh-orc-answers' },
-          ...replies.map(reply => h('div', {
-            key: String(reply.seq),
-            className: 'dsh-orc-finalBody',
-            'data-kind': 'answer',
-          },
-          h('div', { className: 'dsh-orc-answerTag' }, t(closed ? 'answerLabel' : 'answerLiveLabel')),
-          h(CardMarkdown, { text: reply.text, variant: 'body', t }))))
+        repliesNode = shownReplies.length > 0
+          ? h('div', { className: 'dsh-orc-answers' },
+            ...shownReplies.map(reply => h('div', {
+              key: String(reply.seq),
+              className: 'dsh-orc-finalBody',
+              'data-kind': 'answer',
+            },
+            h('div', { className: 'dsh-orc-answerTag' }, t(closed ? 'answerLabel' : 'answerLiveLabel')),
+            h(CardMarkdown, { text: reply.text, variant: 'body', t }))))
+          : null
       } else if (isExecutor && replies.length > 0) {
         repliesNode = h('div', { className: 'dsh-orc-internalReport', 'data-open': showReport ? '1' : '0' },
           h('button', {
@@ -3344,31 +3388,18 @@ window.__ModuleLoader__.load({
           h('span', { className: 'dsh-orc-replyHint' }, showReport ? t('replyCollapse') : t('internalReportExpand'))),
           showReport
             ? h('div', { className: 'dsh-orc-reportBody' },
-              ...replies.map(reply => h(CardMarkdown, { key: String(reply.seq), text: reply.text, variant: 'compact', t })))
+              ...previewReplies.map(reply => h('div', {
+                key: String(reply.seq),
+                className: 'dsh-orc-reportPreview',
+                title: reply.text,
+              }, stripMarkdownLine(reply.text) || reply.text.trim())),
+              expandedReply !== null
+                ? h(CardMarkdown, { key: String(expandedReply.seq), text: expandedReply.text, variant: 'compact', t })
+                : null)
             : null)
-      } else if (!isExecutor && replies.length > 0) {
+      } else if (!isExecutor && (previewReplies.length > 0 || expandedReply !== null)) {
         repliesNode = h('div', { className: 'dsh-orc-replies' },
-          hasMoreReplies
-            ? h('button', {
-              type: 'button',
-              className: 'dsh-orc-repliesToggle',
-              'data-open': showAllReplies ? '1' : '0',
-              'aria-expanded': showAllReplies ? 'true' : 'false',
-              onClick: () => setShowAllReplies(prev => !prev),
-            },
-            h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
-              h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
-                h('path', { d: 'm9 18 6-6-6-6' }))),
-            h('span', { className: 'dsh-orc-repliesSummary' },
-              showAllReplies
-                ? t('repliesAllTitle', { total: String(replies.length) })
-                : t('repliesCollapsedTitle', { hidden: String(hiddenRepliesCount), total: String(replies.length), visible: String(RECENT_REPLIES_LIMIT) })),
-            h('span', { className: 'dsh-orc-replyHint' },
-              showAllReplies
-                ? t('repliesCollapseRecent', { count: String(RECENT_REPLIES_LIMIT) })
-                : t('repliesExpandAll', { total: String(replies.length) })))
-            : null,
-          ...visibleReplies.map((reply) => {
+          ...previewReplies.map((reply) => {
             const key = String(reply.seq)
             const open = openReplies[key] === true
             const preview = stripMarkdownLine(reply.text) || reply.text.trim()
@@ -3389,7 +3420,17 @@ window.__ModuleLoader__.load({
                 ? h('div', { className: 'dsh-orc-replyBody' },
                   h(CardMarkdown, { text: reply.text, variant: 'compact', t }))
                 : null)
-          }))
+          }),
+          expandedReply !== null
+            ? h('div', { key: String(expandedReply.seq), className: 'dsh-orc-reply', 'data-open': '1', 'data-auto': '1' },
+              h('div', { className: 'dsh-orc-replyAuto' },
+                h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+                  h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('path', { d: 'm9 18 6-6-6-6' }))),
+                h('span', { className: 'dsh-orc-replyTag' }, t('replyLabel'))),
+              h('div', { className: 'dsh-orc-replyBody' },
+                h(CardMarkdown, { text: expandedReply.text, variant: 'compact', t })))
+            : null)
       }
 
       // Live activity row: two coloured, animated counters (think / tool).
@@ -3645,11 +3686,6 @@ body[data-ds-dark-theme]{--orc-surface:var(--dsw-alias-bg-layer-1);--orc-surface
 .dsh-orc-askRow[data-status="pending"] .dsh-orc-askA{color:var(--orc-warn)}
 .dsh-orc-askRow[data-status="cancelled"] .dsh-orc-askA,.dsh-orc-askRow[data-status="error"] .dsh-orc-askA{color:var(--dsw-alias-label-tertiary)}
 .dsh-orc-replies{display:flex;flex-direction:column;gap:5px;min-width:0}
-.dsh-orc-repliesToggle{width:100%;display:flex;align-items:center;gap:7px;padding:4px 9px;border:1px dashed var(--orc-border);border-radius:8px;background:var(--orc-surface-sub);cursor:pointer;text-align:left;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:18px;min-width:0}
-.dsh-orc-repliesToggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-orc-repliesToggle:focus-visible{outline:2px solid var(--dsw-alias-state-focus-border);outline-offset:-2px}
-.dsh-orc-repliesToggle[data-open="1"] .dsh-orc-replyChev{transform:rotate(90deg);color:var(--orc-accent)}
-.dsh-orc-repliesSummary{flex:1 1 0%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-orc-reply{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface);min-width:0;overflow:hidden}
 body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-replyBtn{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;cursor:pointer;text-align:left;color:inherit;font:inherit;min-width:0}
@@ -3662,6 +3698,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-reply[data-open="1"] .dsh-orc-replyPreview{color:var(--dsw-alias-label-primary);font-weight:500}
 .dsh-orc-replyHint{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dsh-orc-replyBody{padding:9px 12px 11px 26px;border-top:1px solid var(--orc-border-soft);background:var(--orc-surface-inset);min-width:0;overflow-wrap:anywhere}
+.dsh-orc-replyAuto{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;min-width:0}
+.dsh-orc-reportPreview{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dsh-orc-answerTag{flex:none;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
 .dsh-orc-answers{display:flex;flex-direction:column;gap:8px;min-width:0}
 .dsh-orc-internalReport{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface-sub);min-width:0;overflow:hidden}
