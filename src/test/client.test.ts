@@ -1605,7 +1605,10 @@ describe('transcript phase cards timeline', () => {
     // repeats only the last one as its summary, and the display-level dropLast
     // hides that duplicate on the planner card.
     assert.deepEqual((closed.closedCard as { replies: { seq: number, text: string }[] }).replies, [{ seq: 12, text: 'Just run `pnpm test`.' }])
-    assert.ok(pDef.buildViewNode({ key: 'k', id: '10', state: closed, matches: [{ location: { kind: 'turn', turn: 1 } }] }), 'the planner row stays: the reply preview is real work')
+    // The row stays because the STATE carries replies (hasPhaseWork is true,
+    // same shell TUI renders); nothing of the last reply shows on the card —
+    // display-level dropLast hands that text to the final card's summary.
+    assert.ok(pDef.buildViewNode({ key: 'k', id: '10', state: closed, matches: [{ location: { kind: 'turn', turn: 1 } }] }), 'the planner row survives: state carries replies, TUI keeps the same shell')
 
     const finalState = fDef.start({}, { id: '18', role: 'start', event: directEv, location: { kind: 'turn', turn: 1 } })
     assert.equal(finalState.direct, true)
@@ -2460,6 +2463,38 @@ describe('the dock displays whole-session state and phase cards live in the tran
       assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'no reply button while the answer streams either')
     })
 
+    it('(b2) plan-less planner sealed by done: dropLast applies to the answer branch too — earlier replies render, the last is hidden', () => {
+      resetFakeState()
+      const earlier = '先看了一下日志。'
+      const conclusion = '## 结论\n\n直接回答的末段，由终卡 summary 呈现。'
+      const el = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 30, time: 1_700_000_010_000, closeTime: 1_700_000_015_000,
+            role: 'planner', prev: 'off', reason: 'user', reviewRound: 0,
+            plan: '', model: 'glm-5.4', closed: true, closedReason: 'done',
+            closedCard: {
+              openSeq: 30, role: 'planner', startedAt: 1_700_000_010_000,
+              latestTool: null, asks: [], todos: [],
+              replies: [
+                { seq: 31, text: earlier },
+                { seq: 33, text: '中间过程记录。' },
+                { seq: 35, text: conclusion },
+              ],
+            },
+            phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 2 },
+            phaseSteps: 0,
+          },
+        },
+      }))
+      const texts = textsOf(el)
+      const answerBlocks = propsOf(el, 'dsh-orc-finalBody').filter(p => p['data-kind'] === 'answer')
+      assert.equal(answerBlocks.length, 2, 'the first n-1 replies render as answer blocks')
+      assert.ok(texts.includes(earlier), 'earlier answer replies stay visible')
+      assert.equal(texts.some(text => text.includes('直接回答的末段')), false, 'the last reply is dropped (the final card owns it as its summary)')
+    })
+
     it('(c) executor card: internal report expanded by default with the last reply in full, never labelled as LLM/answer', () => {
       resetFakeState()
       const el = renderWithState(() => __test.OrchestratorPhaseCard({
@@ -2488,6 +2523,11 @@ describe('the dock displays whole-session state and phase cards live in the tran
       assert.ok(reportBtn, 'the internal report has its own toggle button')
       assert.equal(reportBtn?.['aria-expanded'], 'true', 'the internal report starts EXPANDED (TUI parity)')
       assert.ok(classNamesOf(el).includes('dsh-orc-reportBody'), 'the report body renders without any click')
+      // Exactly ONE preview row (the earlier reply): if the last reply were
+      // also rendered as a preview alongside its expanded body, the count
+      // would be 2 and the text would appear twice — this pairing proves the
+      // last reply renders once, expanded only.
+      assert.equal(propsOf(el, 'dsh-orc-reportPreview').length, 1, 'the earlier reply is the single preview row; the last is never double-rendered')
       assert.ok(texts.includes('报告：构建通过，测试全绿。'), 'the sealed last reply is fully expanded by default')
       assert.ok(texts.includes('步骤 1：构建通过。'), 'earlier replies still show as preview lines')
       assert.equal(propsOf(el, 'dsh-orc-replyBtn').length, 0, 'executor previews carry no click-to-expand buttons')

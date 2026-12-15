@@ -245,10 +245,6 @@ window.__ModuleLoader__.load({
         replyLabel: 'LLM 回复',
         replyExpand: '点击展开',
         replyCollapse: '收起',
-        repliesCollapsedTitle: '已折叠较早 {hidden} 条 LLM 回复（共 {total} 条）',
-        repliesAllTitle: '全部 {total} 条 LLM 回复',
-        repliesExpandAll: '展开全部',
-        repliesCollapseRecent: '仅显示最近 {count} 条',
         cardCopy: '复制',
         cardCopied: '已复制',
         cardCopyFailed: '复制失败',
@@ -497,10 +493,6 @@ window.__ModuleLoader__.load({
         replyLabel: 'LLM reply',
         replyExpand: 'Expand',
         replyCollapse: 'Collapse',
-        repliesCollapsedTitle: '{hidden} earlier LLM replies collapsed ({total} total)',
-        repliesAllTitle: 'All {total} LLM replies',
-        repliesExpandAll: 'Show all',
-        repliesCollapseRecent: 'Latest {count} only',
         cardCopy: 'Copy',
         cardCopied: 'Copied',
         cardCopyFailed: 'Copy failed',
@@ -3319,6 +3311,15 @@ window.__ModuleLoader__.load({
       // card auto-expands its last remaining reply as full Markdown; earlier
       // replies stay one-line previews (they are usually passing remarks).
       // An OPEN card keeps all replies as previews.
+      // Protocol premise: a `done` record always seals the PLANNER card. The
+      // host emits `done` only as `transition(session, 'planner', 'done', …)`
+      // (src/index.ts:1501 abort path, :1567 decision-gate accept, :1676
+      // completion — all reached with `state.role === 'planner'`), and the
+      // record's `closedCard` is `state.activeCard`, the planner card still
+      // open at that moment (src/projection.ts roleEvent :958-962). An
+      // executor card closes via review/progress/tool-failures records only,
+      // so `role === 'planner'` below can never double-drop an executor
+      // report whose final reply IS its own conclusion.
       const dropLast = closed && data.closedReason === 'done' && role === 'planner'
       const shownReplies = dropLast ? replies.slice(0, -1) : replies
       const expandLast = closed && !dropLast && shownReplies.length > 0
@@ -3685,11 +3686,6 @@ body[data-ds-dark-theme]{--orc-surface:var(--dsw-alias-bg-layer-1);--orc-surface
 .dsh-orc-askRow[data-status="pending"] .dsh-orc-askA{color:var(--orc-warn)}
 .dsh-orc-askRow[data-status="cancelled"] .dsh-orc-askA,.dsh-orc-askRow[data-status="error"] .dsh-orc-askA{color:var(--dsw-alias-label-tertiary)}
 .dsh-orc-replies{display:flex;flex-direction:column;gap:5px;min-width:0}
-.dsh-orc-repliesToggle{width:100%;display:flex;align-items:center;gap:7px;padding:4px 9px;border:1px dashed var(--orc-border);border-radius:8px;background:var(--orc-surface-sub);cursor:pointer;text-align:left;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:18px;min-width:0}
-.dsh-orc-repliesToggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-orc-repliesToggle:focus-visible{outline:2px solid var(--dsw-alias-state-focus-border);outline-offset:-2px}
-.dsh-orc-repliesToggle[data-open="1"] .dsh-orc-replyChev{transform:rotate(90deg);color:var(--orc-accent)}
-.dsh-orc-repliesSummary{flex:1 1 0%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dsh-orc-reply{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface);min-width:0;overflow:hidden}
 body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-replyBtn{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;cursor:pointer;text-align:left;color:inherit;font:inherit;min-width:0}
