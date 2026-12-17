@@ -145,3 +145,22 @@ test('the planner owns the session goal: create / read / update allowed, never d
     assert.equal(plannerDenialReason(name), undefined, `${name} must have no denial reason`)
   }
 })
+
+test('Config(...) defaults parallelEnabled to true and reads parallel options', () => {
+  const defaults = Config({})
+  assert.equal(defaults.parallelEnabled.get(), true)
+  assert.equal(defaults.maxParallelTasks.get(), 3)
+  assert.equal(defaults.taskTimeoutMs.get(), 300000)
+  assert.equal(defaults.parallelFailurePolicy.get(), 'continue')
+
+  const custom = Config({
+    parallelEnabled: false,
+    maxParallelTasks: 5,
+    taskTimeoutMs: 60000,
+    parallelFailurePolicy: 'fail-fast',
+  })
+  assert.equal(custom.parallelEnabled.get(), false)
+  assert.equal(custom.maxParallelTasks.get(), 5)
+  assert.equal(custom.taskTimeoutMs.get(), 60000)
+  assert.equal(custom.parallelFailurePolicy.get(), 'fail-fast')
+})

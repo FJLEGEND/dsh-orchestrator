@@ -356,3 +356,39 @@ test('gate mode still gates a paused goal', async () => {
     await env.dispose()
   }
 })
+
+test('gate mode is blocked when any parallel task in the round failed', async () => {
+  const env = await mountRealSessionOrchestrator({
+    decisionEnabled: true,
+    decisionReview: true,
+    decisionReviewMode: 'gate',
+    decisionReviewThreshold: 0.7,
+  })
+  arm(env, (async () => jsonResponse(reviewBody('accept', 0.99))) as unknown as typeof fetch)
+  try {
+    const { session, agent } = await activateReal(env, 's-review-gate-failed-task')
+    await env.tools.get('orchestrator_handoff')!.execute({
+      dependencyAnalysis: 't1 and t2 are independent.',
+      tasks: [
+        { id: 't1', dependsOn: [], writes: ['a.ts'], title: 'A', instruction: 'Write a.ts cleanly', verify: 'pnpm test' },
+        { id: 't2', dependsOn: [], writes: ['b.ts'], title: 'B', instruction: 'Write b.ts cleanly', verify: 'pnpm test' },
+      ],
+      plan: '# Plan\n## Goal\nship\n## Steps\n1. A\n2. B',
+    }, { agent, signal: new AbortController().signal })
+
+    // Simulate a failed task recorded in roundTaskResults / TASK_RECORD.
+    ;(env.orchestrator as unknown as {
+      recordTask: (s: unknown, p: unknown) => void
+    }).recordTask(session, { op: 'update', task: { id: 't1', status: 'failed', error: 'test failed', verifyPassed: false } })
+    appendExecutorReport(session, EXECUTOR_REPORT)
+    await new Promise(resolve => setImmediate(resolve))
+
+    const stop = env.listeners.get('agent/turn-stopping')?.[0]!
+    await (stop as (...args: unknown[]) => Promise<void>)({ agent, signal: new AbortController().signal })
+    const state = env.orchestrator.state(session)
+    assert.equal(state.role, 'planner')
+    assert.equal(state.reason, 'review', 'failed task must block decision gate auto-accept')
+  } finally {
+    await env.dispose()
+  }
+})

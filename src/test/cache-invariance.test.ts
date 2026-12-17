@@ -318,3 +318,34 @@ test('cache-invariance: executorStepCap=0 disables step-count progress interrupt
     await env.dispose()
   }
 })
+
+test('cache-invariance: parallel DAG handoff and TASK_RECORD updates preserve byte-identical system prompt', async () => {
+  const env = await mountRealSessionOrchestrator({ parallelEnabled: true })
+  try {
+    const session = await createSession(env, 's-cache-parallel')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const sys0 = env.roleSectionText(agent)
+    const handoff = env.tools.get('orchestrator_handoff')!
+    await handoff.execute({
+      dependencyAnalysis: 't1 and t2 modify separate modules.',
+      tasks: [
+        { id: 't1', dependsOn: [], writes: ['src/a.ts'], title: 'A', instruction: 'Edit src/a.ts thoroughly', verify: 'pnpm test' },
+        { id: 't2', dependsOn: [], writes: ['src/b.ts'], title: 'B', instruction: 'Edit src/b.ts thoroughly', verify: 'pnpm test' },
+      ],
+      plan: '# Parallel\n## Steps\n1. A\n2. B',
+    }, { agent, signal: new AbortController().signal })
+    assert.equal(env.roleSectionText(agent), sys0)
+
+    ;(env.orchestrator as unknown as { recordTask: (s: unknown, p: unknown) => void }).recordTask(session, {
+      op: 'update',
+      task: { id: 't1', status: 'running', toolCalls: 2 },
+    })
+    assert.equal(env.roleSectionText(agent), sys0)
+  } finally {
+    await env.dispose()
+  }
+})

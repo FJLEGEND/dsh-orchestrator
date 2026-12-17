@@ -2548,3 +2548,144 @@ test('off clears the recorded decision style so the next activation asks again',
     await env.dispose()
   }
 })
+
+test('parallel DAG end-to-end: rejects invalid DAG without burning reviewRound, runs orchestrator_run_tasks, enforces write-scope, persists artifacts & injects <task_results>', async () => {
+  const { mkdtempSync, readFileSync, existsSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { SessionId } = await import('@deepseek-ai/dsh-session')
+  const workDir = mkdtempSync(join(tmpdir(), 'dsh-orc-parallel-e2e-'))
+  let scopeDenyObserved = false
+
+  const env = await mountRealSessionOrchestrator({ parallelEnabled: true, maxParallelTasks: 2 }, {
+    workingDirectory: { get: () => workDir, ensure: async () => workDir },
+    subagents: {
+      maxActiveSubagents: 8,
+      capacityOf: () => ({ running: 0, limit: 8 }),
+      startActivation: async (rawSpec) => {
+        const spec = rawSpec as { name: string, parent: unknown }
+        const childData = await env.ctx.sessionData.create(SessionId(`child-${spec.name}`), {
+          parentSession: (spec.parent as { session: { header: { id: string } } }).session.header.id,
+          delegationDepth: 1,
+          origin: 'subagent',
+        } as never)
+        const childSession = env.ctx.sessions.prepare(childData, { mode: 'create' })
+        env.ctx.sessions.enter(childSession)
+        env.ctx.sessions.announce(childSession)
+        const childAgent = makeFakeAgent(childSession, { provider: ROUTE, model: 'orchestrator' })
+
+        // Test live write-scope guard: t1 writes to src/b.ts (outside src/a.ts) -> denied!
+        const preExec = env.listeners.get('tools/pre-execute')?.[0]!
+        const result = (async () => {
+          await new Promise(r => setTimeout(r, 5))
+          if (spec.name === 't1') {
+            const deny = await preExec({ agent: childAgent, name: 'write', arguments: { file_path: 'src/b.ts' }, signal: new AbortController().signal }, async () => ({ kind: 'allow' })) as { kind: string }
+            if (deny.kind === 'deny') scopeDenyObserved = true
+          }
+          return {
+            output: [{ type: 'text', text: `completed ${spec.name}` }],
+            stopReason: 'completed',
+            structured: {
+              status: 'completed',
+              summary: `Done ${spec.name}`,
+              filesChanged: [`src/${spec.name}.ts`],
+              verify: { cmd: 'pnpm test', passed: true, snippet: 'passed' },
+            },
+          }
+        })()
+        return {
+          childId: childSession.header.id,
+          name: spec.name,
+          result,
+          dispose: async () => {},
+        }
+      },
+    },
+  })
+
+  try {
+    const data = await env.ctx.sessionData.create(SessionId('s-parallel-e2e'), { cwd: workDir })
+    const session = env.ctx.sessions.prepare(data, { mode: 'create' })
+    env.ctx.sessions.enter(session)
+    env.ctx.sessions.announce(session)
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const handoff = env.tools.get('orchestrator_handoff')!
+    // 1. Cyclic DAG is rejected without leaving planner or consuming reviewRound.
+    await assert.rejects(
+      () => handoff.execute({
+        dependencyAnalysis: 'cycle check',
+        tasks: [
+          { id: 't1', dependsOn: ['t2'], writes: ['src/a.ts'], title: 'A', instruction: 'Write src/a.ts', verify: 'pnpm test' },
+          { id: 't2', dependsOn: ['t1'], writes: ['src/b.ts'], title: 'B', instruction: 'Write src/b.ts', verify: 'pnpm test' },
+        ],
+        plan: '# Plan\n## Steps\n1. A\n2. B',
+      }, { agent, signal: new AbortController().signal }),
+      /Invalid parallel task graph/,
+    )
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    assert.equal(env.orchestrator.state(session).reviewRound, 0)
+
+    // 2. Valid parallel DAG transitions to executor and exposes orchestrator_run_tasks.
+    await handoff.execute({
+      dependencyAnalysis: 't1 and t2 modify independent files.',
+      tasks: [
+        { id: 't1', dependsOn: [], writes: ['src/a.ts'], title: 'Module A', instruction: 'Implement src/a.ts', verify: 'pnpm test' },
+        { id: 't2', dependsOn: [], writes: ['src/b.ts'], title: 'Module B', instruction: 'Implement src/b.ts', verify: 'pnpm test' },
+      ],
+      plan: '# Plan\n## Goal\nBuild A and B\n## Steps\n1. Module A\n2. Module B',
+    }, { agent, signal: new AbortController().signal })
+
+    assert.equal(env.orchestrator.state(session).role, 'executor')
+    assert.equal(env.toolWhen.get('orchestrator_run_tasks')?.({ agent, modelSelection: undefined }), true)
+
+    // 3. Executor invokes orchestrator_run_tasks.
+    const runTool = env.tools.get('orchestrator_run_tasks')!
+    const runRes = await runTool.execute({}, { agent, signal: new AbortController().signal }) as { counts: Record<string, number> }
+    assert.equal(runRes.counts.completed, 2)
+    assert.equal(scopeDenyObserved, true, 'runtime write-scope guard denied out-of-scope write')
+
+    // Verify artifacts persisted on disk.
+    const tasksArtifact = join(workDir, '.orchestrator', 'planner', 's-parallel-e2e', '0', 'plan-0.tasks.json')
+    const resultsArtifact = join(workDir, '.orchestrator', 'planner', 's-parallel-e2e', '0', 'results-0.json')
+    assert.equal(existsSync(tasksArtifact), true)
+    assert.equal(existsSync(resultsArtifact), true)
+    assert.match(readFileSync(resultsArtifact, 'utf8'), /"t1"/)
+
+    // 4. Executor stops -> turn-stopping attaches <task_results> to Planner review steer.
+    const stop = env.listeners.get('agent/turn-stopping')?.[0]!
+    await stop({ agent, signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    const reviewSteer = JSON.stringify(agent.steered.at(-1))
+    assert.match(reviewSteer, /<task_results>/)
+    assert.match(reviewSteer, /Module A/)
+  } finally {
+    await env.dispose()
+    rmSync(workDir, { recursive: true, force: true })
+  }
+})
+
+test('orchestrator_run_tasks degrades gracefully when subagents service is absent', async () => {
+  const env = await mountRealSessionOrchestrator({ parallelEnabled: true })
+  try {
+    const { session, agent } = await activateReal(env, 's-parallel-no-subagents')
+    await env.tools.get('orchestrator_handoff')!.execute({
+      dependencyAnalysis: 't1 and t2 are independent.',
+      tasks: [
+        { id: 't1', dependsOn: [], writes: ['a.ts'], title: 'A', instruction: 'Write a.ts', verify: 'echo ok' },
+        { id: 't2', dependsOn: [], writes: ['b.ts'], title: 'B', instruction: 'Write b.ts', verify: 'echo ok' },
+      ],
+      plan: '# P\n## Steps\n1. A\n2. B',
+    }, { agent, signal: new AbortController().signal })
+
+    assert.equal(env.toolWhen.get('orchestrator_run_tasks')?.({ agent, modelSelection: undefined }), false)
+    const res = await env.tools.get('orchestrator_run_tasks')!.execute({}, { agent, signal: new AbortController().signal }) as { degraded?: boolean }
+    assert.equal(res.degraded, true)
+    assert.equal(env.orchestrator.state(session).role, 'executor')
+  } finally {
+    await env.dispose()
+  }
+})

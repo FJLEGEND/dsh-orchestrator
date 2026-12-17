@@ -15,7 +15,7 @@
  * the global enable switch and thresholds.
  */
 import { COMBO_PREFIX, DEFAULT_COMBO } from './config.js'
-import type { ComboConfig, Config as OrchestratorConfig, WorkspaceOverride } from './config.js'
+import type { ComboConfig, Config as OrchestratorConfig, ParallelFailurePolicy, WorkspaceOverride } from './config.js'
 
 /** The three strings of a route, detached from the volatile refs. */
 export interface RouteValues {
@@ -34,6 +34,10 @@ export interface ConfigValues {
   maxReviewRounds: number
   /** Resolved ask style; `''` still means "neither layer configured it". */
   askStyle: string
+  parallelEnabled: boolean
+  maxParallelTasks: number
+  taskTimeoutMs: number
+  parallelFailurePolicy: ParallelFailurePolicy
 }
 
 /** Trim trailing separators so `/a/b/` and `/a/b` address the same workspace. */
@@ -64,6 +68,10 @@ export function baseValues(config: OrchestratorConfig): ConfigValues {
     toolFailThreshold: config.toolFailThreshold.get(),
     maxReviewRounds: config.maxReviewRounds.get(),
     askStyle: config.askStyle.get(),
+    parallelEnabled: config.parallelEnabled.get() !== false,
+    maxParallelTasks: config.maxParallelTasks.get(),
+    taskTimeoutMs: config.taskTimeoutMs.get(),
+    parallelFailurePolicy: config.parallelFailurePolicy.get(),
   }
   return {
     ...globals,
@@ -123,6 +131,10 @@ export function applyOverride(base: ConfigValues, override: WorkspaceOverride | 
     askStyle: override.askStyle !== undefined && override.askStyle !== ''
       ? override.askStyle
       : base.askStyle,
+    parallelEnabled: override.parallelEnabled ?? base.parallelEnabled,
+    maxParallelTasks: override.maxParallelTasks ?? base.maxParallelTasks,
+    taskTimeoutMs: override.taskTimeoutMs ?? base.taskTimeoutMs,
+    parallelFailurePolicy: override.parallelFailurePolicy ?? base.parallelFailurePolicy,
   }
 }
 

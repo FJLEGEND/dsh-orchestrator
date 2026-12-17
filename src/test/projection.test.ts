@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { isExecutorFailure, nextReviewRound, orchestratorView, phaseDataOf, planTodosOf, roleDataOf, roleEvent, roleEventSchema, roleProjectionDefinition, sameSelection, summarizeToolCall } from '../projection.js'
-import { PHASE_REPLIES_CAP, PHASE_RECORD, REPLY_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS, TOOL_CONTENT_MAX_CHARS } from '../types.js'
+import { PHASE_REPLIES_CAP, PHASE_RECORD, REPLY_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from '../types.js'
 import { formatSummary } from '../index.js'
 import { NOTICES } from '../prompts.js'
 import type { RoleEvent, RoleUnitState } from '../types.js'
@@ -544,7 +544,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 11)
+  assert.equal(roleProjectionDefinition.stateVersion, 12)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)
@@ -843,4 +843,41 @@ test('roleEventSchema accepts direct:true on done and rejects direct:false', () 
   assert.equal(done.direct, true)
   assert.equal(roleEventSchema.safeParse(done).success, true)
   assert.equal(roleEventSchema.safeParse({ ...done, direct: false }).success, false)
+})
+
+test('v12 TASK_RECORD folds 6-state task lifecycle, monotonic deltas without consecutiveFailures, and turn/end settlement', () => {
+  const tasks = [
+    { id: 't1', dependsOn: [], writes: ['src/a.ts'], title: 'Task 1', instruction: 'Do A', verify: 'echo ok' },
+    { id: 't2', dependsOn: [], writes: ['src/b.ts'], title: 'Task 2', instruction: 'Do B', verify: 'echo ok' },
+  ]
+  const handoff = roleEvent(state0, 'executor', 'handoff', {
+    plan: '# P\n## Steps\n1. A\n2. B',
+    selection: EXECUTOR,
+    tasks,
+    parallelizable: true,
+  })
+  let state = fold([roleEv(handoff)])
+  assert.equal(state.parallelizable, true)
+  assert.equal(state.taskItems.length, 2)
+  assert.equal(state.activeCard?.tasks?.length, 2)
+  assert.equal(state.sessionTodos.length, 2)
+
+  const taskEv = (data: unknown) => ({ ...ev(TASK_RECORD, data), ignorable: true as const })
+  const viewBefore = orchestratorView(state)
+
+  state = fold([
+    taskEv({ op: 'update', task: { id: 't1', status: 'running', childSessionId: 'child-1', toolCalls: 2, toolFailures: 1, reasoningBlocks: 1, latestTool: 'edit src/a.ts' } }),
+    taskEv({ op: 'update', task: { id: 't2', status: 'running', childSessionId: 'child-2', toolCalls: 1, toolFailures: 0, reasoningBlocks: 0, latestTool: 'read src/b.ts' } }),
+  ], state)
+  assert.equal(state.phase.toolCalls, 3)
+  assert.equal(state.phase.toolFailures, 1)
+  assert.equal(state.phase.reasoningBlocks, 1)
+  assert.equal(state.consecutiveFailures, 0, 'worker failures never increment parent consecutiveFailures')
+  assert.equal(state.sessionTodos.filter(t => t.status === 'in_progress').length, 2)
+  assert.notEqual(orchestratorView(state), viewBefore, 'sameView notices task progress updates')
+
+  // turn/end settles any remaining running task to cancelled so cards do not spin forever.
+  state = fold([ev('turn/end', { reason: { kind: 'interrupted' } })], state)
+  assert.equal(state.taskItems[0]?.status, 'cancelled')
+  assert.equal(state.activeCard?.tasks?.[1]?.status, 'cancelled')
 })

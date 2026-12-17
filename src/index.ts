@@ -27,7 +27,8 @@ import type {
   UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { Session } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 // dsh 0.3.0 split the store out of `@deepseek-ai/dsh-session`: that package is
 // now types/guards only, and the `Session` class plus `appendPluginRecord`
@@ -42,8 +43,8 @@ import type { Config as OrchestratorConfig } from './config.js'
 import { nextReviewRound, roleEvent, roleProjectionDefinition, sameSelection } from './projection.js'
 import { baseValues, comboValues, isVirtualModel, resolveValues } from './workspace.js'
 import type { ConfigValues, RouteValues } from './workspace.js'
-import { ASK_RECORD, PHASE_RECORD, PLAN_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS } from './types.js'
-import type { AskRecordPayload, Role, RoleEvent, RoleSelection, RoleUnitState } from './types.js'
+import { ASK_RECORD, PHASE_RECORD, PLAN_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS, TASK_RECORD } from './types.js'
+import type { AskRecordPayload, PhaseTaskItem, PlanTaskSpec, Role, RoleEvent, RoleSelection, RoleUnitState, TaskRecordPayload, TaskResultSummary } from './types.js'
 import { BUILTIN_SKILLS } from './builtin-skills.js'
 import { NOTICES, decisionStyleStateNotice, executorStateNotice, goalStatusStateNotice, plannerStateNotice, staticOrchestratorPrompt } from './prompts.js'
 import { allTodosCompleted, hasInlineQuestions, looksDelivered } from './guards.js'
@@ -51,7 +52,12 @@ import type {} from '@deepseek-ai/dsh-goal'
 import type { GoalActivation, GoalPhase } from '@deepseek-ai/dsh-goal'
 import { executorDenialReason, plannerDenialReason } from './policy.js'
 import type { PlannerToolContext } from './policy.js'
-import { openPlannerPlanDir, planFileName, reviewFileName, writePlannerArtifact } from './planner-store.js'
+import { openPlannerPlanDir, planFileName, resultsFileName, reviewFileName, tasksFileName, writePlannerArtifact } from './planner-store.js'
+import { validatePlanTasks } from './plan-validator.js'
+import { writeScopeDenial } from './write-scope-guard.js'
+import type { WriteScope } from './write-scope-guard.js'
+import { runParallelTasks } from './parallel-runner.js'
+import type { SubagentRuntimeLike } from './parallel-runner.js'
 import { GIT_INSPECT, gitInspectTool } from './git-inspect.js'
 import type { AskUserQuestionAnswerItem, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-skill'
@@ -108,6 +114,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 export const name = 'dsh-orchestrator'
 export const ROUTE = 'dsh-orchestrator'
 export const HANDOFF = 'orchestrator_handoff'
+export const RUN_TASKS = 'orchestrator_run_tasks'
 /**
  * The planner's tools, as one set: the per-Agent registry adds or withdraws
  * both together, so a step never sees one without the other.
@@ -527,6 +534,8 @@ export class OrchestratorAdapter extends LlmAdapter {
    * at different planner/executor models.
    */
   private readonly routes = new Map<string, SessionRoutes>()
+  /** Child session id → top-level orchestrated parent session id. */
+  private readonly childToParent = new Map<string, string>()
 
   constructor(
     private readonly ctx: Context,
@@ -541,6 +550,18 @@ export class OrchestratorAdapter extends LlmAdapter {
     if (role === null) this.roles.delete(id)
     else this.roles.set(id, role)
     this.routes.set(id, routes)
+  }
+
+  /** Associate a child subagent session with its active orchestrated parent session. */
+  registerChild(childSessionId: string, parentSessionId: string): void {
+    this.childToParent.set(childSessionId, parentSessionId)
+  }
+
+  /** Drop child mappings owned by a parent session when the orchestrator turns off. */
+  unregisterParent(parentSessionId: string): void {
+    for (const [childId, parentId] of this.childToParent) {
+      if (parentId === parentSessionId) this.childToParent.delete(childId)
+    }
   }
 
   /** The global layer; requests without a session have no workspace to resolve. */
@@ -568,7 +589,9 @@ export class OrchestratorAdapter extends LlmAdapter {
       const values = this.namedComboValues(model)
       return { planner: routeOf(values.planner)!, executor: routeOf(values.executor)! }
     }
-    const id = options.sessionId === undefined ? undefined : String(options.sessionId)
+    const rawId = options.sessionId === undefined ? undefined : String(options.sessionId)
+    const parentId = rawId === undefined ? undefined : this.childToParent.get(rawId)
+    const id = parentId ?? rawId
     const recorded = id === undefined ? undefined : this.routes.get(id)
     const global = this.global()
     const planner = recorded?.planner ?? routeOf(global.planner)
@@ -587,6 +610,9 @@ export class OrchestratorAdapter extends LlmAdapter {
     const requested = this.resolveRequestedValues(options)
     if (options.purpose !== undefined && PLANNER_PURPOSES.has(options.purpose)) return requested.planner
     const id = options.sessionId === undefined ? undefined : String(options.sessionId)
+    if (id !== undefined && this.childToParent.has(id)) {
+      return requested.executor ?? requested.planner
+    }
     const role = id === undefined ? undefined : this.roles.get(id)
     return role === 'executor' && requested.executor !== undefined ? requested.executor : requested.planner
   }
@@ -675,6 +701,16 @@ export default class Orchestrator extends Service {
    * change — the rule itself is unchanged ({@link plannerToolVisible}).
    */
   private readonly plannerToolRegistry = new AgentToolRegistry()
+  /** Executor-only parallel runner tool (`orchestrator_run_tasks`), gated per Agent. */
+  private readonly executorToolRegistry = new AgentToolRegistry()
+  /** Managed subagent child session id → root orchestrated session. */
+  private readonly childToRoot = new Map<string, Session>()
+  /** Managed subagent child session id → enforced write scope. */
+  private readonly activeWorkerScopes = new Map<string, WriteScope>()
+  /** Managed subagent child session id → progress event callbacks. */
+  private readonly childEventListeners = new Map<string, Set<(event: SessionEvent) => void>>()
+  /** Authoritative per-task summaries collected during the current executor round. */
+  private readonly roundTaskResults = new WeakMap<Session, Map<string, TaskResultSummary>>()
   /** False until the boot restore has settled; no snapshot writes before then. */
   private restoreSettled = false
   /** `/orchestrator on` issued during an open turn: activate at the next accepted pre-step. */
@@ -1304,11 +1340,14 @@ export default class Orchestrator extends Service {
 
     ctx.on('agent/created', ({ agent }) => {
       try {
-        if (depthOf(agent.session) !== 0) return undefined
+        if (depthOf(agent.session) !== 0) {
+          this.registerSubagentFromHeader(agent.session)
+          return undefined
+        }
         // The agent's registry set is empty until the first sync: a session on
         // the virtual route (the desktop default) must see the planner tools
         // from its first step, before any role record exists.
-        this.syncPlannerTools(agent)
+        this.syncAgentTools(agent)
         // A restarted session the user closed must not be re-opened by a
         // legacy-effort rewrite: `ensureVirtual` appends a ROUTE selection,
         // which `atSelectionChanged` would otherwise treat as a toggle check.
@@ -1321,6 +1360,31 @@ export default class Orchestrator extends Service {
       }
       return undefined
     })
+
+    // Register subagent lifecycle pairs early so even pre-first-step LLM calls
+    // route child sessions to their parent's executor route and clean scopes on end.
+    ;(ctx.on as (event: string, listener: (info: { id?: unknown, parentSessionId?: unknown }) => void) => void)(
+      'subagent/start', (info) => {
+        try {
+          const childId = info?.id === undefined ? undefined : String(info.id)
+          const parentId = info?.parentSessionId === undefined ? undefined : String(info.parentSessionId)
+          if (childId === undefined || parentId === undefined) return
+          const root = this.resolveRootByParentId(parentId)
+          if (root !== undefined && this.state(root).role !== null) {
+            this.childToRoot.set(childId, root)
+            this.adapter.registerChild(childId, String(root.header.id))
+          }
+        } catch { /* best-effort */ }
+      })
+    ;(ctx.on as (event: string, listener: (info: { id?: unknown }) => void) => void)(
+      'subagent/end', (info) => {
+        try {
+          const childId = info?.id === undefined ? undefined : String(info.id)
+          if (childId === undefined) return
+          this.activeWorkerScopes.delete(childId)
+          this.childEventListeners.delete(childId)
+        } catch { /* best-effort */ }
+      })
 
     ctx.systemPrompt.section({
       name: 'orchestrator:role',
@@ -1374,16 +1438,25 @@ export default class Orchestrator extends Service {
     // Listeners run inside the append publication, so a role append here would
     // trip the session's reenter guard — defer to a microtask.
     ctx.on('session/event', (session, event) => {
-      if (depthOf(session) !== 0) return
-      // A role record changes the role arm of the planner tool gate. The
+      if (depthOf(session) !== 0) {
+        const listeners = this.childEventListeners.get(String(session.header.id))
+        if (listeners !== undefined) {
+          for (const listener of listeners) {
+            try { listener(event) } catch { /* best-effort */ }
+          }
+        }
+        return
+      }
+      // A role or task record changes the role arm of the agent tool gates. The
       // projection has already folded this event (the sessionData drive runs
       // prepended), so `state()` here is the post-record role; the step that
       // follows captures its tools after this, so the gate lands in time.
       // A plugin record sits outside `SessionEventMap`, so the typed read is
       // `pluginRecordOf` (the same reader the projection uses on restore).
-      if (pluginRecordOf(event)?.type === ROLE_RECORD) {
+      const pluginType = pluginRecordOf(event)?.type
+      if (pluginType === ROLE_RECORD || pluginType === TASK_RECORD) {
         const agent = ctx.agents.get(session.header.id)
-        if (agent !== undefined) this.syncPlannerTools(agent)
+        if (agent !== undefined) this.syncAgentTools(agent)
       }
       // A real user message (including a late answer) wins over a pending
       // Stop-recovery marker: it is a fresh intent, not a continuation.
@@ -1463,8 +1536,8 @@ export default class Orchestrator extends Service {
           const agent = ctx.agents.get(session.header.id)
           this.atSelectionChanged(session, agent, selection, previous)
           // The route arm of the tool gate: after the selection (and any
-          // activation or off it triggered) the planner tools follow it.
-          if (agent !== undefined) this.syncPlannerTools(agent)
+          // activation or off it triggered) the planner/executor tools follow it.
+          if (agent !== undefined) this.syncAgentTools(agent)
         } catch (error: unknown) {
           this.recordFailure(session, 'selection-change', error)
         }
@@ -1533,8 +1606,21 @@ export default class Orchestrator extends Service {
         if (!values.enabled) return
 
         if (state.role === 'executor') {
+          const subagents = this.subagentsService()
+          if (subagents !== undefined) {
+            let activeChildren = 0
+            try {
+              activeChildren = subagents.capacityOf(agent).running
+            } catch {
+              activeChildren = 0
+            }
+            if (activeChildren > 0) return
+          }
           const planner = routeOf(values.planner)
           if (planner === undefined) return
+          const lastTaskResults = this.collectRoundTaskResults(session, state)
+          const hasIncompleteTasks = (lastTaskResults !== undefined && lastTaskResults.some(r => r.status !== 'completed'))
+            || state.taskItems.some(t => t.status !== 'completed')
           // The decision layer screens the executor's report HERE, at the moment
           // it hands back — `state.lastStepText` is the executor's report, which
           // is the only text a review verdict can legitimately be about. (Inside
@@ -1549,13 +1635,19 @@ export default class Orchestrator extends Service {
           // `await` sits INSIDE the true branch on purpose: with the layer off
           // this listener must stay synchronous end to end (sole reason it is
           // `async` at all is the armed path below).
-          const screening = this.reviewSiteArmed(state)
+          const rawScreening = this.reviewSiteArmed(state)
             ? await this.screenReview(session, agent, state, signal)
             : { gated: false, confidence: undefined, report: '' }
+          const screening = hasIncompleteTasks && rawScreening.gated
+            ? { ...rawScreening, gated: false }
+            : rawScreening
           // A new planner step starts here: drop tool names from the previous
           // planner step so review comparison cannot see a stale handoff.
           this.plannerTools.delete(session)
-          this.transition(session, 'planner', 'review', { selection: planner })
+          this.transition(session, 'planner', 'review', {
+            selection: planner,
+            ...(lastTaskResults === undefined ? {} : { lastTaskResults }),
+          })
           this.adapter.setRole(session, 'planner', this.routesOf(values))
           if (screening.gated) {
             const base = formatSummary(screening.report)
@@ -1686,7 +1778,19 @@ export default class Orchestrator extends Service {
 
     const roleDenial = (exec: { agent?: Agent, name: string, arguments?: unknown }): string | undefined => {
       const agent = exec.agent
-      if (agent === undefined || depthOf(agent.session) !== 0) return undefined
+      if (agent === undefined) return undefined
+      if (depthOf(agent.session) !== 0) {
+        const root = this.orchestratedRootOf(agent.session)
+        if (root === undefined || this.state(root).role === null) return undefined
+        if (exec.name === HANDOFF || exec.name === RUN_TASKS) {
+          return `${exec.name} is only available in the top-level orchestrator session`
+        }
+        const denied = executorDenialReason(exec.name)
+        if (denied !== undefined) return denied
+        const scope = this.activeWorkerScopes.get(String(agent.session.header.id))
+        if (scope !== undefined) return writeScopeDenial(exec.name, exec.arguments, scope)
+        return undefined
+      }
       // `??` is deliberate: `stepRole` records `null` for a step that began
       // while the loop was inactive, and falling back to the live role keeps
       // the very first activation step denied (its prompt already carries the
@@ -1851,6 +1955,28 @@ export default class Orchestrator extends Service {
       name: HANDOFF,
       description: HANDOFF_DESCRIPTION,
       parameters: {
+        dependencyAnalysis: {
+          type: 'string',
+          description: 'Analyze module/file dependencies, critical path, parallel groups, and write boundaries BEFORE listing tasks.',
+        },
+        tasks: {
+          type: 'array',
+          description: 'Optional structured DAG tasks for parallel execution when the plan has independent modules/checks.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true },
+              dependsOn: { type: 'array', required: true, items: { type: 'string' } },
+              writes: { type: 'array', required: true, items: { type: 'string' } },
+              sharedResources: { type: 'array', items: { type: 'string' } },
+              title: { type: 'string', required: true },
+              instruction: { type: 'string', required: true },
+              verify: { type: 'string', required: true },
+              mode: { type: 'string', enum: ['subagent', 'inline'] },
+            },
+          },
+        },
         plan: { type: 'string', required: true, description: 'The complete plan as markdown, starting with a # heading.' },
         notes: { type: 'string', description: 'Review notes: what the executor must fix on a send-back. Omit on the first handoff.' },
       },
@@ -1897,6 +2023,20 @@ export default class Orchestrator extends Service {
         if (executor === undefined) {
           throw new Error('no executor model configured (run /orchestrator config)')
         }
+        let validatedTasks: PlanTaskSpec[] | undefined
+        let parallelizable = false
+        if (values.parallelEnabled && Array.isArray(args.tasks) && args.tasks.length > 0) {
+          const rawTasks = args.tasks as unknown as PlanTaskSpec[]
+          const validation = validatePlanTasks(rawTasks, {
+            dependencyAnalysis: args.dependencyAnalysis,
+            requireDependencyAnalysis: true,
+          })
+          if (!validation.ok) {
+            throw new Error(`Invalid parallel task graph: ${validation.errors.join('; ')}`)
+          }
+          validatedTasks = rawTasks
+          parallelizable = validation.parallelizable
+        }
         const truncated = plan.length > PLAN_MAX_CHARS
         const notes = args.notes?.trim() || null
         // Decision style fallback: the FIRST ask rides the session's
@@ -1914,11 +2054,13 @@ export default class Orchestrator extends Service {
         }
         let event: RoleEvent
         try {
+          this.roundTaskResults.delete(agent.session)
           event = this.transition(agent.session, 'executor', 'handoff', {
             plan: truncated ? plan.slice(0, PLAN_MAX_CHARS) : plan,
             planTruncated: truncated,
             notes,
             selection: executor,
+            ...(validatedTasks === undefined ? {} : { tasks: validatedTasks, parallelizable }),
           })
           this.adapter.setRole(agent.session, 'executor', this.routesOf(values))
           // The step that follows continues the same assistant message, so the
@@ -1929,6 +2071,14 @@ export default class Orchestrator extends Service {
             event.plan ?? plan,
             notes,
             truncated,
+            validatedTasks === undefined
+              ? undefined
+              : {
+                enabled: values.parallelEnabled,
+                maxParallelTasks: limit(values.maxParallelTasks, 1, 8),
+                tasks: validatedTasks,
+                parallelizable,
+              },
           ), NOTICES.handoff))
         } catch (error: unknown) {
           throw new Error(this.recordFailure(agent.session, 'handoff', error), { cause: error })
@@ -1944,15 +2094,171 @@ export default class Orchestrator extends Service {
     })))
     ctx.effect(() => this.plannerToolRegistry.register(gitInspectTool), 'dsh-orchestrator: git_inspect tool')
 
-    // dsh 0.3.0 tool seam: both tools live in one `AgentToolRegistry` that the
-    // scope inherits, so an Agent sees a tool only after `set()` adds it. The
-    // old registration-time `when` predicate is now `plannerToolVisible()`,
-    // evaluated by `syncPlannerTools()` whenever one of its inputs changes
-    // (agent creation, a `model/selection` append, a role record, a queued
-    // activation). The unscoped view still lists both names, so restrictions
-    // and `toolOrder` can name them before any Agent sees one.
+    ctx.effect(() => this.executorToolRegistry.register(defineTool({
+      name: RUN_TASKS,
+      description: 'Executor only. Run all ready subagent tasks from the active parallel DAG concurrently under their declared write scopes.',
+      parameters: {
+        completedInlineIds: {
+          type: 'array',
+          description: 'IDs of inline tasks already completed and verified by you before calling this tool.',
+          items: { type: 'string' },
+        },
+        failedInline: {
+          type: 'array',
+          description: 'Inline tasks that failed so downstream dependents can be marked blocked.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', required: true },
+              error: { type: 'string', required: true },
+            },
+          },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: true,
+        },
+        render: (_args, out) => {
+          const summary = out as { counts?: Record<string, number>, cancelled?: boolean, replanTriggered?: boolean, pendingInlineTasks?: Array<{ id: string }>, degraded?: boolean, message?: string }
+          if (summary.degraded && typeof summary.message === 'string') {
+            return [{ type: 'text', text: summary.message }]
+          }
+          const c = summary.counts ?? {}
+          const inlineIds = (summary.pendingInlineTasks ?? []).map(t => t.id)
+          const text = [
+            `Parallel tasks settled: completed=${c.completed ?? 0}, failed=${c.failed ?? 0}, blocked=${c.blocked ?? 0}, cancelled=${c.cancelled ?? 0}, pending=${c.pending ?? 0}.`,
+            summary.cancelled ? 'Run was cancelled.' : '',
+            summary.replanTriggered ? 'Re-plan trigger fired — stop and report to planner.' : '',
+            inlineIds.length > 0 ? `Remaining inline tasks: ${inlineIds.join(', ')}.` : '',
+          ].filter(Boolean).join(' ')
+          return [{ type: 'text', text }]
+        },
+      },
+      execute: async (args, exec) => {
+        const agent = exec.agent
+        if (agent === undefined) throw new Error(`${RUN_TASKS} needs an agent`)
+        const session = agent.session
+        const state = this.state(session)
+        if (state.role !== 'executor') {
+          throw new Error(`${RUN_TASKS} is only available in the executor role`)
+        }
+        const values = this.values(session, undefined, agent.model?.current())
+        if (!values.parallelEnabled) {
+          throw new Error('parallel execution is disabled (parallelEnabled=false); carry out steps serially')
+        }
+        if (state.tasks.length === 0 || !state.parallelizable) {
+          return {
+            degraded: true,
+            message: 'No parallelizable subagent tasks in the current plan; carry out the steps serially.',
+            cancelled: false,
+            replanTriggered: false,
+            counts: { pending: 0, running: 0, completed: 0, failed: 0, blocked: 0, cancelled: 0 },
+            results: [],
+            pendingInlineTasks: [],
+          }
+        }
+        const subagents = this.subagentsService()
+        if (subagents === undefined) {
+          return {
+            degraded: true,
+            message: 'Host subagents service is unavailable; carry out the plan steps serially.',
+            cancelled: false,
+            replanTriggered: false,
+            counts: { pending: 0, running: 0, completed: 0, failed: 0, blocked: 0, cancelled: 0 },
+            results: [],
+            pendingInlineTasks: [],
+          }
+        }
+        const wd = this.ctx.get('workingDirectory')
+        const cwd = await wd?.ensure?.(agent, exec.signal) ?? session.header.cwd ?? process.cwd()
+        const executorRoute = routeOf(values.executor)
+        const existingStates = new Map<string, PhaseTaskItem>(state.taskItems.map(item => [item.id, item]))
+        const existingResults = this.roundTaskResults.get(session)
+        const planGoal = extractPlanGoal(state.plan ?? '')
+        const rawTimeout = values.taskTimeoutMs
+        const taskTimeoutMs = rawTimeout === 0 ? 0 : limit(rawTimeout, 30000, 1800000)
+
+        const outcome = await runParallelTasks({
+          subagents,
+          parentAgent: agent,
+          parentSession: session,
+          tasks: state.tasks,
+          existingStates,
+          existingResults,
+          completedInlineIds: args.completedInlineIds,
+          failedInline: args.failedInline,
+          planGoal,
+          cwd,
+          ...(executorRoute === undefined ? {} : {
+            executorOptions: {
+              provider: executorRoute.provider,
+              model: executorRoute.model,
+              ...(executorRoute.reasoningEffort === undefined ? {} : { reasoningEffort: executorRoute.reasoningEffort }),
+            },
+          }),
+          maxParallelTasks: limit(values.maxParallelTasks, 1, 8),
+          taskTimeoutMs,
+          failurePolicy: values.parallelFailurePolicy,
+          signal: exec.signal,
+          registerChild: (childSessionId, scope) => {
+            this.childToRoot.set(childSessionId, session)
+            this.adapter.registerChild(childSessionId, String(session.header.id))
+            this.activeWorkerScopes.set(childSessionId, scope)
+          },
+          unregisterChild: (childSessionId) => {
+            this.activeWorkerScopes.delete(childSessionId)
+          },
+          subscribeChildEvents: (childSessionId, listener) => {
+            let set = this.childEventListeners.get(childSessionId)
+            if (set === undefined) {
+              set = new Set()
+              this.childEventListeners.set(childSessionId, set)
+            }
+            set.add(listener)
+            return () => {
+              const current = this.childEventListeners.get(childSessionId)
+              if (current === undefined) return
+              current.delete(listener)
+              if (current.size === 0) this.childEventListeners.delete(childSessionId)
+            }
+          },
+          emitTaskRecord: (payload) => {
+            this.recordTask(session, payload)
+          },
+        })
+
+        const merged = new Map<string, TaskResultSummary>(existingResults ?? [])
+        for (const r of outcome.results) merged.set(r.id, r)
+        this.roundTaskResults.set(session, merged)
+        this.persistResultsStore(session, state.reviewRound, [...merged.values()])
+        this.syncAgentTools(agent)
+
+        return {
+          degraded: false,
+          message: '',
+          counts: outcome.counts,
+          cancelled: outcome.cancelled,
+          replanTriggered: outcome.replanTriggered,
+          results: JSON.parse(JSON.stringify(outcome.results)) as never,
+          pendingInlineTasks: outcome.pendingInlineTasks,
+        }
+      },
+    })))
+
+    // dsh 0.3.0 tool seam: planner & executor tools live in per-Agent registries
+    // that the scope inherits, so an Agent sees a tool only after `set()` adds it.
     ctx.tools.include(this.plannerToolRegistry)
-    for (const agent of ctx.agents.list()) this.syncPlannerTools(agent)
+    ctx.tools.include(this.executorToolRegistry)
+    for (const agent of ctx.agents.list()) this.syncAgentTools(agent)
+
+    ;(ctx.on as (name: string, listener: (ns: string, revision: number) => void) => void)(
+      'settings/document-updated', (ns: string) => {
+        if (ns !== CONFIG_NAMESPACE) return
+        for (const agent of ctx.agents.list()) this.syncAgentTools(agent)
+      })
 
     ctx.llm.registerAdapter([ROUTE], this.adapter)
 
@@ -2428,10 +2734,25 @@ export default class Orchestrator extends Service {
       const dir = this.plannerPlanDirOf(session, event.reason === 'handoff' && event.reviewRound === 0)
       if (dir === undefined) return
       this.writePlannerFile(dir, planFileName(event.reviewRound), event.plan ?? '')
+      if (event.tasks !== undefined && event.tasks.length > 0) {
+        this.writePlannerFile(dir, tasksFileName(event.reviewRound), JSON.stringify(event.tasks, null, 2))
+      }
       if (event.reviewRound > 0) {
         const verdict = event.notes ?? (lastStepText.trim() !== '' ? lastStepText : '(empty)')
         this.writePlannerFile(dir, reviewFileName(event.reviewRound - 1), verdict)
       }
+    } catch (error: unknown) {
+      this.ctx.logger.warn('dsh-orchestrator: planner store write failed: %o', error)
+    }
+  }
+
+  /** Persist parallel task execution results as `results-<round>.json` (best-effort). */
+  private persistResultsStore(session: Session, round: number, results: readonly TaskResultSummary[]): void {
+    try {
+      if (this.plannerStoreBlocked(session)) return
+      const dir = this.plannerPlanDirOf(session, false)
+      if (dir === undefined) return
+      this.writePlannerFile(dir, resultsFileName(round), JSON.stringify(results, null, 2))
     } catch (error: unknown) {
       this.ctx.logger.warn('dsh-orchestrator: planner store write failed: %o', error)
     }
@@ -2485,6 +2806,103 @@ export default class Orchestrator extends Service {
    */
   private syncPlannerTools(agent: Agent): void {
     this.plannerToolRegistry.set(agent, this.plannerToolVisible(agent) ? PLANNER_TOOL_NAMES : [])
+  }
+
+  private subagentsService(): SubagentRuntimeLike | undefined {
+    return (this.ctx.get as (key: string) => unknown)('subagents') as SubagentRuntimeLike | undefined
+  }
+
+  private executorParallelToolVisible(agent: Agent): boolean {
+    const session = agent.session
+    if (depthOf(session) !== 0) return false
+    const state = this.state(session)
+    if (state.role !== 'executor' || !state.parallelizable || state.tasks.length === 0) return false
+    const values = this.values(session, undefined, agent.model.current())
+    if (!values.parallelEnabled) return false
+    if (this.subagentsService() === undefined) return false
+    if (state.taskItems.length === 0) {
+      return state.tasks.some(t => (t.mode ?? 'subagent') !== 'inline')
+    }
+    return state.taskItems.some(item => item.mode !== 'inline' && item.status === 'pending')
+  }
+
+  private syncAgentTools(agent: Agent): void {
+    this.syncPlannerTools(agent)
+    this.executorToolRegistry.set(agent, this.executorParallelToolVisible(agent) ? [RUN_TASKS] : [])
+  }
+
+  private resolveRootByParentId(parentId: string): Session | undefined {
+    const fromChild = this.childToRoot.get(parentId)
+    if (fromChild !== undefined) return fromChild
+    const fromAgent = this.ctx.agents.get(SessionId(parentId))?.session
+    if (fromAgent !== undefined) return fromAgent
+    const sessions = (this.ctx.get as (key: string) => unknown)('sessions') as { get?: (id: unknown) => Session | undefined } | undefined
+    return sessions?.get?.(parentId)
+  }
+
+  private registerSubagentFromHeader(childSession: Session): void {
+    const parentId = childSession.header.parentSession
+    if (parentId === undefined) return
+    const root = this.resolveRootByParentId(String(parentId))
+    if (root !== undefined && this.state(root).role !== null) {
+      const childId = String(childSession.header.id)
+      this.childToRoot.set(childId, root)
+      this.adapter.registerChild(childId, String(root.header.id))
+    }
+  }
+
+  private orchestratedRootOf(childSession: Session): Session | undefined {
+    const childId = String(childSession.header.id)
+    const cached = this.childToRoot.get(childId)
+    if (cached !== undefined) return cached
+    const parentId = childSession.header.parentSession
+    if (parentId === undefined) return undefined
+    return this.resolveRootByParentId(String(parentId))
+  }
+
+  private recordTask(session: Session, payload: TaskRecordPayload): void {
+    try {
+      appendPluginRecord(session, TASK_RECORD, payload)
+    } catch (error: unknown) {
+      this.ctx.logger.warn('dsh-orchestrator: task record write failed: %o', error)
+    }
+  }
+
+  private collectRoundTaskResults(session: Session, state: RoleUnitState): TaskResultSummary[] | undefined {
+    const recorded = this.roundTaskResults.get(session)
+    if ((recorded === undefined || recorded.size === 0) && state.taskItems.length === 0) {
+      return undefined
+    }
+    const out: TaskResultSummary[] = []
+    for (const item of state.taskItems) {
+      const hit = recorded?.get(item.id)
+      if (hit !== undefined) {
+        out.push(hit)
+      } else if (item.status !== 'pending' || state.parallelizable) {
+        const spec = state.tasks.find(t => t.id === item.id)
+        out.push({
+          id: item.id,
+          title: item.title,
+          mode: item.mode,
+          status: item.status,
+          ...(item.durationMs === undefined ? {} : { durationMs: item.durationMs }),
+          ...(item.childSessionId === undefined ? {} : { childSessionId: item.childSessionId }),
+          filesChanged: [],
+          verify: {
+            cmd: spec?.verify ?? '',
+            passed: item.verifyPassed === true,
+            snippet: item.error ?? (item.status === 'completed' ? 'ok' : item.status),
+          },
+          summary: item.error ?? item.status,
+          error: item.error ?? null,
+          replanTrigger: null,
+        })
+      }
+    }
+    if (out.length === 0 && recorded !== undefined) {
+      return [...recorded.values()]
+    }
+    return out.length > 0 ? out : undefined
   }
 
   /**
@@ -2570,6 +2988,9 @@ export default class Orchestrator extends Service {
       interrupted: false,
       planTruncated: nextState.planTruncated === true,
       goalActive,
+      parallelEnabled: values.parallelEnabled,
+      maxParallelTasks: limit(values.maxParallelTasks, 1, 8),
+      ...(nextState.lastTaskResults.length > 0 ? { taskResults: nextState.lastTaskResults } : {}),
       ...(reviewHint === undefined ? {} : { reviewHint }),
       ...(styleText === '' ? {} : { decisionStyleText: styleText }),
     }, lead)
@@ -2620,14 +3041,31 @@ export default class Orchestrator extends Service {
       })
       this.adapter.setRole(session, aborted.role, this.routesOf(valuesForResume))
       this.stepRole.set(session, aborted.role)
+      const resumedState = this.state(session)
       const lead = aborted.role === 'executor'
-        ? executorStateNotice(NOTICES.resume, event.plan ?? aborted.plan ?? '', event.notes, aborted.planTruncated)
+        ? executorStateNotice(
+          NOTICES.resume,
+          event.plan ?? aborted.plan ?? '',
+          event.notes,
+          aborted.planTruncated,
+          resumedState.tasks.length > 0
+            ? {
+              enabled: valuesForResume.parallelEnabled,
+              maxParallelTasks: limit(valuesForResume.maxParallelTasks, 1, 8),
+              tasks: resumedState.tasks,
+              parallelizable: resumedState.parallelizable,
+            }
+            : undefined,
+        )
         : plannerStateNotice({
           plan: event.plan,
           reviewRound: event.reviewRound,
           maxReviewRounds: limit(valuesForResume.maxReviewRounds, 1, 20),
           interrupted: false,
           planTruncated: aborted.planTruncated,
+          parallelEnabled: valuesForResume.parallelEnabled,
+          maxParallelTasks: limit(valuesForResume.maxParallelTasks, 1, 8),
+          ...(resumedState.lastTaskResults.length > 0 ? { taskResults: resumedState.lastTaskResults } : {}),
         }, NOTICES.resume)
       return withNotice(decision, lead, 'Orchestrator → resume after Stop')
     }
@@ -2759,6 +3197,8 @@ export default class Orchestrator extends Service {
         interrupted: state.role === 'executor',
         planTruncated: false,
         goalActive,
+        parallelEnabled: values.parallelEnabled,
+        maxParallelTasks: limit(values.maxParallelTasks, 1, 8),
         ...(styleText === '' ? {} : { decisionStyleText: styleText }),
       }), 'Orchestrator → PLANNER')
     }
@@ -2772,7 +3212,11 @@ export default class Orchestrator extends Service {
       const failures = limit(values.toolFailThreshold, 1, 20)
       if (state.consecutiveFailures >= failures) {
         const lead = NOTICES.failures(state.consecutiveFailures)
-        this.transition(session, 'planner', 'tool-failures', { selection: planner })
+        const lastTaskResults = this.collectRoundTaskResults(session, state)
+        this.transition(session, 'planner', 'tool-failures', {
+          selection: planner,
+          ...(lastTaskResults === undefined ? {} : { lastTaskResults }),
+        })
         this.adapter.setRole(session, 'planner', this.routesOf(values))
         this.stepRole.set(session, 'planner')
         return withNotice(decision, this.buildPlannerNotice(session, agent, values, lead), lead)
@@ -2780,7 +3224,11 @@ export default class Orchestrator extends Service {
       const cap = limit(values.executorStepCap, 0, 500)
       if (cap > 0 && state.executorSteps >= cap) {
         const lead = NOTICES.progress(state.executorSteps)
-        this.transition(session, 'planner', 'progress', { selection: planner })
+        const lastTaskResults = this.collectRoundTaskResults(session, state)
+        this.transition(session, 'planner', 'progress', {
+          selection: planner,
+          ...(lastTaskResults === undefined ? {} : { lastTaskResults }),
+        })
         this.adapter.setRole(session, 'planner', this.routesOf(values))
         this.stepRole.set(session, 'planner')
         return withNotice(decision, this.buildPlannerNotice(session, agent, values, lead), lead)
@@ -3042,6 +3490,16 @@ export default class Orchestrator extends Service {
     this.decisionStyle.delete(session)
     this.cdApproved.delete(session)
     this.pendingCdPath.delete(session)
+    this.roundTaskResults.delete(session)
+    const rootId = String(session.header.id)
+    this.adapter.unregisterParent(rootId)
+    for (const [childId, root] of this.childToRoot) {
+      if (root === session) {
+        this.childToRoot.delete(childId)
+        this.activeWorkerScopes.delete(childId)
+        this.childEventListeners.delete(childId)
+      }
+    }
     // Keep classifiedId / goalAskedId: they dedupe by message id and remain
     // valid across an off→on cycle. Clearing them would let a host replay of
     // the same message bill the decision layer twice after a re-activation.
@@ -3201,6 +3659,12 @@ type CommandResult = { kind: 'success' | 'error', text: string }
 
 function isAbort(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortError' || error.name === 'CancellationError')
+}
+
+/** Extract the `## Goal` section body from a markdown plan, if present. */
+function extractPlanGoal(plan: string): string {
+  const match = /^##\s+Goal\s*\n([\s\S]*?)(?=^##\s|\Z)/m.exec(plan)
+  return match ? match[1]!.trim() : ''
 }
 
 /** Trim and cap the planner's final reply for the completion card. */

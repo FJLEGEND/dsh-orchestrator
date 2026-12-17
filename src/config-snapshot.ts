@@ -16,7 +16,7 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Config as OrchestratorConfig } from './config.js'
+import type { Config as OrchestratorConfig, ParallelFailurePolicy } from './config.js'
 
 /** Snapshot filename inside the active profile directory. */
 export const SNAPSHOT_FILENAME = 'dsh-orchestrator.config.json'
@@ -34,6 +34,10 @@ export interface ConfigSnapshot {
   workspaceScoped: boolean
   workspaces: Record<string, unknown>
   plannerSkills: readonly string[]
+  parallelEnabled?: boolean
+  maxParallelTasks?: number
+  taskTimeoutMs?: number
+  parallelFailurePolicy?: ParallelFailurePolicy
 }
 
 export interface SettingsMutate {
@@ -112,6 +116,10 @@ export function snapshotFromConfig(config: OrchestratorConfig): ConfigSnapshot {
     workspaceScoped: config.workspaceScoped.get(),
     workspaces: config.workspaces.get() as Record<string, unknown>,
     plannerSkills: config.plannerSkills.get(),
+    parallelEnabled: config.parallelEnabled.get(),
+    maxParallelTasks: config.maxParallelTasks.get(),
+    taskTimeoutMs: config.taskTimeoutMs.get(),
+    parallelFailurePolicy: config.parallelFailurePolicy.get(),
   }
 }
 
@@ -143,6 +151,10 @@ export function opsFromSnapshot(snapshot: ConfigSnapshot, config: OrchestratorCo
   set(['combos'], snapshot.combos ?? {})
   const fields = ['executorStepCap', 'toolFailThreshold', 'maxReviewRounds', 'workspaceScoped', 'plannerSkills'] as const
   for (const field of fields) set([field], snapshot[field])
+  const parallelFields = ['parallelEnabled', 'maxParallelTasks', 'taskTimeoutMs', 'parallelFailurePolicy'] as const
+  for (const field of parallelFields) {
+    if (snapshot[field] !== undefined) set([field], snapshot[field])
+  }
   const currentWorkspaces = config.workspaces.get()
   if (isRecord(currentWorkspaces) && Object.keys(currentWorkspaces).length > 0) {
     // Leave non-empty workspace overrides untouched.

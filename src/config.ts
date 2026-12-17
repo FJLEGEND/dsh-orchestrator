@@ -34,6 +34,9 @@ import type { DecisionBackendName } from './decision/backends.js'
 /** How the decision layer's review verdict is used. */
 export type DecisionReviewMode = 'hint' | 'gate'
 
+/** How parallel execution reacts when one sibling task fails. */
+export type ParallelFailurePolicy = 'continue' | 'fail-fast'
+
 /** One route: provider/model plus an optional reasoning effort ('' = model default). */
 export interface RouteConfig {
   provider: Volatile<string>
@@ -57,6 +60,10 @@ export interface WorkspaceOverride {
    * global value"; the resolution order is workspace → global → ask once.
    */
   askStyle?: string
+  parallelEnabled?: boolean
+  maxParallelTasks?: number
+  taskTimeoutMs?: number
+  parallelFailurePolicy?: ParallelFailurePolicy
 }
 
 /**
@@ -140,6 +147,14 @@ export interface Config {
    * has to be distinguishable from "inherit" by emptiness alone.
    */
   askStyle: Volatile<string>
+  /** Master switch for parallel DAG planning and subagent execution (default true). */
+  parallelEnabled: Volatile<boolean>
+  /** Maximum concurrent executor subagents per plan (1–8, default 3). */
+  maxParallelTasks: Volatile<number>
+  /** Per-task timeout in milliseconds (0 = no timeout, or 30000–1800000, default 300000). */
+  taskTimeoutMs: Volatile<number>
+  /** Behavior when a parallel sibling fails ('continue' | 'fail-fast'). */
+  parallelFailurePolicy: Volatile<ParallelFailurePolicy>
 }
 
 /** A partial route inside a workspace override: every key optional, no defaults. */
@@ -177,6 +192,10 @@ const WorkspaceOverrideConfig = z.object({
   maxReviewRounds: z.number(),
   // Same sentinel as the global field: '' = inherit the global ask style.
   askStyle: z.string().default(''),
+  parallelEnabled: z.boolean(),
+  maxParallelTasks: z.number(),
+  taskTimeoutMs: z.number(),
+  parallelFailurePolicy: z.union([z.const('continue'), z.const('fail-fast')]),
 })
 
 export const Config = z.object({
@@ -217,4 +236,8 @@ export const Config = z.object({
   // and the log clamps on read so a hand-edited patch cannot widen retention.
   decisionLogRetentionDays: z.number().default(7).volatile(),
   askStyle: z.string().default('').volatile(),
+  parallelEnabled: z.boolean().default(true).volatile(),
+  maxParallelTasks: z.number().default(3).volatile(),
+  taskTimeoutMs: z.number().default(300000).volatile(),
+  parallelFailurePolicy: z.union([z.const('continue'), z.const('fail-fast')]).default('continue').volatile(),
 })

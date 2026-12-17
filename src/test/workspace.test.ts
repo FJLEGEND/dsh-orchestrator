@@ -11,6 +11,10 @@ const GLOBAL = {
   toolFailThreshold: 2,
   maxReviewRounds: 10,
   askStyle: '',
+  parallelEnabled: true,
+  maxParallelTasks: 3,
+  taskTimeoutMs: 300000,
+  parallelFailurePolicy: 'continue' as const,
 }
 
 test('workspaceScoped defaults to on and workspaces start empty', () => {
@@ -115,6 +119,10 @@ test('applyOverride keeps the base object when the override is absent', () => {
     toolFailThreshold: 2,
     maxReviewRounds: 2,
     askStyle: '',
+    parallelEnabled: true,
+    maxParallelTasks: 3,
+    taskTimeoutMs: 300000,
+    parallelFailurePolicy: 'continue' as const,
   }
   assert.equal(applyOverride(base, undefined), base)
   assert.equal(applyOverride(base, { enabled: false }).enabled, false)
