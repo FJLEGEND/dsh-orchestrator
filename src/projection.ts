@@ -6,10 +6,11 @@ import { z } from 'zod'
 import type { ZodType } from 'zod'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
-import { ASK_RECORD, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TOOL_CONTENT_MAX_CHARS } from './types.js'
+import { ASK_RECORD, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from './types.js'
 import type {
   AskRecordPayload, OrchestratorView, PhaseAskBatch, PhaseAskItem, PhaseCardSnapshot, PhaseReply, PhaseSealEvent,
-  PhaseTodoItem, PhaseToolCall, Role, RoleActivity, RoleEvent, RoleSelection, RoleUnitState,
+  PhaseTaskItem, PhaseTodoItem, PhaseToolCall, PlanTaskSpec, Role, RoleActivity, RoleEvent, RoleSelection, RoleUnitState,
+  TaskRecordPayload, TaskResultSummary,
 } from './types.js'
 
 const ROLE_REASONS = ['activate', 'off', 'handoff', 'review', 'progress', 'tool-failures', 'user', 'model-changed', 'done'] as const
@@ -58,6 +59,69 @@ const phaseReplySchema = z.object({
   text: z.string(),
 })
 
+const taskStatusSchema = z.enum(['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'])
+
+const planTaskSpecSchema = z.object({
+  id: z.string(),
+  dependsOn: z.array(z.string()),
+  writes: z.array(z.string()),
+  sharedResources: z.array(z.string()).optional(),
+  title: z.string(),
+  instruction: z.string(),
+  verify: z.string(),
+  mode: z.enum(['subagent', 'inline']).optional(),
+})
+
+const phaseTaskItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  dependsOn: z.array(z.string()),
+  mode: z.enum(['subagent', 'inline']),
+  status: taskStatusSchema,
+  childSessionId: z.string().optional(),
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
+  durationMs: z.number().optional(),
+  latestTool: z.string().optional(),
+  toolCalls: z.number().int().nonnegative(),
+  toolFailures: z.number().int().nonnegative(),
+  reasoningBlocks: z.number().int().nonnegative(),
+  blockedBy: z.string().optional(),
+  error: z.string().optional(),
+  verifyPassed: z.boolean().optional(),
+})
+
+const taskResultSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  mode: z.enum(['subagent', 'inline']),
+  status: taskStatusSchema,
+  stopReason: z.string().optional(),
+  durationMs: z.number().optional(),
+  childSessionId: z.string().optional(),
+  filesChanged: z.array(z.string()),
+  verify: z.object({
+    cmd: z.string(),
+    passed: z.boolean(),
+    snippet: z.string(),
+  }),
+  summary: z.string(),
+  error: z.string().nullable(),
+  replanTrigger: z.string().nullable(),
+  structuredFallback: z.boolean().optional(),
+})
+
+export const taskRecordSchema = z.union([
+  z.object({
+    op: z.literal('init'),
+    tasks: z.array(phaseTaskItemSchema),
+  }),
+  z.object({
+    op: z.literal('update'),
+    task: phaseTaskItemSchema.partial().extend({ id: z.string() }),
+  }),
+])
+
 export const phaseCardSchema = z.object({
   openSeq: z.number(),
   role: z.enum(['planner', 'executor']),
@@ -66,6 +130,7 @@ export const phaseCardSchema = z.object({
   asks: z.array(phaseAskBatchSchema),
   todos: z.array(phaseTodoItemSchema),
   replies: z.array(phaseReplySchema),
+  tasks: z.array(phaseTaskItemSchema).optional(),
 })
 
 export const phaseSealEventSchema = z.object({
@@ -111,6 +176,10 @@ const roleUnitStateObject = z.object({
   sessionSteps: z.number().int().nonnegative(),
   sessionTodos: z.array(phaseTodoItemSchema),
   running: z.boolean(),
+  tasks: z.array(planTaskSpecSchema),
+  parallelizable: z.boolean(),
+  taskItems: z.array(phaseTaskItemSchema),
+  lastTaskResults: z.array(taskResultSummarySchema),
   history: z.array(z.object({
     role: z.enum(['planner', 'executor']).nullable(),
     reason: z.enum(ROLE_REASONS),
@@ -392,6 +461,95 @@ function sameTodos(left: readonly PhaseTodoItem[], right: readonly PhaseTodoItem
   return true
 }
 
+/** Build initial PhaseTaskItem rows from PlanTaskSpec definitions. */
+export function planTaskItemsOf(tasks: readonly PlanTaskSpec[]): PhaseTaskItem[] {
+  return tasks.map(t => ({
+    id: t.id,
+    title: t.title,
+    dependsOn: [...t.dependsOn],
+    mode: t.mode ?? 'subagent',
+    status: 'pending',
+    toolCalls: 0,
+    toolFailures: 0,
+    reasoningBlocks: 0,
+  }))
+}
+
+/** Project PhaseTaskItem rows onto standard PhaseTodoItem rows for host Todo / Guard 2 parity. */
+export function taskItemsToTodos(items: readonly PhaseTaskItem[]): PhaseTodoItem[] {
+  return items.map((item, idx) => ({
+    no: idx + 1,
+    text: `${item.id}: ${item.title}`,
+    status: item.status === 'completed'
+      ? 'completed'
+      : item.status === 'running'
+        ? 'in_progress'
+        : 'pending',
+  }))
+}
+
+/** Settle any still-running tasks to cancelled when a turn/phase terminates early. */
+export function settleRunningTasks(items: readonly PhaseTaskItem[]): PhaseTaskItem[] {
+  let changed = false
+  const next = items.map((item) => {
+    if (item.status !== 'running') return item
+    changed = true
+    return { ...item, status: 'cancelled' as const, error: item.error ?? 'interrupted' }
+  })
+  return changed ? next : (items as PhaseTaskItem[])
+}
+
+function sameTaskItems(left: readonly PhaseTaskItem[] | undefined, right: readonly PhaseTaskItem[] | undefined): boolean {
+  const l = left ?? []
+  const r = right ?? []
+  if (l.length !== r.length) return false
+  for (let i = 0; i < l.length; i++) {
+    const a = l[i]!, b = r[i]!
+    if (a.id !== b.id
+      || a.title !== b.title
+      || a.mode !== b.mode
+      || a.status !== b.status
+      || a.childSessionId !== b.childSessionId
+      || a.startedAt !== b.startedAt
+      || a.finishedAt !== b.finishedAt
+      || a.durationMs !== b.durationMs
+      || a.latestTool !== b.latestTool
+      || a.toolCalls !== b.toolCalls
+      || a.toolFailures !== b.toolFailures
+      || a.reasoningBlocks !== b.reasoningBlocks
+      || a.blockedBy !== b.blockedBy
+      || a.error !== b.error
+      || a.verifyPassed !== b.verifyPassed
+      || a.dependsOn.length !== b.dependsOn.length
+      || a.dependsOn.some((d, idx) => d !== b.dependsOn[idx])) {
+      return false
+    }
+  }
+  return true
+}
+
+function samePlanTasks(left: readonly PlanTaskSpec[], right: readonly PlanTaskSpec[]): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!, b = right[i]!
+    if (a.id !== b.id || a.title !== b.title || a.mode !== b.mode || a.verify !== b.verify || a.instruction !== b.instruction) return false
+    if (a.dependsOn.length !== b.dependsOn.length || a.dependsOn.some((d, idx) => d !== b.dependsOn[idx])) return false
+    if (a.writes.length !== b.writes.length || a.writes.some((w, idx) => w !== b.writes[idx])) return false
+  }
+  return true
+}
+
+function sameTaskResults(left: readonly TaskResultSummary[], right: readonly TaskResultSummary[]): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i]!, b = right[i]!
+    if (a.id !== b.id || a.status !== b.status || a.stopReason !== b.stopReason || a.summary !== b.summary || a.error !== b.error || a.verify.passed !== b.verify.passed) {
+      return false
+    }
+  }
+  return true
+}
+
 function sameCard(left: PhaseCardSnapshot | null, right: PhaseCardSnapshot | null): boolean {
   if (left === right) return true
   if (left === null || right === null) return false
@@ -403,7 +561,10 @@ function sameCard(left: PhaseCardSnapshot | null, right: PhaseCardSnapshot | nul
       || left.latestTool.content !== right.latestTool.content
       || left.latestTool.status !== right.latestTool.status) return false
   }
-  if (!sameTodos(left.todos, right.todos) || left.asks.length !== right.asks.length || left.replies.length !== right.replies.length) return false
+  if (!sameTodos(left.todos, right.todos)
+    || !sameTaskItems(left.tasks, right.tasks)
+    || left.asks.length !== right.asks.length
+    || left.replies.length !== right.replies.length) return false
   for (let i = 0; i < left.asks.length; i++) {
     const a = left.asks[i], b = right.asks[i]
     if (!a || !b || a.callId !== b.callId || a.items.length !== b.items.length) return false
@@ -496,6 +657,10 @@ function sameView(left: OrchestratorView, right: OrchestratorView): boolean {
     // delta is now safe by construction rather than by coincidence.
     && sameActivity(left.phase, right.phase)
     && sameTodos(left.sessionTodos, right.sessionTodos)
+    && left.parallelizable === right.parallelizable
+    && samePlanTasks(left.tasks, right.tasks)
+    && sameTaskItems(left.taskItems, right.taskItems)
+    && sameTaskResults(left.lastTaskResults, right.lastTaskResults)
     && sameSelection(left.selection, right.selection)
     && sameSelection(left.restore, right.restore)
     && sameCard(left.activeCard, right.activeCard)
@@ -534,7 +699,9 @@ export const roleProjectionDefinition = {
   // state shape is unchanged, but an ask opened between a role record and a
   // checkpoint now lands in `activeCard.asks`; bumping forces a replay of v10
   // rows so a restored card does not silently show no pending question.
-  stateVersion: 11,
+  // 11 → 12: structured DAG tasks (`tasks`, `parallelizable`, `taskItems`,
+  // `lastTaskResults`) and `plugin:dsh-orchestrator/task` join the fold.
+  stateVersion: 12,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -570,6 +737,10 @@ export const roleProjectionDefinition = {
     sessionSteps: 0,
     sessionTodos: [],
     running: false,
+    tasks: [],
+    parallelizable: false,
+    taskItems: [],
+    lastTaskResults: [],
   }),
   apply: (state: RoleUnitState, event: SessionEvent): RoleUnitState => {
     // Plugin records are not `SessionEventMap` members, so the type below is
@@ -590,11 +761,29 @@ export const roleProjectionDefinition = {
       // A record that opens a fresh user turn restarts the activity counters;
       // handoffs and progress returns continue the same turn.
       const resetActivity = record.reason === 'user' || record.reason === 'activate' || record.reason === 'off'
+      const tasks = record.plan === null
+        ? []
+        : (record.tasks ?? (record.plan === state.plan ? state.tasks : []))
+      const parallelizable = record.plan === null
+        ? false
+        : (record.parallelizable ?? (record.plan === state.plan ? state.parallelizable : false))
+      const lastTaskResults = record.plan === null
+        ? []
+        : (record.lastTaskResults ?? (record.plan === state.plan ? state.lastTaskResults : []))
+      const taskItems: PhaseTaskItem[] = record.plan === null
+        ? []
+        : record.role === 'executor'
+          ? (record.tasks !== undefined && record.tasks.length > 0
+            ? planTaskItemsOf(record.tasks)
+            : (record.plan !== state.plan ? [] : settleRunningTasks(state.taskItems)))
+          : settleRunningTasks(state.taskItems)
       const sessionTodos = record.plan === null
         ? []
-        : (record.role === 'executor' && (state.sessionTodos.length === 0 || record.plan !== state.plan))
-          ? planTodosOf(record.plan)
-          : state.sessionTodos
+        : taskItems.length > 0
+          ? taskItemsToTodos(taskItems)
+          : (record.role === 'executor' && (state.sessionTodos.length === 0 || record.plan !== state.plan))
+            ? planTodosOf(record.plan)
+            : state.sessionTodos
       const running = record.reason === 'done' || record.reason === 'off' ? false : state.running
       const activeCard: PhaseCardSnapshot | null = record.role === null || record.reason === 'done'
         ? null
@@ -604,8 +793,11 @@ export const roleProjectionDefinition = {
           startedAt: event.time,
           latestTool: null,
           asks: [],
-          todos: record.role === 'executor' ? planTodosOf(record.plan) : [],
+          todos: record.role === 'executor'
+            ? (taskItems.length > 0 ? taskItemsToTodos(taskItems) : planTodosOf(record.plan))
+            : [],
           replies: [],
+          ...(record.role === 'executor' && taskItems.length > 0 ? { tasks: taskItems } : {}),
         }
       return {
         role: record.role,
@@ -637,6 +829,10 @@ export const roleProjectionDefinition = {
         sessionSteps: state.sessionSteps,
         sessionTodos,
         running,
+        tasks,
+        parallelizable,
+        taskItems,
+        lastTaskResults,
       }
     }
     const seal = phaseDataOf(event)
@@ -678,6 +874,49 @@ export const roleProjectionDefinition = {
       }
       return { ...state, activeCard: { ...state.activeCard, asks } }
     }
+    const taskRecord = taskDataOf(event)
+    if (taskRecord !== undefined) {
+      if (state.role === null) return state
+      if (taskRecord.op === 'init') {
+        const taskItems = taskRecord.tasks
+        const todos = taskItems.length > 0 ? taskItemsToTodos(taskItems) : state.sessionTodos
+        const activeCard = state.activeCard !== null
+          ? { ...state.activeCard, ...(taskItems.length > 0 ? { tasks: taskItems } : {}), todos }
+          : null
+        return { ...state, taskItems, sessionTodos: todos, activeCard }
+      }
+      const patch = taskRecord.task
+      const sourceItems = state.taskItems.length > 0 ? state.taskItems : (state.activeCard?.tasks ?? [])
+      const idx = sourceItems.findIndex(item => item.id === patch.id)
+      if (idx === -1) return state
+      const prev = sourceItems[idx]!
+      const updated: PhaseTaskItem = { ...prev, ...patch }
+      const dCalls = Math.max(0, updated.toolCalls - prev.toolCalls)
+      const dFails = Math.max(0, updated.toolFailures - prev.toolFailures)
+      const dReason = Math.max(0, updated.reasoningBlocks - prev.reasoningBlocks)
+      const taskItems = sourceItems.map((item, i) => (i === idx ? updated : item))
+      const todos = taskItemsToTodos(taskItems)
+      const bumpActivity = (act: RoleActivity): RoleActivity => (dCalls === 0 && dFails === 0 && dReason === 0)
+        ? act
+        : {
+          toolCalls: act.toolCalls + dCalls,
+          toolFailures: act.toolFailures + dFails,
+          reasoningBlocks: act.reasoningBlocks + dReason,
+          byTool: act.byTool,
+        }
+      const activeCard = state.activeCard !== null
+        ? { ...state.activeCard, tasks: taskItems, todos }
+        : null
+      return {
+        ...state,
+        taskItems,
+        sessionTodos: todos,
+        activeCard,
+        activity: bumpActivity(state.activity),
+        phase: bumpActivity(state.phase),
+        sessionActivity: bumpActivity(state.sessionActivity),
+      }
+    }
     if ((event.type as string) === 'todo/write') {
       if (state.role === null) return state
       const nextTodos = parseTodoItems((event.data as { todos?: unknown } | undefined)?.todos)
@@ -692,7 +931,23 @@ export const roleProjectionDefinition = {
         return state.running ? state : { ...state, running: true }
       }
       case 'turn/end': {
-        return !state.running ? state : { ...state, running: false }
+        const settledItems = settleRunningTasks(state.taskItems)
+        const settledCardTasks = state.activeCard?.tasks !== undefined
+          ? settleRunningTasks(state.activeCard.tasks)
+          : undefined
+        const tasksChanged = settledItems !== state.taskItems
+          || (settledCardTasks !== undefined && settledCardTasks !== state.activeCard?.tasks)
+        if (!state.running && !tasksChanged) return state
+        const activeCard = state.activeCard !== null && settledCardTasks !== undefined && settledCardTasks !== state.activeCard.tasks
+          ? { ...state.activeCard, tasks: settledCardTasks, todos: taskItemsToTodos(settledCardTasks) }
+          : state.activeCard
+        return {
+          ...state,
+          running: false,
+          taskItems: settledItems,
+          sessionTodos: tasksChanged && settledItems.length > 0 ? taskItemsToTodos(settledItems) : state.sessionTodos,
+          activeCard,
+        }
       }
       case 'step/start': {
         if (state.role === null) return state
@@ -909,6 +1164,9 @@ export const roleEventSchema = z.object({
   summary: z.string().optional(),
   direct: z.literal(true).optional(),
   closedCard: phaseCardSchema.optional(),
+  tasks: z.array(planTaskSpecSchema).optional(),
+  parallelizable: z.boolean().optional(),
+  lastTaskResults: z.array(taskResultSummarySchema).optional(),
 })
 
 /**
@@ -940,12 +1198,20 @@ export function askDataOf(event: SessionEvent): AskRecordPayload | undefined {
   return parsed.success ? parsed.data as AskRecordPayload : undefined
 }
 
+/** The payload of a `plugin:dsh-orchestrator/task` record, or undefined. */
+export function taskDataOf(event: SessionEvent): TaskRecordPayload | undefined {
+  if ((event.type as string) !== TASK_RECORD) return undefined
+  if (event.ignorable !== true) return undefined
+  const parsed = taskRecordSchema.safeParse(event.data)
+  return parsed.success ? parsed.data as TaskRecordPayload : undefined
+}
+
 /** Build the event for a role transition. */
 export function roleEvent(
   state: RoleUnitState,
   role: Role | null,
   reason: RoleEvent['reason'],
-  patch: Partial<Pick<RoleEvent, 'plan' | 'planTruncated' | 'notes' | 'selection' | 'restore' | 'summary' | 'direct' | 'reviewRound'>> = {},
+  patch: Partial<Pick<RoleEvent, 'plan' | 'planTruncated' | 'notes' | 'selection' | 'restore' | 'summary' | 'direct' | 'reviewRound' | 'tasks' | 'parallelizable' | 'lastTaskResults'>> = {},
 ): RoleEvent {
   const plan = patch.plan === undefined ? state.plan : patch.plan
   const planTruncated = patch.planTruncated ?? (plan === state.plan ? state.planTruncated : undefined)
@@ -955,11 +1221,17 @@ export function roleEvent(
     : reason === 'done'
       ? { phase: { ...state.activity }, phaseSteps: state.turnSteps }
       : { phase: { ...state.phase }, phaseSteps: state.executorSteps }
-  const closedCard = state.activeCard === null
+  let closedCard = state.activeCard === null
     ? undefined
     : reason === 'handoff' && state.activeCard.latestTool?.name === 'orchestrator_handoff' && state.activeCard.latestTool.status === 'running'
       ? { ...state.activeCard, latestTool: { ...state.activeCard.latestTool, status: 'done' as const } }
       : state.activeCard
+  if (closedCard !== undefined && closedCard.tasks !== undefined) {
+    const settled = settleRunningTasks(closedCard.tasks)
+    if (settled !== closedCard.tasks) {
+      closedCard = { ...closedCard, tasks: settled, todos: taskItemsToTodos(settled) }
+    }
+  }
   return {
     role,
     reason,
@@ -975,6 +1247,9 @@ export function roleEvent(
     restore: patch.restore === undefined ? state.restore : patch.restore,
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
     ...(patch.direct === undefined ? {} : { direct: patch.direct }),
+    ...(patch.tasks === undefined ? {} : { tasks: patch.tasks }),
+    ...(patch.parallelizable === undefined ? {} : { parallelizable: patch.parallelizable }),
+    ...(patch.lastTaskResults === undefined ? {} : { lastTaskResults: patch.lastTaskResults }),
     ...(closedCard === undefined ? {} : { closedCard }),
     // Freeze the closing phase's counters (or the whole turn's totals for
     // `done`) into the card BEFORE the fold resets `state.phase`. Opening

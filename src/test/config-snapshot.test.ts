@@ -38,6 +38,10 @@ const GOOD_SNAPSHOT: ConfigSnapshot = {
   workspaceScoped: true,
   workspaces: {},
   plannerSkills: ['grilling'],
+  parallelEnabled: true,
+  maxParallelTasks: 3,
+  taskTimeoutMs: 300000,
+  parallelFailurePolicy: 'continue',
 }
 
 function withProfile(fn: (dir: string, ctx: SnapshotContext, calls: unknown[][]) => void | Promise<void>): () => Promise<void> {
@@ -104,8 +108,27 @@ test('opsFromSnapshot addresses every model field', () => {
     'executor.provider', 'executor.model', 'executor.effort',
     'combos', 'executorStepCap', 'toolFailThreshold', 'maxReviewRounds',
     'workspaceScoped', 'workspaces', 'plannerSkills',
+    'parallelEnabled', 'maxParallelTasks', 'taskTimeoutMs', 'parallelFailurePolicy',
   ]) assert.ok(paths.includes(field), `missing op for ${field}`)
   assert.equal(ops.length, paths.length)
+})
+
+test('opsFromSnapshot omits parallel fields when restoring a legacy snapshot without them', () => {
+  const legacy: ConfigSnapshot = {
+    planner: GOOD_SNAPSHOT.planner,
+    executor: GOOD_SNAPSHOT.executor,
+    combos: GOOD_SNAPSHOT.combos,
+    executorStepCap: GOOD_SNAPSHOT.executorStepCap,
+    toolFailThreshold: GOOD_SNAPSHOT.toolFailThreshold,
+    maxReviewRounds: GOOD_SNAPSHOT.maxReviewRounds,
+    workspaceScoped: GOOD_SNAPSHOT.workspaceScoped,
+    workspaces: GOOD_SNAPSHOT.workspaces,
+    plannerSkills: GOOD_SNAPSHOT.plannerSkills,
+  }
+  const ops = opsFromSnapshot(legacy, Config({}))
+  const paths = ops.map(op => op.path.join('.'))
+  assert.equal(paths.includes('parallelEnabled'), false)
+  assert.equal(paths.includes('maxParallelTasks'), false)
 })
 
 test('opsFromSnapshot skips workspaces when the live config already has overrides', () => {

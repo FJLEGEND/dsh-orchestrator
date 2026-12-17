@@ -63,6 +63,16 @@ export function reviewFileName(round: number): string {
   return `review-${round}.md`
 }
 
+/** File name of the structured DAG tasks handed off at round `round`. */
+export function tasksFileName(round: number): string {
+  return `plan-${round}.tasks.json`
+}
+
+/** File name of the parallel task execution results recorded for round `round`. */
+export function resultsFileName(round: number): string {
+  return `results-${round}.json`
+}
+
 /**
  * Sequence number for a session's NEXT plan: the largest purely numeric
  * subdirectory under `sessionDir` plus one, derived by a readdir scan so a

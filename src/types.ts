@@ -75,6 +75,62 @@ export interface PhaseReply {
   text: string
 }
 
+export type TaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | 'cancelled'
+
+export interface PlanTaskSpec {
+  id: string
+  dependsOn: string[]
+  writes: string[]
+  sharedResources?: string[]
+  title: string
+  instruction: string
+  verify: string
+  mode?: 'subagent' | 'inline'
+}
+
+export interface PhaseTaskItem {
+  id: string
+  title: string
+  dependsOn: string[]
+  mode: 'subagent' | 'inline'
+  status: TaskStatus
+  childSessionId?: string
+  startedAt?: number
+  finishedAt?: number
+  durationMs?: number
+  latestTool?: string
+  toolCalls: number
+  toolFailures: number
+  reasoningBlocks: number
+  blockedBy?: string
+  error?: string
+  verifyPassed?: boolean
+}
+
+export type TaskRecordPayload
+  = | { op: 'init', tasks: PhaseTaskItem[] }
+    | { op: 'update', task: Partial<PhaseTaskItem> & { id: string } }
+
+export interface TaskResultSummary {
+  id: string
+  title: string
+  mode: 'subagent' | 'inline'
+  status: TaskStatus
+  stopReason?: string
+  durationMs?: number
+  childSessionId?: string
+  filesChanged: string[]
+  verify: {
+    cmd: string
+    passed: boolean
+    snippet: string
+  }
+  summary: string
+  error: string | null
+  replanTrigger: string | null
+  structuredFallback?: boolean
+}
+
 /** Snapshot of one Planner or Executor phase card (live in projection, frozen on close). */
 export interface PhaseCardSnapshot {
   /** Session log seq of the role record that opened this phase. */
@@ -85,6 +141,7 @@ export interface PhaseCardSnapshot {
   asks: PhaseAskBatch[]
   todos: PhaseTodoItem[]
   replies: PhaseReply[]
+  tasks?: PhaseTaskItem[]
 }
 
 export interface PhaseSealEvent {
@@ -146,6 +203,12 @@ export interface RoleEvent {
   direct?: true
   /** Frozen card payload of the phase closed by this transition. */
   closedCard?: PhaseCardSnapshot
+  /** Optional structured DAG tasks handed off with this plan. */
+  tasks?: PlanTaskSpec[]
+  /** Whether the DAG has parallelizable subagent work. */
+  parallelizable?: boolean
+  /** Authoritative per-task summaries attached when returning to planner review. */
+  lastTaskResults?: TaskResultSummary[]
 }
 
 /** One folded role transition, kept for diagnostics (the transcript timeline reads records directly). */
@@ -222,6 +285,14 @@ export interface RoleUnitState extends RoleEvent {
    * it back. Older logs fold to `null`.
    */
   restore: RoleSelection | null
+  /** Active structured DAG tasks for the current plan. */
+  tasks: PlanTaskSpec[]
+  /** Whether the current plan's DAG supports parallel subagent execution. */
+  parallelizable: boolean
+  /** Live per-task runtime status folded from `TASK_RECORD`. */
+  taskItems: PhaseTaskItem[]
+  /** Authoritative task result summaries for the current/latest review cycle. */
+  lastTaskResults: TaskResultSummary[]
 }
 
 /**
@@ -255,6 +326,9 @@ export const PHASE_RECORD = 'plugin:dsh-orchestrator/phase' as const
 /** Record type reporting one ask's open/settlement inside the active phase card. */
 export const ASK_RECORD = 'plugin:dsh-orchestrator/ask' as const
 
+/** Record type reporting parallel task initialization and per-task progress/outcomes. */
+export const TASK_RECORD = 'plugin:dsh-orchestrator/task' as const
+
 /**
  * Out-of-repo plugins must NOT add `SessionEventMap` members: the persistence
  * read path refuses a log whose event type is outside the harness's generated
@@ -270,6 +344,8 @@ declare module '@deepseek-ai/dsh-session/types' {
     'plugin:dsh-orchestrator/phase': PhaseSealEvent
     /** Opens or settles one ask batch in the active phase card. */
     'plugin:dsh-orchestrator/ask': AskRecordPayload
+    /** Parallel task lifecycle updates for the active executor phase. */
+    'plugin:dsh-orchestrator/task': TaskRecordPayload
   }
 }
 
@@ -287,6 +363,33 @@ export const REPLY_MAX_CHARS = 4000
 
 /** Maximum replies retained per phase card. */
 export const PHASE_REPLIES_CAP = 12
+
+/** Maximum number of structured tasks allowed in one plan DAG. */
+export const MAX_PLAN_TASKS = 20
+
+/** Maximum chars for a single task's title. */
+export const TASK_TITLE_MAX_CHARS = 120
+
+/** Maximum chars for a single task's self-contained instruction. */
+export const TASK_INSTRUCTION_MAX_CHARS = 2000
+
+/** Maximum chars for a single task's verify command or check. */
+export const TASK_VERIFY_MAX_CHARS = 500
+
+/** Maximum chars for a single task's summary in results. */
+export const TASK_SUMMARY_MAX_CHARS = 300
+
+/** Maximum chars for a single task's error message. */
+export const TASK_ERROR_MAX_CHARS = 240
+
+/** Maximum chars for a single task's verify snippet. */
+export const TASK_VERIFY_SNIPPET_MAX_CHARS = 200
+
+/** Maximum chars for a single task's live latestTool line. */
+export const TASK_TOOL_SUMMARY_MAX_CHARS = 120
+
+/** Maximum JSON budget for `<task_results>` injected into planner review notice. */
+export const TASK_RESULTS_BUDGET_CHARS = 6000
 
 /**
  * The planner's tool policy lives in `policy.ts` (ticket 013). The boundary is

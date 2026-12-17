@@ -141,6 +141,10 @@ interface Draft {
   executorStepCap: number
   toolFailThreshold: number
   maxReviewRounds: number
+  parallelEnabled?: boolean
+  maxParallelTasks?: number
+  taskTimeoutMs?: number
+  parallelFailurePolicy?: 'continue' | 'fail-fast'
   quotaEnabled?: boolean
   decisionEnabled?: boolean
   decisionClassify?: boolean
@@ -364,6 +368,10 @@ const draft = (over: Partial<Draft> = {}): Draft => ({
   executorStepCap: 0,
   toolFailThreshold: 2,
   maxReviewRounds: 10,
+  parallelEnabled: true,
+  maxParallelTasks: 3,
+  taskTimeoutMs: 300000,
+  parallelFailurePolicy: 'continue',
   quotaEnabled: true,
   decisionEnabled: false,
   decisionClassify: false,
@@ -446,6 +454,10 @@ describe('draft normalization', () => {
       executorStepCap: 0,
       toolFailThreshold: 2,
       maxReviewRounds: 10,
+      parallelEnabled: true,
+      maxParallelTasks: 3,
+      taskTimeoutMs: 300000,
+      parallelFailurePolicy: 'continue',
       quotaEnabled: false,
       decisionEnabled: false,
       decisionClassify: false,
@@ -4302,5 +4314,91 @@ describe('dsh 0.3.0-rc.1 remote.models.catalog integration', () => {
     assert.equal(snap.status, 'error')
     assert.deepEqual(snap.groups, [])
     assert.ok(snap.error)
+  })
+})
+
+describe('parallel UI: settings, 6-state card, and dock badge', () => {
+  const t: Translate = (key, vars) => {
+    let out = key
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v))
+    }
+    return out
+  }
+
+  it('normalizes, validates, diffs, and inherits parallel config fields', () => {
+    const def = __test.normalize(undefined)
+    assert.equal(def.parallelEnabled, true)
+    assert.equal(def.maxParallelTasks, 3)
+    assert.equal(def.taskTimeoutMs, 300000)
+    assert.equal(def.parallelFailurePolicy, 'continue')
+
+    assert.deepEqual(__test.diffOps(draft(), draft({ parallelEnabled: false, maxParallelTasks: 5, taskTimeoutMs: 0, parallelFailurePolicy: 'fail-fast' })), [
+      { op: 'set', path: ['parallelEnabled'], value: false },
+      { op: 'set', path: ['parallelFailurePolicy'], value: 'fail-fast' },
+      { op: 'set', path: ['maxParallelTasks'], value: 5 },
+      { op: 'set', path: ['taskTimeoutMs'], value: 0 },
+    ])
+
+    const invalidTimeout = __test.validate(draft({ taskTimeoutMs: 5000 }), t)
+    assert.ok(invalidTimeout.some(e => e.includes('taskTimeoutShort')))
+    assert.deepEqual(__test.validate(draft({ taskTimeoutMs: 0 }), t), [])
+
+    const wsApplied = __test.applied(draft(), { parallelEnabled: false, maxParallelTasks: 2, parallelFailurePolicy: 'fail-fast' })
+    assert.equal(wsApplied.parallelEnabled, false)
+    assert.equal(wsApplied.maxParallelTasks, 2)
+    assert.equal(wsApplied.parallelFailurePolicy, 'fail-fast')
+  })
+
+  it('renders 6-state parallel tasks in OrchestratorPhaseCard and parallel/error states in dockTaskBadgeOf', () => {
+    const tasks = [
+      { id: 't1', title: 'Setup', dependsOn: [], mode: 'subagent', status: 'completed', durationMs: 1200, toolCalls: 2, toolFailures: 0 },
+      { id: 't2', title: 'API', dependsOn: ['t1'], mode: 'subagent', status: 'running', childSessionId: 'sess_child_2', latestTool: 'edit src/api.ts', toolCalls: 3, toolFailures: 0 },
+      { id: 't3', title: 'UI', dependsOn: ['t1'], mode: 'subagent', status: 'failed', error: 'type error', toolCalls: 1, toolFailures: 1 },
+      { id: 't4', title: 'Integrate', dependsOn: ['t3'], mode: 'inline', status: 'blocked', blockedBy: 't3', toolCalls: 0, toolFailures: 0 },
+      { id: 't5', title: 'Cleanup', dependsOn: [], mode: 'subagent', status: 'cancelled', toolCalls: 0, toolFailures: 0 },
+      { id: 't6', title: 'Wait', dependsOn: [], mode: 'subagent', status: 'pending', toolCalls: 0, toolFailures: 0 },
+    ]
+    const node = {
+      data: {
+        seq: 10,
+        time: 1000,
+        closeTime: null,
+        role: 'executor',
+        prev: 'planner',
+        reason: 'handoff',
+        reviewRound: 0,
+        plan: '# P',
+        model: 'cheap',
+        closed: false,
+        closedReason: '',
+        closedCard: null,
+        phase: null,
+        phaseSteps: null,
+      },
+    }
+    resetFakeState()
+    const el = __test.OrchestratorPhaseCard({
+      t,
+      node,
+      useProjection: () => ({
+        activeCard: { openSeq: 10, role: 'executor', startedAt: 1000, latestTool: null, asks: [], todos: [], replies: [], tasks },
+        phase: { toolCalls: 6, toolFailures: 1, reasoningBlocks: 1, byTool: {} },
+      }),
+    })
+    assert.ok(classNamesOf(el).includes('dsh-orc-taskBox'))
+    assert.equal(classNamesOf(el).includes('dsh-orc-todoBox'), false)
+    assert.deepEqual(
+      propsOf(el, 'dsh-orc-taskItem').map(p => p['data-state']),
+      ['completed', 'running', 'failed', 'blocked', 'cancelled', 'pending'],
+    )
+
+    const runningBadge = __test.dockTaskBadgeOf({ taskItems: tasks.filter(x => x.status !== 'failed') }, [], true, t)
+    assert.equal(runningBadge.state, 'live')
+    assert.match(runningBadge.text, /dockTaskParallel/)
+
+    const failedBadge = __test.dockTaskBadgeOf({ taskItems: tasks }, [], true, t)
+    assert.equal(failedBadge.state, 'error')
+    assert.match(failedBadge.text, /dockTaskFailed/)
   })
 })

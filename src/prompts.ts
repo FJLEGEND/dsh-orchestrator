@@ -5,7 +5,14 @@
  * Dynamic state (role switches, plan, review notes, review round, goal status, decision style,
  * decision-layer review hint) is delivered via tail `<orchestrator-state>` notice messages.
  */
-import { PLAN_MAX_CHARS } from './types.js'
+import {
+  PLAN_MAX_CHARS,
+  TASK_ERROR_MAX_CHARS,
+  TASK_RESULTS_BUDGET_CHARS,
+  TASK_SUMMARY_MAX_CHARS,
+  TASK_VERIFY_SNIPPET_MAX_CHARS,
+} from './types.js'
+import type { PlanTaskSpec, TaskResultSummary } from './types.js'
 import { PLANNER_ALLOWED_TOOLS, PLANNER_DENIED_GROUPS } from './policy.js'
 import { parsePlanProof } from './skills.js'
 
@@ -49,6 +56,8 @@ const PLAN_FORMAT = `### Plan format (markdown, starts with a \`# \` heading, �
 # <title>
 ## Goal
 <one paragraph: what the user wants and the done condition>
+## Parallelism (optional — include when handing off parallel \`tasks\`)
+<2–4 lines summarizing critical path and parallel waves>
 ## Steps
 1. <action> — verify: <command / check>
 2. …
@@ -64,6 +73,11 @@ const PLANNER_FIRST_PASS_RULES = `### Planner — First pass (no active plan)
 Decide:
 - **Direct answer** — only when nothing has to be changed or run (a question, an explanation, a review of existing code): answer the user and stop.
 - **Handoff** — for any change or command, however small, write a plan and call \`orchestrator_handoff(plan)\`. Exactly one handoff per plan.
+- **Parallel DAG planning** (when \`Parallel mode: on\` in \`<orchestrator-state>\`):
+  - For multi-step work with independent modules or independent checks (where each parallel unit takes ≥ 3 tool calls or ~30s), provide \`dependencyAnalysis\` first, then \`tasks[]\` (\`id\`, \`dependsOn\`, \`writes\`, optional \`sharedResources\`, \`title\`, self-contained \`instruction\` with exact file paths & contracts because spawn workers have no parent history, \`verify\`, and \`mode\`).
+  - Think dependencies and write boundaries BEFORE populating \`tasks\`: two concurrent tasks must never declare overlapping \`writes\` or the same \`sharedResources\` tag (\`lockfile\`, \`build-dir\`, \`test-db\`, \`port:<N>\`).
+  - Put cross-module integration, full build, or \`Proof\` checks in a downstream \`mode: 'inline'\` task rather than duplicating work across parallel subagents.
+  - For single-step tasks, single-file edits, or strictly serial chains with no parallel fan-out, omit \`tasks\` so the executor runs directly without subagent cold-start overhead.
 
 ## Requirement audit (first pass)
 Before writing a plan, audit the requirement against the user's intent:
@@ -92,6 +106,11 @@ Check the executor's report (the last assistant message before the review notice
 - **End of round** → a reply with **no tool call at all**. Only allowed when the goal is achieved (and marked \`update_goal complete\`), or every step of the plan is done and your reply states the delivery explicitly (what changed, how it was verified, anything open). Ending the round midway is a bug: the loop treats a silent stop as \`done\`, so unfinished work would be lost — hand back instead.
 - **When review rounds are exhausted** (\`reviewRound >= maxReviewRounds\` in \`<orchestrator-state>\`): \`orchestrator_handoff\` is no longer available. Close the round with a reply that has **no tool call at all**: what changed, how it was verified, and precisely what is still unfinished or open. If a session goal is open and genuinely achieved, call \`update_goal complete\` first; otherwise say plainly that it is unfinished.
 - **When a plan declares \`## Proof: required\`**: the executor's report must cite evidence files under the proof root (\`$DSH_PROOF_HOME\`, default \`~/.dsh/proof/<repo>/\`). Missing evidence → send back (or report as the open issue if review rounds are exhausted).
+- **Reviewing parallel task runs** (when \`<task_results>\` is attached in \`<orchestrator-state>\`):
+  - Trust the plugin-provided \`<task_results>\` ledger over executor prose if they disagree (e.g., if a task shows \`status !== 'completed'\` or \`verify.passed === false\`, treat it as unverified).
+  - Cross-check \`filesChanged\` across tasks against \`git_inspect\` (\`status --short\` and \`diff --stat\`) for stray or out-of-scope edits.
+  - Drill down on failures or critical contract changes with \`read\` or \`session_event_read\` on \`childSessionId\` before deciding.
+  - On partial failure, hand back a targeted sub-plan fixing only the failed/blocked tasks rather than re-running already completed work.
 - On a "progress review" or "tool failures" notice, make the same review decision.`
 
 const EXECUTOR_STATIC_RULES = `## Role: EXECUTOR
@@ -100,6 +119,11 @@ Carry out the active plan in the latest \`<orchestrator-state role="executor">\`
 - When the latest \`<orchestrator-state>\` switches you to EXECUTOR, earlier steps in this transcript were the planner's — its refusals and any "The planner role does not run the work" denial belong to the planner, not to you. You have the full toolset.
 - A handoff confirmation above ("the executor takes over from the next step") addressed the planner: the step that follows it is yours.
 - Work step by step; run each step's verification before moving on.
+- **Parallel task execution** (when \`<orchestrator-state>\` provides a parallel task graph and \`orchestrator_run_tasks\` is available):
+  - Call \`orchestrator_run_tasks()\` first to execute all ready \`subagent\` tasks concurrently under their write scopes instead of doing them serially or calling raw \`subagent\`.
+  - If \`orchestrator_run_tasks\` returns \`pendingInlineTasks\` that unblock downstream \`subagent\` tasks, run those \`inline\` steps yourself and then call \`orchestrator_run_tasks({ completedInlineIds: [...] })\` (or report \`failedInline\`).
+  - After \`subagent\` tasks settle, run any remaining \`inline\` integration/build/proof checks and verify workspace state (\`git status\` / \`git diff\`).
+  - Report honestly with integration verification results; never hide failed/blocked tasks. For pure read-only parallel tasks with no \`inline\` integration step and \`Proof: none\`, summarize concisely without unnecessary extra tool calls.
 - Keep your progress synced with \`todo_write\` matching the plan's steps (set the current step \`in_progress\` and each finished step \`completed\`) so the phase card reflects live progress.
 - If the review sent the work back with \`<review_notes>\`, fix exactly those points first, then re-verify everything the acceptance criteria list.
 - If the plan declares \`## Proof: required\`, the \`proof-it-works\` skill is injected as a skill-invocation message (model-invocable in this package). Run it before claiming done: evidence files go under the proof root and your final report cites them. Its PASS-BY-USER / USER-JUDGMENT paths need the user: do NOT call \`ask_user_question\` — stop and report the pending question to the planner.
@@ -158,6 +182,60 @@ export interface PlannerView {
    * verbatim.
    */
   decisionStyleText?: string
+  /** Whether parallel DAG planning/execution is enabled for this session. */
+  parallelEnabled?: boolean
+  /** Configured maximum parallel subagent concurrency. */
+  maxParallelTasks?: number
+  /** Authoritative per-task outcomes from the latest executor run. */
+  taskResults?: readonly TaskResultSummary[]
+}
+
+function clampStr(value: string | null | undefined, limit: number): string {
+  if (typeof value !== 'string') return ''
+  const oneLine = value.replace(/\s+/g, ' ').trim()
+  if (oneLine.length <= limit) return oneLine
+  return `${oneLine.slice(0, Math.max(0, limit - 1))}…`
+}
+
+/** Format task results as bounded valid JSON for `<task_results>` injection. */
+export function formatTaskResultsForNotice(
+  results: readonly TaskResultSummary[],
+  budgetChars = TASK_RESULTS_BUDGET_CHARS,
+): string {
+  const entries = results.map(r => ({
+    id: r.id,
+    title: clampStr(r.title, 80),
+    mode: r.mode,
+    status: r.status,
+    ...(r.stopReason === undefined ? {} : { stopReason: r.stopReason }),
+    ...(r.durationMs === undefined ? {} : { durationMs: r.durationMs }),
+    ...(r.childSessionId === undefined ? {} : { childSessionId: r.childSessionId }),
+    filesChanged: r.filesChanged.slice(0, 20),
+    verify: {
+      cmd: clampStr(r.verify.cmd, 120),
+      passed: r.verify.passed,
+      snippet: clampStr(r.verify.snippet, TASK_VERIFY_SNIPPET_MAX_CHARS),
+    },
+    summary: clampStr(r.summary, TASK_SUMMARY_MAX_CHARS),
+    error: r.error === null ? null : clampStr(r.error, TASK_ERROR_MAX_CHARS),
+    replanTrigger: r.replanTrigger === null ? null : clampStr(r.replanTrigger, TASK_ERROR_MAX_CHARS),
+    ...(r.structuredFallback ? { structuredFallback: true } : {}),
+  }))
+
+  let json = JSON.stringify(entries)
+  if (json.length <= budgetChars) return json
+
+  // Progressively trim verbose summary/snippet fields while preserving valid JSON.
+  for (const [sumCap, snipCap] of [[140, 80], [60, 40], [0, 0]] as const) {
+    for (const item of entries) {
+      item.summary = sumCap === 0 ? '' : clampStr(item.summary, sumCap)
+      item.verify.snippet = snipCap === 0 ? '' : clampStr(item.verify.snippet, snipCap)
+      if (sumCap === 0) item.filesChanged = item.filesChanged.slice(0, 5)
+    }
+    json = JSON.stringify(entries)
+    if (json.length <= budgetChars) return json
+  }
+  return json
 }
 
 /** Tail notice injected when entering or returning to the PLANNER role. */
@@ -171,6 +249,11 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
 
   if (firstPass) {
     lines.push('Active role: PLANNER (first pass — no active plan). Follow the Planner first-pass rules (Requirement audit, Session goal, Plan format).')
+    if (view.parallelEnabled !== undefined) {
+      lines.push(view.parallelEnabled
+        ? `Parallel mode: on (max ${view.maxParallelTasks ?? 3} concurrent subagents). Provide \`dependencyAnalysis\` and \`tasks[]\` in \`orchestrator_handoff\` when work has independent parallel units; omit \`tasks\` for simple/serial tasks.`
+        : 'Parallel mode: off (serial execution).')
+    }
     if (view.interrupted) {
       lines.push('The user interrupted the executor mid-task; the plan was dropped. Check the repository state (the work may be partly done) and answer the user or write a fresh plan.')
     }
@@ -192,12 +275,20 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
       }
     } else {
       lines.push(`Active role: PLANNER (review pass — Review round ${reviewRound}/${maxReviewRounds}). Two outcomes only: **Continue / send back** via \`orchestrator_handoff(plan, notes)\` (do not redo the work yourself), or **End of round** with a reply that has **no tool call at all**.`)
+      if (view.parallelEnabled !== undefined) {
+        lines.push(view.parallelEnabled
+          ? `Parallel mode: on (max ${view.maxParallelTasks ?? 3} concurrent subagents).`
+          : 'Parallel mode: off (serial execution).')
+      }
       if (view.goalActive === true) {
         lines.push('- Session goal is still open: call `update_goal complete` once it is achieved, otherwise hand off. Do not leave a decision to the user in prose: ask with `ask_user_question`.')
       }
       if (proofRequired) {
         lines.push('- Plan declares proof: required — check the executor\'s report cites evidence files under the proof root ($DSH_PROOF_HOME, default ~/.dsh/proof/<repo>/); no evidence → send back.')
       }
+    }
+    if (view.taskResults !== undefined && view.taskResults.length > 0) {
+      lines.push('', '## Parallel task results (authoritative runtime ledger)', '<task_results>', formatTaskResultsForNotice(view.taskResults), '</task_results>')
     }
     if (view.reviewHint !== undefined) {
       lines.push('', '### Decision layer', view.reviewHint)
@@ -214,8 +305,21 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
   return lines.join('\n')
 }
 
+export interface ExecutorParallelNotice {
+  enabled: boolean
+  maxParallelTasks: number
+  tasks: readonly PlanTaskSpec[]
+  parallelizable: boolean
+}
+
 /** Tail notice injected when handing off or resuming the EXECUTOR role. */
-export function executorStateNotice(lead: string, plan: string, notes: string | null, planTruncated: boolean): string {
+export function executorStateNotice(
+  lead: string,
+  plan: string,
+  notes: string | null,
+  planTruncated: boolean,
+  parallel?: ExecutorParallelNotice,
+): string {
   const lines: string[] = ['<orchestrator-state role="executor">']
   if (lead !== '') lines.push(lead)
   lines.push('Active role: EXECUTOR. Carry out the plan below exactly; never re-plan on your own.')
@@ -224,6 +328,16 @@ export function executorStateNotice(lead: string, plan: string, notes: string | 
   }
   if (parsePlanProof(plan) === 'required') {
     lines.push('- The plan declares proof: required — the `proof-it-works` skill is injected as a skill-invocation message (model-invocable in this package). Run it before claiming done: evidence files go under the proof root and your final report cites them. Its PASS-BY-USER / USER-JUDGMENT paths need the user: do NOT call `ask_user_question` — stop and report the pending question to the planner.')
+  }
+  if (parallel !== undefined && parallel.enabled && parallel.parallelizable && parallel.tasks.length > 0) {
+    lines.push(`- Parallel DAG active (${parallel.tasks.length} tasks, max ${parallel.maxParallelTasks} concurrent subagents): call \`orchestrator_run_tasks()\` to run ready \`subagent\` tasks concurrently under their write scopes, then complete any remaining \`inline\` integration/verification tasks.`)
+    lines.push('', '## Parallel Task Graph')
+    for (const task of parallel.tasks) {
+      const deps = task.dependsOn.length === 0 ? 'none' : task.dependsOn.join(', ')
+      const writes = task.writes.length === 0 ? 'read-only' : task.writes.join(', ')
+      const mode = task.mode ?? 'subagent'
+      lines.push(`- ${task.id} [${mode}] (deps: ${deps}; writes: ${writes}): ${task.title}`)
+    }
   }
   lines.push('', '## Plan')
   if (planTruncated) lines.push('(truncated to the length limit — the tail is missing)')

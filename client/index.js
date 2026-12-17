@@ -61,6 +61,8 @@ window.__ModuleLoader__.load({
       executorStepCap: { min: 0, max: 500, fallback: 0, label: 'stepCapShort' },
       toolFailThreshold: { min: 1, max: 20, fallback: 2, label: 'failShort' },
       maxReviewRounds: { min: 1, max: 20, fallback: 10, label: 'roundsShort' },
+      maxParallelTasks: { min: 1, max: 8, fallback: 3, label: 'maxParallelShort' },
+      taskTimeoutMs: { min: 0, max: 1800000, fallback: 300000, label: 'taskTimeoutShort' },
       // `decisionReviewThreshold` is deliberately absent: it is a 0-1 ratio, not
       // an integer, so it gets its own input and its own check.
       decisionTimeoutMs: { min: 100, max: 60000, fallback: 3000, label: 'decisionTimeoutShort' },
@@ -330,6 +332,36 @@ window.__ModuleLoader__.load({
         'toggle.description': 'planner → executor → review 循环；模型行会变为 Orchestrator。',
         'toggle.failed': '开启失败：{message}',
         'toggle.restoreMissing': '回滚目标已不在可用模型中，请手动选择模型',
+        parallelSectionTitle: '并行执行（DAG 规划 + 子代理并发）',
+        parallelTitle: '启用并行执行',
+        parallelHintOn: '开：Planner 在任务可并行时拆出 DAG 依赖图，Executor 用隔离写入范围并发调度子代理。',
+        parallelHintOff: '关：一律按原有单 Executor 串行逐步执行。',
+        maxParallelLabel: '最大并发子代理数',
+        maxParallelShort: '最大并发数',
+        maxParallelHint: '1–8，默认 3（过高可能触发上游速率限制）',
+        taskTimeoutLabel: '单子任务超时（毫秒）',
+        taskTimeoutShort: '子任务超时',
+        taskTimeoutHint: '0（不限时）或 30000–1800000，默认 300000（5 分钟）',
+        errTaskTimeout: '需要 0 或 30000–1800000 之间的整数',
+        failurePolicyLabel: '兄弟任务失败策略',
+        failurePolicyHint: 'continue 会跑完无关兄弟任务保留进度；fail-fast 会立即取消在跑的兄弟任务。',
+        failurePolicyContinue: 'continue（仅阻塞下游，保留兄弟进度）',
+        failurePolicyFailFast: 'fail-fast（立即取消兄弟任务）',
+        cardTaskTitle: '并行任务图（Tasks）',
+        cardTaskProgress: '{done}/{total} 已完成',
+        cardTaskRunning: '{count} 并行',
+        cardTaskFailed: '{count} 失败',
+        taskPending: '待执行',
+        taskRunning: '执行中',
+        taskCompleted: '已完成',
+        taskFailed: '失败',
+        taskBlocked: '已阻塞',
+        taskCancelled: '已取消',
+        taskInlineBadge: '主会话',
+        taskBlockedBy: '受 {id} 阻塞',
+        taskSessionChip: '子会话 {id}',
+        dockTaskParallel: '任务 {done}/{total} · {running} 并行',
+        dockTaskFailed: '任务 {done}/{total} · {failed} 失败',
       },
       en: {
         panelLabel: 'Orchestrator',
@@ -578,6 +610,36 @@ window.__ModuleLoader__.load({
         'toggle.description': 'Planner → executor → review loop; the model badge becomes Orchestrator.',
         'toggle.failed': 'Could not enable: {message}',
         'toggle.restoreMissing': 'The previous model is no longer available; pick a model manually.',
+        parallelSectionTitle: 'Parallel execution (DAG planning + subagent workers)',
+        parallelTitle: 'Enable parallel execution',
+        parallelHintOn: 'On: Planner emits a dependency DAG for multi-part work and Executor runs independent subagents concurrently within declared write scopes.',
+        parallelHintOff: 'Off: always run serially inside the single Executor session.',
+        maxParallelLabel: 'Max concurrent subagents',
+        maxParallelShort: 'max concurrency',
+        maxParallelHint: '1–8, default 3 (higher values increase provider 429 risk)',
+        taskTimeoutLabel: 'Per-task timeout (ms)',
+        taskTimeoutShort: 'task timeout',
+        taskTimeoutHint: '0 (no limit) or 30000–1800000, default 300000 (5 min)',
+        errTaskTimeout: 'Needs 0 or an integer between 30000 and 1800000.',
+        failurePolicyLabel: 'Sibling failure policy',
+        failurePolicyHint: 'continue finishes unrelated siblings; fail-fast cancels running siblings immediately.',
+        failurePolicyContinue: 'continue (block dependents, keep sibling progress)',
+        failurePolicyFailFast: 'fail-fast (cancel running siblings)',
+        cardTaskTitle: 'Parallel task graph',
+        cardTaskProgress: '{done}/{total} completed',
+        cardTaskRunning: '{count} parallel',
+        cardTaskFailed: '{count} failed',
+        taskPending: 'Pending',
+        taskRunning: 'Running',
+        taskCompleted: 'Done',
+        taskFailed: 'Failed',
+        taskBlocked: 'Blocked',
+        taskCancelled: 'Cancelled',
+        taskInlineBadge: 'inline',
+        taskBlockedBy: 'Blocked by {id}',
+        taskSessionChip: 'session {id}',
+        dockTaskParallel: 'Tasks {done}/{total} · {running} parallel',
+        dockTaskFailed: 'Tasks {done}/{total} · {failed} failed',
       },
     }
 
@@ -665,6 +727,16 @@ window.__ModuleLoader__.load({
       return out
     }
 
+    /** Parallel execution flag: defaults to true unless explicitly false. */
+    function parallelEnabledOf(values) {
+      return !(values !== null && typeof values === 'object' && values.parallelEnabled === false)
+    }
+
+    /** Parallel sibling failure policy: defaults to 'continue'. */
+    function parallelFailurePolicyOf(values) {
+      return textOf(values, 'parallelFailurePolicy') === 'fail-fast' ? 'fail-fast' : 'continue'
+    }
+
     /** The full draft shape; missing wire keys take their schema defaults. */
     function normalize(values) {
       return {
@@ -676,6 +748,10 @@ window.__ModuleLoader__.load({
         executorStepCap: countOf(values, 'executorStepCap'),
         toolFailThreshold: countOf(values, 'toolFailThreshold'),
         maxReviewRounds: countOf(values, 'maxReviewRounds'),
+        parallelEnabled: parallelEnabledOf(values),
+        maxParallelTasks: countOf(values, 'maxParallelTasks'),
+        taskTimeoutMs: countOf(values, 'taskTimeoutMs'),
+        parallelFailurePolicy: parallelFailurePolicyOf(values),
         quotaEnabled: !!(values !== null && typeof values === 'object' && values.quotaEnabled === true),
         decisionEnabled: boolOf(values, 'decisionEnabled'),
         decisionClassify: boolOf(values, 'decisionClassify'),
@@ -745,6 +821,8 @@ window.__ModuleLoader__.load({
         const value = values[key]
         if (!Number.isInteger(value) || value < limit.min || value > limit.max) {
           errors.push(`${t(limit.label)}: ${t('errRange', { min: limit.min, max: limit.max })}`)
+        } else if (key === 'taskTimeoutMs' && value !== 0 && value < 30000) {
+          errors.push(`${t(limit.label)}: ${t('errTaskTimeout')}`)
         }
       }
       const threshold = values.decisionReviewThreshold
@@ -785,6 +863,8 @@ window.__ModuleLoader__.load({
       put(['enabled'], next.enabled, accepted.enabled)
       put(['workspaceScoped'], next.workspaceScoped, accepted.workspaceScoped)
       put(['quotaEnabled'], next.quotaEnabled, accepted.quotaEnabled)
+      put(['parallelEnabled'], next.parallelEnabled, accepted.parallelEnabled)
+      put(['parallelFailurePolicy'], next.parallelFailurePolicy, accepted.parallelFailurePolicy)
       for (const role of ROLES) {
         for (const field of ROUTE_FIELDS) put([role, field], next[role][field], accepted[role][field])
       }
@@ -864,6 +944,10 @@ window.__ModuleLoader__.load({
       ['executorStepCap'],
       ['toolFailThreshold'],
       ['maxReviewRounds'],
+      ['parallelEnabled'],
+      ['maxParallelTasks'],
+      ['taskTimeoutMs'],
+      ['parallelFailurePolicy'],
       ['askStyle'],
     ]
 
@@ -910,6 +994,12 @@ window.__ModuleLoader__.load({
         executorStepCap: count('executorStepCap'),
         toolFailThreshold: count('toolFailThreshold'),
         maxReviewRounds: count('maxReviewRounds'),
+        parallelEnabled: typeof source.parallelEnabled === 'boolean' ? source.parallelEnabled : base.parallelEnabled,
+        maxParallelTasks: count('maxParallelTasks'),
+        taskTimeoutMs: count('taskTimeoutMs'),
+        parallelFailurePolicy: source.parallelFailurePolicy === 'fail-fast' || source.parallelFailurePolicy === 'continue'
+          ? source.parallelFailurePolicy
+          : base.parallelFailurePolicy,
         quotaEnabled: base.quotaEnabled,
         // Mirrors the host's resolution: an empty override inherits the global
         // value, so the workspace layer can only ADD an answer, never clear it.
@@ -2226,6 +2316,73 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        h('section', { style: S.section, 'data-role': 'parallel' },
+          h('div', { style: S.sectionHead },
+            h('h4', { style: S.sectionTitle }, t('parallelSectionTitle')),
+          ),
+          h('div', { style: S.switchRow },
+            h('input', {
+              id: 'dsh-orchestrator-parallel',
+              type: 'checkbox',
+              style: S.switch,
+              checked: values.parallelEnabled,
+              disabled,
+              'data-field': 'parallelEnabled',
+              onChange: event => { change(current => ({ ...current, parallelEnabled: event.target.checked })) },
+            }),
+            h('div', {},
+              h('label', { htmlFor: 'dsh-orchestrator-parallel', style: S.label }, t('parallelTitle')),
+              h('p', { style: S.hint }, t(values.parallelEnabled ? 'parallelHintOn' : 'parallelHintOff')),
+            ),
+          ),
+          h('div', { style: S.grid },
+            h(Field, { label: t('maxParallelLabel'), hint: t('maxParallelHint'), field: 'maxParallelTasks' },
+              h('input', {
+                style: S.control,
+                type: 'number',
+                min: LIMITS.maxParallelTasks.min,
+                max: LIMITS.maxParallelTasks.max,
+                step: 1,
+                value: values.maxParallelTasks,
+                disabled: disabled || !values.parallelEnabled,
+                'aria-label': t('maxParallelLabel'),
+                'data-field': 'maxParallelTasks',
+                onChange: event => { onCount('maxParallelTasks', event.target.value) },
+              }),
+              fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks' }, fieldErrors.maxParallelTasks) : null,
+            ),
+            h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs' },
+              h('input', {
+                style: S.control,
+                type: 'number',
+                min: LIMITS.taskTimeoutMs.min,
+                max: LIMITS.taskTimeoutMs.max,
+                step: 1000,
+                value: values.taskTimeoutMs,
+                disabled: disabled || !values.parallelEnabled,
+                'aria-label': t('taskTimeoutLabel'),
+                'data-field': 'taskTimeoutMs',
+                onChange: event => { onCount('taskTimeoutMs', event.target.value) },
+              }),
+              fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs' }, fieldErrors.taskTimeoutMs) : null,
+            ),
+            h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy' },
+              h('select', {
+                style: S.control,
+                value: values.parallelFailurePolicy,
+                disabled: disabled || !values.parallelEnabled,
+                'aria-label': t('failurePolicyLabel'),
+                'data-field': 'parallelFailurePolicy',
+                onChange: event => {
+                  const next = event.target.value === 'fail-fast' ? 'fail-fast' : 'continue'
+                  change(current => ({ ...current, parallelFailurePolicy: next }))
+                },
+              },
+              h('option', { value: 'continue' }, t('failurePolicyContinue')),
+              h('option', { value: 'fail-fast' }, t('failurePolicyFailFast'))),
+            ),
+          ),
+        ),
         h('section', { style: S.section, 'data-role': 'ask-style' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('askStyleTitle'))),
           h('p', { style: S.hint }, t('askStyleHint')),
@@ -2563,6 +2720,31 @@ window.__ModuleLoader__.load({
 
     /** Task progress (`x/x`) when plan steps exist, otherwise current plan status. */
     function dockTaskBadgeOf(raw, todos, isRunning, t) {
+      const rawTasks = raw !== null && typeof raw === 'object' && Array.isArray(raw.taskItems) && raw.taskItems.length > 0
+        ? raw.taskItems
+        : (raw !== null && typeof raw === 'object' && raw.activeCard && Array.isArray(raw.activeCard.tasks) && raw.activeCard.tasks.length > 0
+          ? raw.activeCard.tasks
+          : null)
+      if (rawTasks !== null) {
+        const total = rawTasks.length
+        const done = rawTasks.filter(item => item && item.status === 'completed').length
+        const running = rawTasks.filter(item => item && item.status === 'running').length
+        const failed = rawTasks.filter(item => item && item.status === 'failed').length
+        if (failed > 0) {
+          return {
+            kind: 'tasks',
+            state: 'error',
+            text: t('dockTaskFailed', { done: String(done), total: String(total), failed: String(failed) }),
+          }
+        }
+        if (running > 0) {
+          return {
+            kind: 'tasks',
+            state: 'live',
+            text: t('dockTaskParallel', { done: String(done), total: String(total), running: String(running) }),
+          }
+        }
+      }
       if (Array.isArray(todos) && todos.length > 0) {
         const done = todos.filter(item => item.status === 'completed').length
         return {
@@ -2720,6 +2902,25 @@ window.__ModuleLoader__.load({
             text: r.text,
           }))
         : []
+      const TASK_STATUSES = new Set(['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'])
+      const tasks = Array.isArray(raw.tasks)
+        ? raw.tasks
+          .filter(item => item !== null && typeof item === 'object' && typeof item.id === 'string' && item.id !== '' && typeof item.title === 'string')
+          .map(item => ({
+            id: item.id,
+            title: item.title,
+            dependsOn: Array.isArray(item.dependsOn) ? item.dependsOn.filter(d => typeof d === 'string') : [],
+            mode: item.mode === 'inline' ? 'inline' : 'subagent',
+            status: TASK_STATUSES.has(item.status) ? item.status : 'pending',
+            childSessionId: typeof item.childSessionId === 'string' && item.childSessionId !== '' ? item.childSessionId : null,
+            durationMs: typeof item.durationMs === 'number' && Number.isFinite(item.durationMs) ? item.durationMs : null,
+            latestTool: typeof item.latestTool === 'string' && item.latestTool !== '' ? item.latestTool : null,
+            toolCalls: Number.isInteger(item.toolCalls) && item.toolCalls >= 0 ? item.toolCalls : 0,
+            toolFailures: Number.isInteger(item.toolFailures) && item.toolFailures >= 0 ? item.toolFailures : 0,
+            blockedBy: typeof item.blockedBy === 'string' && item.blockedBy !== '' ? item.blockedBy : null,
+            error: typeof item.error === 'string' && item.error !== '' ? item.error : null,
+          }))
+        : []
       return {
         openSeq,
         role: raw.role,
@@ -2728,6 +2929,7 @@ window.__ModuleLoader__.load({
         asks,
         todos,
         replies,
+        tasks,
       }
     }
 
@@ -2911,7 +3113,7 @@ window.__ModuleLoader__.load({
     /** Tool / ask / todo / reply activity of a closed card: what still deserves its own row. */
     function hasPhaseWork(data) {
       const card = cardOf(data && data.closedCard)
-      if (card && (card.latestTool !== null || card.asks.length > 0 || card.todos.length > 0 || card.replies.length > 0)) return true
+      if (card && (card.latestTool !== null || card.asks.length > 0 || card.todos.length > 0 || card.tasks.length > 0 || card.replies.length > 0)) return true
       const phase = phaseOf(data)
       if (phase && (phase.toolCalls > 0 || phase.toolFailures > 0 || phase.reasoningBlocks > 0)) return true
       if (Number.isInteger(data && data.phaseSteps) && data.phaseSteps > 0) return true
@@ -3185,6 +3387,32 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 12, cy: 12, r: 8 }))
     }
 
+    function taskMarkSvg(status) {
+      if (status === 'completed') return todoMarkSvg('completed')
+      if (status === 'running') return todoMarkSvg('in_progress')
+      if (status === 'failed') {
+        return h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.3, strokeLinecap: 'round', 'aria-hidden': 'true' },
+          h('line', { x1: 18, y1: 6, x2: 6, y2: 18 }),
+          h('line', { x1: 6, y1: 6, x2: 18, y2: 18 }))
+      }
+      if (status === 'blocked') {
+        return h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+          h('rect', { x: 5, y: 11, width: 14, height: 10, rx: 2 }),
+          h('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }))
+      }
+      if (status === 'cancelled') {
+        return h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', 'aria-hidden': 'true' },
+          h('line', { x1: 6, y1: 12, x2: 18, y2: 12 }))
+      }
+      return todoMarkSvg('pending')
+    }
+
+    function formatTaskDuration(ms) {
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return ''
+      if (ms < 1000) return `${Math.round(ms)}ms`
+      return `${(ms / 1000).toFixed(1)}s`
+    }
+
     function phaseStatusText(data, t) {
       if (!data.closed) {
         if (data.role === 'executor') return t('statusExecuting')
@@ -3294,7 +3522,11 @@ window.__ModuleLoader__.load({
       if (clock !== '') metaParts.push(clock)
 
       const todos = role === 'executor' && card ? card.todos : []
+      const tasks = role === 'executor' && card ? card.tasks : []
       const doneTodoCount = todos.filter(item => item.status === 'completed').length
+      const doneTaskCount = tasks.filter(item => item.status === 'completed').length
+      const runningTaskCount = tasks.filter(item => item.status === 'running').length
+      const failedTaskCount = tasks.filter(item => item.status === 'failed').length
       const latestTool = card ? card.latestTool : null
       const asks = card ? card.asks : []
       const replies = card ? card.replies : []
@@ -3345,7 +3577,7 @@ window.__ModuleLoader__.load({
       // planner is still reasoning there is no tool, ask, todo or reply yet,
       // and without this the card would render no body at all — exactly the
       // window the streaming row exists to cover.
-      const hasBody = todos.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || phase !== null
+      const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || phase !== null
         || (wantThink && thinkText !== '')
       // Hide idle pre-prompt activation cards until a turn actually starts or produces work.
       if (!closed && data.reason === 'activate' && !hasBody && !(liveView && liveView.running === true)) {
@@ -3489,27 +3721,82 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dsh-orc-thinkTag' }, t('thinkLabel')),
             h('span', { className: 'dsh-orc-thinkText' }, thinkText))
             : null,
-          todos.length > 0
-            ? h('div', { className: 'dsh-orc-todoBox' },
+          tasks.length > 0
+            ? h('div', { className: 'dsh-orc-taskBox' },
               h('div', { className: 'dsh-orc-todoHead' },
-                h('span', null, t('cardTodoTitle')),
+                h('span', null, t('cardTaskTitle')),
                 h('span', { className: 'dsh-orc-todoProgress' },
-                  t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
-              h('ul', { className: 'dsh-orc-todoList' },
-                ...todos.map(item => {
-                  const stateAttr = item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending'
-                  const tagKey = stateAttr === 'done' ? 'todoDone' : stateAttr === 'live' ? 'todoLive' : 'todoPending'
+                  t('cardTaskProgress', { done: String(doneTaskCount), total: String(tasks.length) }),
+                  runningTaskCount > 0 ? ` · ${t('cardTaskRunning', { count: String(runningTaskCount) })}` : '',
+                  failedTaskCount > 0
+                    ? h('span', { className: 'dsh-orc-taskFailHead' }, ` · ${t('cardTaskFailed', { count: String(failedTaskCount) })}`)
+                    : null)),
+              h('ul', { className: 'dsh-orc-taskList' },
+                ...tasks.map(item => {
+                  const tagKey = item.status === 'completed'
+                    ? 'taskCompleted'
+                    : item.status === 'running'
+                      ? 'taskRunning'
+                      : item.status === 'failed'
+                        ? 'taskFailed'
+                        : item.status === 'blocked'
+                          ? 'taskBlocked'
+                          : item.status === 'cancelled'
+                            ? 'taskCancelled'
+                            : 'taskPending'
+                  const dur = formatTaskDuration(item.durationMs)
                   return h('li', {
-                    key: `todo-${item.no}`,
-                    className: 'dsh-orc-todoItem',
-                    'data-state': stateAttr,
+                    key: `task-${item.id}`,
+                    className: 'dsh-orc-taskItem',
+                    'data-state': item.status,
                   },
-                  h('span', { className: 'dsh-orc-todoMark' }, todoMarkSvg(item.status)),
-                  h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
-                  h('span', { className: 'dsh-orc-todoText' }, item.text),
-                  h('span', { className: 'dsh-orc-todoTag' }, t(tagKey)))
+                  h('div', { className: 'dsh-orc-taskMain' },
+                    h('span', { className: 'dsh-orc-todoMark' }, taskMarkSvg(item.status)),
+                    h('span', { className: 'dsh-orc-taskId' }, item.id),
+                    h('span', { className: 'dsh-orc-todoText', title: item.title }, item.title),
+                    item.mode === 'inline' ? h('span', { className: 'dsh-orc-taskInline' }, t('taskInlineBadge')) : null,
+                    item.dependsOn.length > 0
+                      ? h('span', { className: 'dsh-orc-taskDep', title: item.dependsOn.join(', ') }, `← ${item.dependsOn.join(', ')}`)
+                      : null,
+                    dur !== '' ? h('span', { className: 'dsh-orc-taskDur' }, dur) : null,
+                    item.childSessionId !== null
+                      ? h('button', {
+                        type: 'button',
+                        className: 'dsh-orc-taskSess',
+                        title: t('taskSessionChip', { id: item.childSessionId }),
+                        onClick: () => { void copyToClipboard(item.childSessionId) },
+                      }, item.childSessionId.slice(0, 10))
+                      : null,
+                    h('span', { className: 'dsh-orc-todoTag' }, t(tagKey))),
+                  item.status === 'running' && item.latestTool !== null
+                    ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'tool', title: item.latestTool }, item.latestTool)
+                    : item.status === 'failed' && item.error !== null
+                      ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'error', title: item.error }, item.error)
+                      : item.status === 'blocked' && item.blockedBy !== null
+                        ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'blocked' }, t('taskBlockedBy', { id: item.blockedBy }))
+                        : null)
                 })))
-            : null,
+            : todos.length > 0
+              ? h('div', { className: 'dsh-orc-todoBox' },
+                h('div', { className: 'dsh-orc-todoHead' },
+                  h('span', null, t('cardTodoTitle')),
+                  h('span', { className: 'dsh-orc-todoProgress' },
+                    t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
+                h('ul', { className: 'dsh-orc-todoList' },
+                  ...todos.map(item => {
+                    const stateAttr = item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending'
+                    const tagKey = stateAttr === 'done' ? 'todoDone' : stateAttr === 'live' ? 'todoLive' : 'todoPending'
+                    return h('li', {
+                      key: `todo-${item.no}`,
+                      className: 'dsh-orc-todoItem',
+                      'data-state': stateAttr,
+                    },
+                    h('span', { className: 'dsh-orc-todoMark' }, todoMarkSvg(item.status)),
+                    h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
+                    h('span', { className: 'dsh-orc-todoText' }, item.text),
+                    h('span', { className: 'dsh-orc-todoTag' }, t(tagKey)))
+                  })))
+              : null,
           latestTool !== null
             ? h('div', {
               className: 'dsh-orc-tool',
@@ -3648,6 +3935,33 @@ body[data-ds-dark-theme]{--orc-surface:var(--dsw-alias-bg-layer-1);--orc-surface
 .dsh-orc-todoItem[data-state="done"] .dsh-orc-todoTag{color:var(--orc-ok);background:var(--orc-ok-soft)}
 .dsh-orc-todoItem[data-state="live"] .dsh-orc-todoTag{color:var(--orc-accent);background:var(--orc-accent-soft);font-weight:600}
 .dsh-orc-todoItem[data-state="pending"] .dsh-orc-todoTag{color:var(--dsw-alias-label-tertiary);background:var(--orc-chip-bg)}
+.dsh-orc-taskBox{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-orc-taskFailHead{color:var(--orc-err);font-weight:600}
+.dsh-orc-taskList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh-orc-taskItem{display:flex;flex-direction:column;gap:2px;padding:4px 7px;border-radius:7px;font-size:12.5px;line-height:18px;min-width:0;border:1px solid transparent}
+.dsh-orc-taskMain{display:flex;align-items:center;gap:6px;min-width:0}
+.dsh-orc-taskId{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--orc-chip-bg);color:var(--dsw-alias-label-secondary)}
+.dsh-orc-taskDep,.dsh-orc-taskInline,.dsh-orc-taskDur,.dsh-orc-taskSess{flex:none;font-size:10.5px;line-height:16px;padding:0 5px;border-radius:4px;background:var(--orc-chip-bg);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dsh-orc-taskSess{border:1px solid var(--orc-border-soft);cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.dsh-orc-taskSess:hover{color:var(--dsw-alias-label-primary);border-color:var(--orc-accent-line)}
+.dsh-orc-taskSub{padding-left:22px;font-size:11.5px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.dsh-orc-taskSub[data-kind="error"]{color:var(--orc-err);font-family:inherit}
+.dsh-orc-taskSub[data-kind="blocked"]{color:var(--dsw-alias-label-tertiary);font-family:inherit}
+.dsh-orc-taskItem[data-state="running"]{background:var(--orc-ok-soft);border-color:var(--orc-ok-line)}
+.dsh-orc-taskItem[data-state="running"] .dsh-orc-todoMark{color:var(--orc-ok)}
+.dsh-orc-taskItem[data-state="running"] .dsh-orc-todoText{color:var(--dsw-alias-label-primary);font-weight:600}
+.dsh-orc-taskItem[data-state="running"] .dsh-orc-todoTag{color:var(--orc-accent);background:var(--orc-accent-soft);font-weight:600}
+.dsh-orc-taskItem[data-state="completed"] .dsh-orc-todoMark{color:var(--orc-ok)}
+.dsh-orc-taskItem[data-state="completed"] .dsh-orc-todoText{color:var(--dsw-alias-label-tertiary);text-decoration:line-through;text-decoration-color:var(--orc-border)}
+.dsh-orc-taskItem[data-state="completed"] .dsh-orc-todoTag{color:var(--orc-ok);background:var(--orc-ok-soft)}
+.dsh-orc-taskItem[data-state="failed"]{background:color-mix(in srgb,var(--orc-err) 10%,transparent);border-color:color-mix(in srgb,var(--orc-err) 25%,transparent)}
+.dsh-orc-taskItem[data-state="failed"] .dsh-orc-todoMark,.dsh-orc-taskItem[data-state="failed"] .dsh-orc-todoTag{color:var(--orc-err)}
+.dsh-orc-taskItem[data-state="failed"] .dsh-orc-todoTag{background:color-mix(in srgb,var(--orc-err) 15%,transparent);font-weight:600}
+.dsh-orc-taskItem[data-state="blocked"] .dsh-orc-todoMark,.dsh-orc-taskItem[data-state="blocked"] .dsh-orc-todoText,.dsh-orc-taskItem[data-state="blocked"] .dsh-orc-todoTag{color:var(--dsw-alias-label-tertiary)}
+.dsh-orc-taskItem[data-state="cancelled"] .dsh-orc-todoMark,.dsh-orc-taskItem[data-state="cancelled"] .dsh-orc-todoText,.dsh-orc-taskItem[data-state="cancelled"] .dsh-orc-todoTag{color:var(--dsw-alias-label-tertiary)}
+.dsh-orc-taskItem[data-state="pending"] .dsh-orc-todoMark{color:var(--dsw-alias-label-tertiary)}
+.dsh-orc-taskItem[data-state="pending"] .dsh-orc-todoText{color:var(--dsw-alias-label-secondary)}
+.dsh-orc-taskItem[data-state="pending"] .dsh-orc-todoTag{color:var(--dsw-alias-label-tertiary);background:var(--orc-chip-bg)}
 /* Live planner think mirror: one line by default, expandable to at most 12 lines. */
 .dsh-orc-thinkRow{width:100%;display:flex;align-items:flex-start;gap:7px;padding:5px 9px;border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface-sub);cursor:pointer;text-align:left;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;min-width:0}
 .dsh-orc-thinkRow:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
@@ -3748,6 +4062,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-task{flex:none;display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 7px;font-size:11px;line-height:16px;font-weight:500;font-variant-numeric:tabular-nums;background:var(--orc-chip-bg);border:1px solid transparent;color:var(--dsw-alias-label-secondary)}
 .dsh-orc-task[data-state="live"]{background:var(--orc-warn-soft);border-color:var(--orc-warn-line);color:var(--orc-warn)}
 .dsh-orc-task[data-state="done"]{background:var(--orc-ok-soft);border-color:var(--orc-ok-line);color:var(--orc-ok)}
+.dsh-orc-task[data-state="error"]{background:color-mix(in srgb,var(--orc-err) 14%,transparent);border-color:color-mix(in srgb,var(--orc-err) 32%,transparent);color:var(--orc-err)}
 .dsh-orc-metric{flex:none;display:inline-flex;align-items:center;gap:3px;color:var(--dsw-alias-label-secondary);font-size:11.5px;font-variant-numeric:tabular-nums;line-height:20px;white-space:nowrap}
 .dsh-orc-metric .dsh-orc-ico{color:var(--dsw-alias-label-tertiary)}
 .dsh-orc-metric[data-warn="1"],.dsh-orc-metric[data-warn="1"] .dsh-orc-ico{color:var(--orc-err);font-weight:500}

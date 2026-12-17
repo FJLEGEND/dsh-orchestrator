@@ -45,6 +45,12 @@ export async function mountRealSessionOrchestrator(
     userQuestions?: { ask: (request: { questions: unknown[], agent?: unknown, signal?: AbortSignal }) => Promise<{ answers?: Array<{ id: string, selected?: string[], custom?: string }> }> }
     /** Settings stub; every `mutate(ns, ops)` call is recorded so a test can assert the config write. */
     settings?: { mutate: (ns: string, ops: readonly { op: string, path: readonly string[], value?: unknown }[]) => Promise<void> }
+    /** Optional subagent runtime stub for parallel execution & safety tests. */
+    subagents?: {
+      maxActiveSubagents?: number
+      startActivation: (spec: unknown) => Promise<unknown>
+      capacityOf: (caller: unknown) => { running: number, limit: number }
+    }
   } = {},
 ) {
   const ctx = new Context()
@@ -118,6 +124,7 @@ export async function mountRealSessionOrchestrator(
   if (services.sandboxPolicy !== undefined) ctx.provide('sandboxPolicy', services.sandboxPolicy as never)
   if (services.userQuestions !== undefined) ctx.provide('userQuestions', services.userQuestions as never)
   if (services.settings !== undefined) ctx.provide('settings', services.settings as never)
+  if (services.subagents !== undefined) ctx.provide('subagents' as never, services.subagents as never)
 
   const orcFiber = ctx.plugin(Orchestrator, makeRawConfig({
     planner: { provider: 'zai', model: 'glm-5.4', effort: '' },
