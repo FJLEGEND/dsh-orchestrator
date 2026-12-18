@@ -124,6 +124,16 @@ interface Mod {
     isNewerVersion?: (candidate: string, installed: string) => boolean
     upgradeChipOf?: (reply: unknown, t?: Translate) => { state: string, text: string, button: boolean, latest?: string } | null
     UPGRADE_RPC_METHOD?: string
+    TOOL_CATALOG_RPC_METHOD?: string
+    TOOL_CATALOG_TTL_MS?: number
+    SUGGEST_LIMIT?: number
+    trailingTokenOf?: (text: string) => string
+    boundedEditDistance?: (a: string, b: string, max: number) => number
+    matchToolCandidates?: (tools: ToolCatalogEntry[], query: string, opts: { added: ReadonlySet<string>, limit: number }) => {
+      rows: Array<ToolCatalogEntry & { added: boolean, tier: 0 | 1 | 2 | 3 }>
+      didYouMean: string | null
+    }
+    applyToolPick?: (text: string, name: string) => string
   }
 }
 
@@ -137,6 +147,13 @@ interface PhaseTimelineDefinition {
 }
 
 interface Route { provider: string, model: string, effort: string }
+interface ToolCatalogEntry {
+  name: string
+  description: string
+  builtin: boolean
+  denied: boolean
+  used: number
+}
 interface Draft {
   enabled: boolean
   workspaceScoped?: boolean
@@ -266,7 +283,7 @@ function loadClient(opts: { MarkdownText?: unknown } = {}): { mod: Mod, id: stri
 }
 
 /** A context whose every effect runs immediately and whose registrations are recorded. */
-function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
+function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, toolCatalogResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
   const registrations: { options: Record<string, unknown>, Component: unknown }[] = []
   const injects: string[] = []
   const locales: string[] = []
@@ -275,6 +292,7 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
   const selectModelCalls: Record<string, unknown>[] = []
   const quotaCalls: Array<{ route: string; force?: boolean }> = []
   const statsCalls: Array<{ method: string }> = []
+  const catalogCalls: Array<{ method: string; payload: unknown }> = []
   const upgradeCalls: Array<{ action: string; target?: string }> = []
   const ctx = {
     connection: {
@@ -287,6 +305,12 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
           if (path === 'dsh-orchestrator/decision-stats') {
             statsCalls.push({ method: path })
             return { ok: true, value: { sites: {}, window: { events: 0 } } }
+          }
+          if (path === 'dsh-orchestrator/tool-catalog') {
+            catalogCalls.push({ method: path, payload })
+            const result = typeof services.toolCatalogResult === 'function' ? (services.toolCatalogResult as () => unknown)() : services.toolCatalogResult
+            if (result instanceof Error) throw result
+            return result ?? { ok: true, value: { source: 'live', tools: [], sessions: 0 } }
           }
           if (path === 'dsh-orchestrator/upgrade') {
             upgradeCalls.push({ action: String(payload?.action), target: typeof payload?.target === 'string' ? payload.target : undefined })
@@ -362,7 +386,7 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
       return typeof disposer === 'function' ? disposer : () => {}
     },
   }
-  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, upgradeCalls }
+  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, catalogCalls, upgradeCalls }
 }
 
 const route = (provider: string, model: string, effort = ''): Route => ({ provider, model, effort })
@@ -770,6 +794,108 @@ describe('validation', () => {
     assert.match(__test.validate(draft({ toolFailThreshold: 21 }), t)[0] ?? '', /errRange/)
     assert.match(__test.validate(draft({ maxReviewRounds: 21 }), t)[0] ?? '', /errRange/)
     assert.match(__test.validate(draft({ maxReviewRounds: '' as unknown as number }), t)[0] ?? '', /errRange/)
+  })
+})
+
+describe('plannerExtraTools tool catalog matching', () => {
+  const entry = (name: string, over: Partial<ToolCatalogEntry> = {}): ToolCatalogEntry => ({
+    name,
+    description: '',
+    builtin: false,
+    denied: false,
+    used: 0,
+    ...over,
+  })
+
+  it('trailingTokenOf returns the text after the last EXTRA_TOOL_SPLIT separator', () => {
+    assert.equal(__test.trailingTokenOf?.('webfetch'), 'webfetch')
+    assert.equal(__test.trailingTokenOf?.('compress, webf'), 'webf')
+    assert.equal(__test.trailingTokenOf?.('compress,  webf'), 'webf')
+    assert.equal(__test.trailingTokenOf?.('compress, '), '')
+    assert.equal(__test.trailingTokenOf?.('a、b；c'), 'c')
+    assert.equal(__test.trailingTokenOf?.('a\nb'), 'b')
+    assert.equal(__test.trailingTokenOf?.(''), '')
+  })
+
+  it('boundedEditDistance handles transpositions and bails at the bound', () => {
+    assert.equal(__test.boundedEditDistance?.('abc', 'abc', 0), 0)
+    assert.equal(__test.boundedEditDistance?.('abc', 'acb', 1), 1, 'adjacent transposition costs 1')
+    assert.equal(__test.boundedEditDistance?.('comrpess', 'compress', 1), 1, 'transposition inside a word')
+    assert.equal(__test.boundedEditDistance?.('cmpress', 'compress', 1), 1, 'single insertion')
+    assert.equal(__test.boundedEditDistance?.('abcd', 'badc', 1), 2, 'exceeding the bound returns max + 1')
+    assert.equal(__test.boundedEditDistance?.('kitten', 'sitting', 2), 3, 'distance above max is reported as max + 1')
+    assert.equal(__test.boundedEditDistance?.('web_fetech', 'web_fetch', 2), 1)
+  })
+
+  it('matchToolCandidates ranks exact over prefix over substring over subsequence and caps at the limit', () => {
+    const catalog = [
+      entry('read'),
+      entry('reader'),
+      entry('unread'),
+      entry('r_e_a_d'),
+      entry('something_else'),
+    ]
+    const result = __test.matchToolCandidates?.(catalog, 'read', { added: new Set(), limit: 8 })
+    assert.deepEqual(result?.rows.map(row => row.name), ['read', 'reader', 'unread', 'r_e_a_d'])
+    assert.deepEqual(result?.rows.map(row => row.tier), [0, 1, 2, 3])
+    assert.equal(result?.didYouMean, null)
+    assert.deepEqual(
+      __test.matchToolCandidates?.(catalog, 'READ', { added: new Set(), limit: 8 })?.rows.map(row => row.name),
+      ['read', 'reader', 'unread', 'r_e_a_d'],
+      'matching is case-insensitive',
+    )
+    const many = Array.from({ length: 10 }, (_, i) => entry(`read_${String(i).padStart(2, '0')}`))
+    const capped = __test.matchToolCandidates?.(many, 'read', { added: new Set(), limit: 3 })
+    assert.equal(capped?.rows.length, 3)
+    assert.ok(capped?.rows.every(row => row.tier === 1))
+  })
+
+  it('matchToolCandidates maps webfetch to web_fetch by subsequence matching (issue #39)', () => {
+    const catalog = [
+      entry('web_fetch', { builtin: true }),
+      entry('compress'),
+      entry('search_context'),
+    ]
+    const result = __test.matchToolCandidates?.(catalog, 'webfetch', { added: new Set(), limit: 8 })
+    assert.deepEqual(result?.rows.map(row => row.name), ['web_fetch'])
+    assert.equal(result?.rows[0]?.tier, 3)
+    assert.equal(result?.didYouMean, null)
+  })
+
+  it('matchToolCandidates offers a single did-you-mean for a typo only when no tier matched', () => {
+    const catalog = [entry('compress'), entry('search_context'), entry('read')]
+    const typo = __test.matchToolCandidates?.(catalog, 'comrpess', { added: new Set(), limit: 8 })
+    assert.deepEqual(typo?.rows, [])
+    assert.equal(typo?.didYouMean, 'compress')
+    const prefix = __test.matchToolCandidates?.(catalog, 'comp', { added: new Set(), limit: 8 })
+    assert.ok((prefix?.rows.length ?? 0) > 0)
+    assert.equal(prefix?.didYouMean, null, 'no did-you-mean while other tiers matched')
+    const shortThreshold = __test.matchToolCandidates?.(catalog, 'raedxx', { added: new Set(), limit: 8 })
+    assert.deepEqual(shortThreshold?.rows, [])
+    assert.equal(shortThreshold?.didYouMean, null, 'names shorter than 8 use threshold 1')
+    const longThreshold = __test.matchToolCandidates?.([entry('search_context')], 'saerch_contetx', { added: new Set(), limit: 8 })
+    assert.equal(longThreshold?.didYouMean, 'search_context', 'names of 8+ chars allow distance 2')
+  })
+
+  it('matchToolCandidates orders a tier by used count then name and moves already-added names last', () => {
+    const catalog = [
+      entry('read_zz', { used: 0 }),
+      entry('read_b', { used: 3 }),
+      entry('read_a', { used: 3 }),
+      entry('read_aa', { used: 0 }),
+    ]
+    const ranked = __test.matchToolCandidates?.(catalog, 'read', { added: new Set(), limit: 8 })
+    assert.deepEqual(ranked?.rows.map(row => row.name), ['read_a', 'read_b', 'read_aa', 'read_zz'])
+    const withAdded = __test.matchToolCandidates?.(catalog, 'read', { added: new Set(['read_b']), limit: 8 })
+    assert.deepEqual(withAdded?.rows.map(row => row.name), ['read_a', 'read_aa', 'read_zz', 'read_b'])
+    assert.equal(withAdded?.rows.find(row => row.name === 'read_b')?.added, true)
+  })
+
+  it('applyToolPick replaces the trailing token, keeps the typed separators, and appends a comma', () => {
+    assert.equal(__test.applyToolPick?.('webf', 'web_fetch'), 'web_fetch, ')
+    assert.equal(__test.applyToolPick?.('compress, webf', 'web_fetch'), 'compress, web_fetch, ')
+    assert.equal(__test.applyToolPick?.('compress、web', 'web_fetch'), 'compress、web_fetch, ')
+    assert.equal(__test.applyToolPick?.('', 'compress'), 'compress, ')
   })
 })
 
@@ -1897,11 +2023,21 @@ const classNamesOf = (node: unknown): string[] => {
   return [...own, ...element.children.flatMap(classNamesOf)]
 }
 const propsOf = (node: unknown, className: string): Record<string, unknown>[] => {
-  const expanded = expandNode(node)
-  const element = expanded as FakeElement
+  const expanded = expandNode(node) as FakeElement
+  const element = expanded
   if (!element || !Array.isArray(element.children)) return []
   const own = element.props?.className === className ? [element.props as Record<string, unknown>] : []
   return [...own, ...element.children.flatMap(child => propsOf(child, className))]
+}
+
+/** Every element whose props contain `key`, with its children for text assertions. */
+const elementsWithProp = (node: unknown, key: string): FakeElement[] => {
+  if (node === null || node === undefined || typeof node !== 'object') return []
+  if (Array.isArray(node)) return node.flatMap(child => elementsWithProp(child, key))
+  const expanded = expandNode(node) as FakeElement
+  if (!expanded || !Array.isArray(expanded.children)) return []
+  const own = expanded.props && key in expanded.props ? [expanded] : []
+  return [...own, ...expanded.children.flatMap(child => elementsWithProp(child, key))]
 }
 
 /** The part of the quota store the tests read. */
@@ -4195,6 +4331,225 @@ describe('settings autosave', () => {
       false,
       'no reset action when nothing is overridden',
     )
+  })
+
+  const catalogTools: ToolCatalogEntry[] = [
+    { name: 'web_fetch', description: 'Fetch a web page', builtin: true, denied: false, used: 0 },
+    { name: 'web_reader', description: 'Read a web page', builtin: false, denied: false, used: 4 },
+    { name: 'webhook', description: 'Send a web hook', builtin: false, denied: true, used: 0 },
+  ]
+
+  const mountToolCatalog = (catalogResult: unknown, value: Record<string, unknown> = { plannerExtraTools: [] }) => {
+    const fake = fakeContext({ toolCatalogResult: catalogResult })
+    mod.apply(fake.ctx)
+    const mounted = mount(value)
+    const settle = () => new Promise(resolve => setImmediate(resolve))
+    const focus = async () => {
+      let page = mounted.render()
+      await settle()
+      page = mounted.render()
+      const input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+      ;(input!['onFocus'] as () => void)()
+      await settle()
+      return mounted.render()
+    }
+    return { ...mounted, catalogCalls: fake.catalogCalls, settle, focus }
+  }
+
+  it('FormBody renders the suggestion listbox with combobox aria props and marks built-in and added rows unselectable', async () => {
+    const { render, byProp } = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    let page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['role'], 'combobox')
+    assert.equal(input?.['aria-autocomplete'], 'list')
+    assert.equal(input?.['aria-controls'], 'orc-extra-tools-suggest')
+    assert.equal(input?.['aria-expanded'], 'false')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'webhook, web' } })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-expanded'], 'true')
+    const listbox = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-suggest')
+    assert.ok(listbox, 'the suggestion listbox renders while typing')
+    assert.equal(listbox!.props['role'], 'listbox')
+    assert.equal(listbox!.props['id'], 'orc-extra-tools-suggest')
+    assert.equal(listbox!.props['aria-label'], 'toolsSuggestAriaLabel')
+    const options = elementsWithProp(listbox, 'data-option')
+    assert.deepEqual(options.map(el => el.props['data-option']), ['web_reader', 'web_fetch', 'webhook'])
+    for (const option of options) {
+      assert.equal(option.props['role'], 'option')
+      assert.equal(option.props['id'], `orc-extra-tools-opt-${String(option.props['data-option'])}`)
+    }
+    assert.equal(input?.['aria-activedescendant'], 'orc-extra-tools-opt-web_reader')
+    const byName = (name: string) => options.find(el => el.props['data-option'] === name)!
+    assert.equal(byName('web_reader').props['aria-selected'], 'true')
+    assert.equal(byName('web_reader').props['data-active'], 'true')
+    assert.equal(byName('web_reader').props['aria-disabled'], undefined)
+    assert.match(textsOf(byName('web_reader')).join(' '), /toolsBadgeUsed/)
+    assert.equal(byName('web_fetch').props['aria-selected'], 'false')
+    assert.equal(byName('web_fetch').props['aria-disabled'], 'true')
+    assert.match(textsOf(byName('web_fetch')).join(' '), /toolsBadgeBuiltin/)
+    assert.equal(byName('webhook').props['aria-disabled'], 'true')
+    assert.match(textsOf(byName('webhook')).join(' '), /toolsBadgeAdded/)
+    let prevented = 0
+    ;(byName('web_fetch').props['onMouseDown'] as (e: { preventDefault: () => void }) => void)({ preventDefault: () => { prevented += 1 } })
+    assert.equal(prevented, 1)
+    page = render()
+    const afterBuiltin = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(afterBuiltin?.['value'], 'webhook, web', 'a built-in row is not selectable')
+  })
+
+  it('FormBody moves the active option with arrow keys, picks it on Enter, and closes on Escape', async () => {
+    const tools: ToolCatalogEntry[] = [
+      { name: 'compress', description: '', builtin: false, denied: false, used: 0 },
+      { name: 'compress_async', description: '', builtin: false, denied: false, used: 0 },
+      { name: 'compress_builtin', description: '', builtin: true, denied: false, used: 0 },
+    ]
+    const { render, byProp, settle } = mountToolCatalog({ ok: true, value: { source: 'live', tools, sessions: 1 } })
+    let page = render()
+    await settle()
+    page = render()
+    let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'compress' } })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-activedescendant'], 'orc-extra-tools-opt-compress')
+    ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'ArrowDown', preventDefault: () => {} })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-activedescendant'], 'orc-extra-tools-opt-compress_async', 'arrow down skips the built-in row')
+    ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'ArrowUp', preventDefault: () => {} })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-activedescendant'], 'orc-extra-tools-opt-compress')
+    ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'ArrowUp', preventDefault: () => {} })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-activedescendant'], 'orc-extra-tools-opt-compress_async', 'arrow up wraps around')
+    let prevented = 0
+    ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'Enter', preventDefault: () => { prevented += 1 } })
+    assert.equal(prevented, 1, 'Enter on an active suggestion prevents default')
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['value'], 'compress_async, ', 'Enter replaces the trailing token')
+    assert.equal(input?.['aria-expanded'], 'false')
+    assert.equal(
+      elementsWithProp(page, 'data-role').some(el => el.props['data-role'] === 'planner-extra-tools-suggest'),
+      false,
+      'the listbox closes after picking (the trailing token is empty)',
+    )
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'compress_async' } })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.ok(elementsWithProp(page, 'data-role').some(el => el.props['data-role'] === 'planner-extra-tools-suggest'))
+    ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'Escape', preventDefault: () => {} })
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-expanded'], 'false')
+    assert.equal(
+      elementsWithProp(page, 'data-role').some(el => el.props['data-role'] === 'planner-extra-tools-suggest'),
+      false,
+      'Escape closes the listbox',
+    )
+  })
+
+  it('FormBody renders the degraded caption for static and ptc-degraded catalogs, a failure caption for failed, and nothing for live', async () => {
+    const catalogNodeOf = async (result: unknown) => {
+      const { focus } = mountToolCatalog(result)
+      const page = await focus()
+      const node = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-catalog')
+      assert.ok(node, 'the catalog state line renders while focused')
+      return node!
+    }
+    const live = await catalogNodeOf({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    assert.equal(live.props['data-catalog-state'], 'live')
+    assert.equal(textsOf(live).join(''), '', 'live shows no caption')
+
+    const degraded = await catalogNodeOf({ ok: true, value: { source: 'static', reason: 'empty', tools: catalogTools, sessions: 0 } })
+    assert.equal(degraded.props['data-catalog-state'], 'static')
+    assert.equal(degraded.props['data-catalog-reason'], 'empty')
+    assert.match(textsOf(degraded).join(''), /toolsCatalogDegraded/)
+
+    const ptc = await catalogNodeOf({ ok: true, value: { source: 'ptc-degraded', reason: 'ptc', tools: catalogTools, sessions: 0 } })
+    assert.equal(ptc.props['data-catalog-state'], 'ptc-degraded')
+    assert.equal(ptc.props['data-catalog-reason'], 'ptc')
+    assert.match(textsOf(ptc).join(''), /toolsCatalogPtc/)
+
+    const failed = await catalogNodeOf(new Error('tool-catalog route missing'))
+    assert.equal(failed.props['data-catalog-state'], 'failed')
+    assert.match(textsOf(failed).join(''), /toolsCatalogFailed/)
+  })
+
+  it('FormBody keeps accepting free text when the catalog RPC fails or returns unknown names (no strong validation)', async () => {
+    const failed = mountToolCatalog(new Error('tool-catalog route missing'))
+    let page = failed.render()
+    await failed.settle()
+    page = failed.render()
+    let input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'custom_tool' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.deepEqual(failed.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['custom_tool'] }])
+    page = failed.render()
+    input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['value'], 'custom_tool', 'the failed catalog never invalidates free text')
+    const failedCaption = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-catalog')
+    assert.equal(failedCaption?.props['data-catalog-state'], 'failed')
+
+    const live = mountToolCatalog({
+      ok: true,
+      value: {
+        source: 'live',
+        tools: [{ name: 'compress', description: 'Compress data', builtin: false, denied: false, used: 0 }],
+        sessions: 1,
+      },
+    })
+    let livePage = live.render()
+    await live.settle()
+    livePage = live.render()
+    let liveInput = live.byProp(livePage, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(liveInput!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'unknown_tool_xyz' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.deepEqual(live.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['unknown_tool_xyz'] }])
+    livePage = live.render()
+    liveInput = live.byProp(livePage, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(liveInput?.['value'], 'unknown_tool_xyz', 'names outside the catalog still save')
+    const emptyRow = elementsWithProp(livePage, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-suggest-empty')
+    assert.ok(emptyRow, 'an unmatched query renders the empty suggestion line')
+    assert.match(textsOf(emptyRow).join(''), /^toolsSuggestEmpty$/)
+    assert.equal(live.byProp(livePage, 'data-error').some(p => p['data-error'] === 'plannerExtraTools'), false)
+  })
+
+  it('FormBody reuses a fresh live catalog on refocus within the TTL but refetches after a failure', async () => {
+    const live = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    let page = live.render()
+    await live.settle()
+    page = live.render()
+    assert.equal(live.catalogCalls.length, 1, 'one catalog read when the Loop tab opens')
+    assert.deepEqual(live.catalogCalls[0]?.payload, {})
+    let input = live.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    page = live.render()
+    input = live.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onBlur'] as () => void)()
+    page = live.render()
+    input = live.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    page = live.render()
+    assert.equal(live.catalogCalls.length, 1, 'a fresh live reply is reused on refocus')
+
+    const failed = mountToolCatalog(new Error('first read fails'))
+    page = failed.render()
+    await failed.settle()
+    page = failed.render()
+    assert.equal(failed.catalogCalls.length, 1)
+    input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    await failed.settle()
+    page = failed.render()
+    assert.equal(failed.catalogCalls.length, 2, 'a failed catalog is retried when the input regains focus')
+    input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['aria-expanded'], 'false', 'no listbox without a ready catalog')
   })
 })
 
