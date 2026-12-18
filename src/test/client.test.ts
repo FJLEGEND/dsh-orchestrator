@@ -4364,12 +4364,13 @@ describe('settings autosave', () => {
     let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     assert.equal(input?.['role'], 'combobox')
     assert.equal(input?.['aria-autocomplete'], 'list')
-    assert.equal(input?.['aria-controls'], 'orc-extra-tools-suggest')
+    assert.equal(input?.['aria-controls'], undefined, 'no aria-controls while the listbox is not rendered')
     assert.equal(input?.['aria-expanded'], 'false')
     ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'webhook, web' } })
     page = render()
     input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     assert.equal(input?.['aria-expanded'], 'true')
+    assert.equal(input?.['aria-controls'], 'orc-extra-tools-suggest', 'aria-controls points at the rendered listbox')
     const listbox = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-suggest')
     assert.ok(listbox, 'the suggestion listbox renders while typing')
     assert.equal(listbox!.props['role'], 'listbox')
@@ -4550,6 +4551,113 @@ describe('settings autosave', () => {
     assert.equal(failed.catalogCalls.length, 2, 'a failed catalog is retried when the input regains focus')
     input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     assert.equal(input?.['aria-expanded'], 'false', 'no listbox without a ready catalog')
+  })
+
+  it('FormBody selects a selectable suggestion row on mouse down', async () => {
+    const { render, byProp, settle } = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    let page = render()
+    await settle()
+    page = render()
+    let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'web' } })
+    page = render()
+    const option = elementsWithProp(page, 'data-option').find(el => el.props['data-option'] === 'web_reader')
+    assert.ok(option, 'the selectable suggestion row renders')
+    let prevented = 0
+    ;(option!.props['onMouseDown'] as (e: { preventDefault: () => void }) => void)({ preventDefault: () => { prevented += 1 } })
+    assert.equal(prevented, 1)
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['value'], 'web_reader, ', 'mouse down picks the selectable row')
+  })
+
+  it('FormBody picks the didYouMean suggestion by click and by Enter', async () => {
+    const tools: ToolCatalogEntry[] = [{ name: 'compress', description: 'Compress data', builtin: false, denied: false, used: 0 }]
+    for (const via of ['click', 'enter'] as const) {
+      const { render, byProp, settle } = mountToolCatalog({ ok: true, value: { source: 'live', tools, sessions: 1 } })
+      let page = render()
+      await settle()
+      page = render()
+      let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+      ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'conpress' } })
+      page = render()
+      let prevented = 0
+      if (via === 'click') {
+        const dym = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-dym')
+        assert.ok(dym, 'the didYouMean row renders when nothing matched')
+        assert.equal(dym!.props['data-option'], 'compress')
+        ;(dym!.props['onMouseDown'] as (e: { preventDefault: () => void }) => void)({ preventDefault: () => { prevented += 1 } })
+      } else {
+        input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)({ key: 'Enter', preventDefault: () => { prevented += 1 } })
+      }
+      assert.equal(prevented, 1, `the didYouMean pick via ${via} prevents default`)
+      page = render()
+      input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+      assert.equal(input?.['value'], 'compress, ', `didYouMean picked via ${via}`)
+    }
+  })
+
+  it('FormBody ignores combobox keys while an IME composition is active', async () => {
+    const tools: ToolCatalogEntry[] = [{ name: 'compress', description: 'Compress data', builtin: false, denied: false, used: 0 }]
+    const { render, byProp, settle } = mountToolCatalog({ ok: true, value: { source: 'live', tools, sessions: 1 } })
+    let page = render()
+    await settle()
+    page = render()
+    let input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'compress' } })
+    page = render()
+    let prevented = 0
+    const preventDefault = () => { prevented += 1 }
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onKeyDown'] as (e: Record<string, unknown>) => void)({ key: 'Enter', isComposing: true, preventDefault })
+    ;(input!['onKeyDown'] as (e: Record<string, unknown>) => void)({ key: 'Enter', keyCode: 229, preventDefault })
+    ;(input!['onKeyDown'] as (e: Record<string, unknown>) => void)({ key: 'Escape', isComposing: true, preventDefault })
+    assert.equal(prevented, 0, 'composing keys are left to the IME')
+    page = render()
+    input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input?.['value'], 'compress', 'Enter during composition does not pick the row')
+    assert.equal(input?.['aria-expanded'], 'true', 'Escape during composition does not close the listbox')
+  })
+
+  it('FormBody refetches a catalog only after the TTL expires, for live and degraded replies alike', async () => {
+    const realNow = Date.now
+    let now = 1_700_000_000_000
+    Date.now = () => now
+    try {
+      const replies = [
+        { source: 'live', tools: catalogTools, sessions: 1 },
+        { source: 'ptc-degraded', reason: 'ptc', tools: catalogTools, sessions: 0 },
+        { source: 'static', reason: 'empty', tools: catalogTools, sessions: 0 },
+      ]
+      for (const reply of replies) {
+        const mounted = mountToolCatalog({ ok: true, value: reply })
+        let page = mounted.render()
+        await mounted.settle()
+        page = mounted.render()
+        assert.equal(mounted.catalogCalls.length, 1)
+        let input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onFocus'] as () => void)()
+        page = mounted.render()
+        input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onBlur'] as () => void)()
+        page = mounted.render()
+        input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onFocus'] as () => void)()
+        page = mounted.render()
+        assert.equal(mounted.catalogCalls.length, 1, `${reply.source} reply is reused within the TTL`)
+        now += (__test.TOOL_CATALOG_TTL_MS as number) + 1
+        input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onBlur'] as () => void)()
+        page = mounted.render()
+        input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+        ;(input!['onFocus'] as () => void)()
+        await mounted.settle()
+        assert.equal(mounted.catalogCalls.length, 2, `${reply.source} refetches after the TTL expires`)
+      }
+    } finally {
+      Date.now = realNow
+    }
   })
 })
 

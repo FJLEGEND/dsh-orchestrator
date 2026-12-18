@@ -146,7 +146,7 @@ window.__ModuleLoader__.load({
         askStyleCustomLabel: '自定义类别',
         askStyleCustomPlaceholder: '例如：发布节奏、数据迁移',
         plannerExtraToolsTitle: 'Planner 额外允许的工具',
-        plannerExtraToolsHint: '在内置只读白名单之外，额外放行给 planner 调用的工具名（逗号、空格或换行分隔，大小写敏感）。仅建议添加只读或上下文管理工具（如 compress, decompress, search_context, acp_status）；安全责任由配置者承担，请勿随意添加执行命令或写文件类工具。输入时会按当前部署的真实工具名给出候选；「近期调用过」统计自当前打开的会话。',
+        plannerExtraToolsHint: '在内置只读白名单之外，额外放行给 planner 调用的工具名（逗号、空格或换行分隔，大小写敏感）。仅建议添加只读或上下文管理工具（如 compress, decompress, search_context, acp_status）；安全责任由配置者承担，请勿随意添加执行命令或写文件类工具。输入时会按当前部署的真实工具名给出候选；「近期调用过」统计自当前打开的会话（任意角色）。',
         plannerExtraToolsLabel: '额外工具名列表',
         plannerExtraToolsPlaceholder: '例如：compress, decompress, search_context, acp_status',
         plannerExtraToolsInherited: '当前继承全局配置（修改后仅覆盖此工作区；留空可显式清空此工作区的额外工具）。',
@@ -446,7 +446,7 @@ window.__ModuleLoader__.load({
         askStyleCustomLabel: 'Custom categories',
         askStyleCustomPlaceholder: 'e.g. release cadence, data migration',
         plannerExtraToolsTitle: 'Extra planner-allowed tools',
-        plannerExtraToolsHint: 'Additional tool names allowed for the planner beyond the built-in allowlist (comma-, space-, or newline-separated, case-sensitive). Intended for read-only or context-management tools (e.g. compress, decompress, search_context, acp_status). Security is your responsibility — avoid shell, file-write, or agent-dispatch tools. As you type, suggestions come from the tools actually deployed here; “used recently” counts calls in currently open sessions.',
+        plannerExtraToolsHint: 'Additional tool names allowed for the planner beyond the built-in allowlist (comma-, space-, or newline-separated, case-sensitive). Intended for read-only or context-management tools (e.g. compress, decompress, search_context, acp_status). Security is your responsibility — avoid shell, file-write, or agent-dispatch tools. As you type, suggestions come from the tools actually deployed here; “used recently” counts calls in currently open sessions (any role).',
         plannerExtraToolsLabel: 'Extra tool names',
         plannerExtraToolsPlaceholder: 'e.g. compress, decompress, search_context, acp_status',
         plannerExtraToolsInherited: 'Inheriting the global list (editing overrides this workspace only; clearing to empty explicitly disables global extras here).',
@@ -1416,7 +1416,7 @@ window.__ModuleLoader__.load({
     /** The exact /api route and RPC method for the read-only tool catalog. */
     const TOOL_CATALOG_API_PATH = '/api/dsh-orchestrator/tool-catalog'
     const TOOL_CATALOG_RPC_METHOD = 'dsh-orchestrator/tool-catalog'
-    /** Successful live replies stay fresh for a minute; a refocus past this refetches. */
+    /** Successful replies (live or degraded) stay fresh for a minute; a refocus past this refetches. */
     const TOOL_CATALOG_TTL_MS = 60_000
     /** Most suggestion rows the listbox shows at once. */
     const SUGGEST_LIMIT = 8
@@ -2007,13 +2007,14 @@ window.__ModuleLoader__.load({
           return
         }
         const memo = toolCatalogMemo
-        if (memo !== null && memo.reply.source === 'live' && Date.now() - memo.at < TOOL_CATALOG_TTL_MS) {
+        if (memo !== null && Date.now() - memo.at < TOOL_CATALOG_TTL_MS) {
           if (catalogLiveRef.current) setToolCatalog({ status: 'ready', reply: memo.reply })
           return
         }
         if (catalogInFlightRef.current) return
         catalogInFlightRef.current = true
-        if (catalogLiveRef.current) setToolCatalog({ status: 'loading', reply: null })
+        // Keep the previous reply during the fetch so the list does not blink.
+        if (catalogLiveRef.current) setToolCatalog(prev => ({ status: 'loading', reply: prev.reply }))
         connection.rpc.call('/api', TOOL_CATALOG_RPC_METHOD, {})
           .then(result => {
             if (!catalogLiveRef.current) return
@@ -2026,10 +2027,10 @@ window.__ModuleLoader__.load({
               toolCatalogMemo = { at: Date.now(), reply: value }
               setToolCatalog({ status: 'ready', reply: value })
             } else {
-              setToolCatalog({ status: 'failed', reply: null })
+              setToolCatalog(prev => ({ status: 'failed', reply: prev.reply }))
             }
           })
-          .catch(() => { if (catalogLiveRef.current) setToolCatalog({ status: 'failed', reply: null }) })
+          .catch(() => { if (catalogLiveRef.current) setToolCatalog(prev => ({ status: 'failed', reply: prev.reply })) })
           .finally(() => { catalogInFlightRef.current = false })
       }
       useEffect(() => (catalogStore === null
@@ -2860,7 +2861,7 @@ window.__ModuleLoader__.load({
             const trailing = trailingTokenOf(inputText)
             const query = trailing.trim()
             const addedTools = new Set(parseExtraToolsText(inputText.slice(0, inputText.length - trailing.length)))
-            const catalogReply = toolCatalog.status === 'ready' ? toolCatalog.reply : null
+            const catalogReply = toolCatalog.reply
             const catalogState = catalogReply !== null
               ? (catalogReply.source === 'ptc-degraded' ? 'ptc-degraded' : catalogReply.source === 'live' ? 'live' : 'static')
               : toolCatalog.status === 'loading' ? 'loading' : toolCatalog.status === 'failed' ? 'failed' : 'idle'
@@ -2963,14 +2964,14 @@ window.__ModuleLoader__.load({
                 role: 'combobox',
                 'aria-autocomplete': 'list',
                 'aria-expanded': showSuggest ? 'true' : 'false',
-                'aria-controls': 'orc-extra-tools-suggest',
+                'aria-controls': showSuggest ? 'orc-extra-tools-suggest' : undefined,
                 'aria-activedescendant': activeRow !== null ? `orc-extra-tools-opt-${activeRow.name}` : undefined,
                 'aria-label': t('plannerExtraToolsLabel'),
                 'data-field': 'plannerExtraTools',
                 onFocus: () => {
                   setSuggestOpen(true)
                   const memo = toolCatalogMemo
-                  const stale = memo === null || memo.reply.source !== 'live' || Date.now() - memo.at >= TOOL_CATALOG_TTL_MS
+                  const stale = memo === null || Date.now() - memo.at >= TOOL_CATALOG_TTL_MS
                   if ((stale || toolCatalog.status === 'failed') && toolCatalog.status !== 'loading') loadToolCatalog()
                 },
                 onChange: event => {
@@ -2983,6 +2984,8 @@ window.__ModuleLoader__.load({
                   setSuggestOpen(false)
                 },
                 onKeyDown: event => {
+                  // IME composition owns Enter/Escape while a candidate window is open.
+                  if (event && (event.isComposing || event.keyCode === 229)) return
                   if (disabled) return
                   const key = event && event.key
                   if (key === 'ArrowDown' || key === 'ArrowUp') {
@@ -3198,8 +3201,8 @@ window.__ModuleLoader__.load({
     // The route page also renders the summary view; both share the module's one
     // catalog store, loaded on apply and refreshed on Host model events.
     let catalogStore = null
-    // The last successful tool-catalog reply, shared across mounts. Only a
-    // fresh `live` reply is reused; degraded replies refetch on the next entry.
+    // The last successful tool-catalog reply, shared across mounts. Any source
+    // (live or degraded) is reused while within TTL; failures are never cached.
     let toolCatalogMemo = null
     let pluginCtx = null
     // Registered workspaces, shared by every surface that offers a scope.
