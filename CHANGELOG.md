@@ -1,10 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## 1.8.1 (2026-12-18)
 
 ### Fixed
 
-- **Phase card stopped-state indicator**: stopped Planner and Executor phase cards (`OrchestratorPhaseCard` when `useSession` or `orchestrator.running` is `false`) now hide the animated `think` / `tool` activity pills (`.dsh-orc-activity`) and header pulse dot (`.dsh-orc-pulse`) while retaining the static phase metrics row (`.dsh-orc-cardMetrics`).
+- **Phase card stopped-state indicator (PR #44)**: stopped Planner and Executor phase cards (`OrchestratorPhaseCard` when `useSession` or `orchestrator.running` is `false`) now hide the animated `think` / `tool` activity pills (`.dsh-orc-activity`) and header pulse dot (`.dsh-orc-pulse`) while retaining the static phase metrics row (`.dsh-orc-cardMetrics`).
+
+### Changed
+
+- **0.3.0-rc.4 host closure wave (PR #45)**: bumped `devDependencies` (`@deepseek-ai/dsh-*` `0.3.0-rc.2` → `0.3.0-rc.4`, `@deepseek-ai/cordis` `4.2.0` → `4.2.1`, `@deepseek-ai/schemastery` `3.20.0` → `3.20.1`), regenerated `pnpm-lock.yaml`, and updated CI/Release pinned host and closure assertions to `0.3.0-rc.4`.
 
 ## 1.8.0 (2026-12-18)
 
