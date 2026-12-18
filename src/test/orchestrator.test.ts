@@ -663,6 +663,148 @@ test('roleDenial: planner writes stay denied, subagent sessions bypass both laye
   }
 })
 
+test('roleDenial: plannerExtraTools allows configured tools on both pre-execute and guard layers while denying unlisted tools', async () => {
+  const env = await mountOrchestrator({ config: { plannerExtraTools: ['webfetch', 'compress'] } })
+  try {
+    const preExecute = env.listeners.get('tools/pre-execute')?.[0]
+    assert.ok(preExecute)
+    const guard = env.guards[0]
+    assert.ok(guard)
+    env.setState({ ...roleProjectionDefinition.init({} as never, 0 as never), role: 'planner', reason: 'activate' })
+    const session = { header: { id: 's-extra-tools', delegationDepth: 0 } }
+    const agent = { session, model: { current: () => ({ provider: ROUTE, model: 'orchestrator' }), select: () => {} } }
+
+    for (const name of ['webfetch', 'compress']) {
+      assert.deepEqual(await preExecute({ agent, name, arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' }, `${name} allowed on pre-execute`)
+      assert.equal(guard({ agent, name, arguments: {} }), undefined, `${name} allowed on guard`)
+    }
+
+    const denied = await preExecute({ agent, name: 'mcp_call', arguments: {} }, async () => ({ kind: 'allow' })) as { kind: string, reason: string }
+    assert.equal(denied.kind, 'deny')
+    assert.match(denied.reason, /planner role does not run the work/)
+    assert.equal(guard({ agent, name: 'mcp_call', arguments: {} }), denied.reason, 'both layers deny with the same reason')
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('roleDenial: workspace plannerExtraTools overrides global (including explicit []) and applies under named combos', async () => {
+  const env = await mountOrchestrator({
+    config: {
+      workspaceScoped: true,
+      plannerExtraTools: ['webfetch'],
+      workspaces: {
+        '/work/override': { plannerExtraTools: ['compress'] },
+        '/work/clear': { plannerExtraTools: [] },
+      },
+      combos: {
+        glm: {
+          planner: { provider: 'g', model: 'glm-plan', effort: 'max' },
+          executor: { provider: 'g', model: 'glm-exec', effort: 'low' },
+        },
+      },
+    },
+  })
+  try {
+    const preExecute = env.listeners.get('tools/pre-execute')?.[0]!
+    const guard = env.guards[0]!
+    env.setState({ ...roleProjectionDefinition.init({} as never, 0 as never), role: 'planner', reason: 'activate' })
+    const mkAgent = (id: string, cwd: string, model = 'orchestrator') => ({
+      session: { header: { id, delegationDepth: 0, cwd } },
+      model: { current: () => ({ provider: ROUTE, model }), select: () => {} },
+    })
+
+    // Workspace override replaces the global list.
+    const overrideAgent = mkAgent('s-ws-override', '/work/override')
+    assert.deepEqual(await preExecute({ agent: overrideAgent, name: 'compress', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.equal(guard({ agent: overrideAgent, name: 'compress', arguments: {} }), undefined)
+    const deniedGlobal = await preExecute({ agent: overrideAgent, name: 'webfetch', arguments: {} }, async () => ({ kind: 'allow' })) as { kind: string }
+    assert.equal(deniedGlobal.kind, 'deny', 'workspace list replaces rather than unions the global list')
+
+    // Explicit [] in the workspace clears the global list.
+    const clearAgent = mkAgent('s-ws-clear', '/work/clear')
+    for (const name of ['webfetch', 'compress']) {
+      const denied = await preExecute({ agent: clearAgent, name, arguments: {} }, async () => ({ kind: 'allow' })) as { kind: string }
+      assert.equal(denied.kind, 'deny', `explicit [] clears global ${name}`)
+    }
+
+    // Named combo still resolves the workspace override (askStyle precedent).
+    const comboAgent = mkAgent('s-ws-combo', '/work/override', 'orchestrator-glm')
+    assert.deepEqual(await preExecute({ agent: comboAgent, name: 'compress', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.equal(guard({ agent: comboAgent, name: 'webfetch', arguments: {} }) !== undefined, true, 'named combo keeps the workspace list')
+
+    // A workspace without an override inherits the global list.
+    const globalAgent = mkAgent('s-ws-global', '/work/other')
+    assert.deepEqual(await preExecute({ agent: globalAgent, name: 'webfetch', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.equal(guard({ agent: globalAgent, name: 'compress', arguments: {} }) !== undefined, true)
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('roleDenial: working_directory cd guard cannot be bypassed by adding working_directory to plannerExtraTools', async () => {
+  const env = await mountOrchestrator({
+    config: { plannerExtraTools: ['working_directory', 'topic_save', 'topic_observe'] },
+    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
+  })
+  try {
+    const preExecute = env.listeners.get('tools/pre-execute')?.[0]!
+    const guard = env.guards[0]!
+    env.setState({ ...roleProjectionDefinition.init({} as never, 0 as never), role: 'planner', reason: 'activate' })
+    const session = { header: { id: 's-extra-builtin-guard', delegationDepth: 0 } }
+    const agent = { session, model: { current: () => ({ provider: ROUTE, model: 'orchestrator' }), select: () => {} } }
+
+    const cdDenied = await preExecute({ agent, name: 'working_directory', arguments: { cd: '/tmp' } }, async () => ({ kind: 'allow' })) as { kind: string, reason: string }
+    assert.equal(cdDenied.kind, 'deny', 'built-in cd guard stays enforced')
+    assert.match(cdDenied.reason, /ask_user_question/)
+    assert.equal(guard({ agent, name: 'working_directory', arguments: { cd: '/tmp' } }), cdDenied.reason)
+
+    const observeDenied = await preExecute({ agent, name: 'topic_observe', arguments: { kind: 'bogus' } }, async () => ({ kind: 'allow' })) as { kind: string, reason: string }
+    assert.equal(observeDenied.kind, 'deny')
+    assert.match(observeDenied.reason, /kind must be/)
+    const saveDenied = await preExecute({ agent, name: 'topic_save', arguments: { status: 'bogus' } }, async () => ({ kind: 'allow' })) as { kind: string, reason: string }
+    assert.equal(saveDenied.kind, 'deny')
+    assert.match(saveDenied.reason, /status must be/)
+
+    // Valid calls still pass through the built-in checks.
+    assert.deepEqual(await preExecute({ agent, name: 'working_directory', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.deepEqual(await preExecute({ agent, name: 'topic_observe', arguments: { kind: 'finding', text: 'ok' } }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('roleDenial: executor and subagent policies are unaffected by plannerExtraTools', async () => {
+  const env = await mountOrchestrator({ config: { plannerExtraTools: ['bash', 'ask_user_question', 'webfetch'] } })
+  try {
+    const preExecute = env.listeners.get('tools/pre-execute')?.[0]!
+    const guard = env.guards[0]!
+    env.setState({ ...roleProjectionDefinition.init({} as never, 0 as never), role: 'executor', reason: 'handoff' })
+    const session = { header: { id: 's-extra-exec', delegationDepth: 0 } }
+    const agent = { session, model: { current: () => ({ provider: ROUTE, model: 'orchestrator' }), select: () => {} } }
+
+    assert.deepEqual(await preExecute({ agent, name: 'bash', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    const execDenied = await preExecute({ agent, name: 'ask_user_question', arguments: {} }, async () => ({ kind: 'allow' })) as { kind: string, reason: string }
+    assert.equal(execDenied.kind, 'deny', 'executor ask_user_question stays denied')
+    assert.match(execDenied.reason, /planner-only|planner/i)
+    assert.equal(guard({ agent, name: 'ask_user_question', arguments: {} }), execDenied.reason)
+
+    // Subagent sessions (delegationDepth > 0) without an orchestrated root bypass role policy as before.
+    const child = { header: { id: 's-extra-child', delegationDepth: 1 } }
+    const childAgent = { session: child, model: { current: () => ({}), select: () => {} } }
+    assert.deepEqual(await preExecute({ agent: childAgent, name: 'bash', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.equal(guard({ agent: childAgent, name: 'bash', arguments: {} }), undefined)
+
+    // Planner is the only role affected: configured names pass through, unlisted stay denied.
+    env.setState({ ...roleProjectionDefinition.init({} as never, 0 as never), role: 'planner', reason: 'activate' })
+    assert.deepEqual(await preExecute({ agent, name: 'bash', arguments: {} }, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    const denied = await preExecute({ agent, name: 'mcp_call', arguments: {} }, async () => ({ kind: 'allow' })) as { kind: string }
+    assert.equal(denied.kind, 'deny')
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
 test('Adapter.stream routes session-title and compaction to the planner even while executor is active', async () => {
   const env = await mountOrchestrator()
   try {

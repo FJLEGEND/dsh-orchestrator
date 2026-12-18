@@ -44,6 +44,114 @@ async function runPreExecute(
   ) as { kind: string, reason?: string }
 }
 
+/**
+ * Hot-config seam: `Volatile` leaves have no public setter; replace the live
+ * reference's getter to model a `settings/document-updated` swap in place.
+ */
+function setExtraTools(
+  env: Awaited<ReturnType<typeof mountRealSessionOrchestrator>>,
+  tools: readonly string[],
+) {
+  const config = (env.orchestrator as unknown as { config: Record<string, unknown> }).config
+  config.plannerExtraTools = { get: () => tools }
+}
+
+test('cache-invariance: plannerExtraTools keeps system prompt byte-identical and injects tail notice once on activation and hot config change', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch', 'compress'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-activate')
+    const agent = makeFakeAgent(session, { provider: ROUTE, model: 'orchestrator' })
+    env.agents.set(session.header.id, agent)
+    const baseline = env.roleSectionText(agent)
+
+    const msg = userMsg('implement feature x')
+    const decision = await runPreStep(env, agent, [msg])
+    const notices = noticeTexts(decision.messages)
+    assert.equal(notices.length, 1, 'cold activation with extra tools injects one tail notice')
+    assert.equal(notices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): webfetch / compress.\n</orchestrator-state>')
+    assert.equal(env.roleSectionText(agent), baseline, 'notice never touches the static system prompt')
+
+    session.append([['user/message', msg, { surfaceOp: 'append' }]] as never)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(env.roleSectionText(agent), baseline)
+
+    // The step after the flush must not repeat the notice (tracking survives flushPendingUserRole).
+    const step2 = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(step2.messages).length, 0, 'no duplicate extra-tools notice after user message flush')
+
+    // Hot config change → one fresh tail notice on the next planner step, prompt still byte-identical.
+    setExtraTools(env, ['webfetch', 'compress', 'acp_status'])
+    const hot = await runPreStep(env, agent, [])
+    const hotNotices = noticeTexts(hot.messages)
+    assert.equal(hotNotices.length, 1, 'hot config change emits one update notice')
+    assert.match(hotNotices[0]!, /Extra allowed tools \(configured\): webfetch \/ compress \/ acp_status\./)
+    assert.equal(env.roleSectionText(agent), baseline)
+    const steady = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steady.messages).length, 0, 'steady step after the update stays silent')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('cache-invariance: clearing plannerExtraTools mid-session emits one clear notice and zero notices on subsequent steady steps', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-clear')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const first = await runPreStep(env, agent, [])
+    assert.match(noticeTexts(first.messages)[0] ?? '', /Extra allowed tools \(configured\): webfetch\./)
+    const steadyBefore = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steadyBefore.messages).length, 0)
+
+    setExtraTools(env, [])
+    const cleared = await runPreStep(env, agent, [])
+    const clearedNotices = noticeTexts(cleared.messages)
+    assert.equal(clearedNotices.length, 1, 'clearing emits one notice')
+    assert.equal(clearedNotices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): none (built-in allowlist only).\n</orchestrator-state>')
+    for (let i = 0; i < 2; i += 1) {
+      const steady = await runPreStep(env, agent, [])
+      assert.equal(noticeTexts(steady.messages).length, 0, `steady step ${i} after clear stays silent`)
+    }
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('cache-invariance: built-in tool names in plannerExtraTools emit no redundant extra-tools notice', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['read', 'web_fetch', 'working_directory'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-builtin')
+    const agent = makeFakeAgent(session, { provider: ROUTE, model: 'orchestrator' })
+    env.agents.set(session.header.id, agent)
+    const baseline = env.roleSectionText(agent)
+
+    const msg = userMsg('implement feature x')
+    const decision = await runPreStep(env, agent, [msg])
+    assert.equal(noticeTexts(decision.messages).length, 0, 'built-in names alone emit no extra-tools notice')
+    session.append([['user/message', msg, { surfaceOp: 'append' }]] as never)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(noticeTexts((await runPreStep(env, agent, [])).messages).length, 0)
+
+    // Adding another built-in name changes nothing effective.
+    setExtraTools(env, ['read', 'web_fetch', 'working_directory', 'glob'])
+    assert.equal(noticeTexts((await runPreStep(env, agent, [])).messages).length, 0)
+
+    // A mix renders only the non-built-in name, never the built-in ones.
+    setExtraTools(env, ['read', 'webfetch'])
+    const mixed = await runPreStep(env, agent, [])
+    const mixedNotices = noticeTexts(mixed.messages)
+    assert.equal(mixedNotices.length, 1)
+    assert.equal(mixedNotices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): webfetch.\n</orchestrator-state>')
+    assert.equal(env.roleSectionText(agent), baseline)
+  } finally {
+    await env.dispose()
+  }
+})
+
 test('cache-invariance: step 1 pre-activation and step 2 post-activation share byte-identical system prompt', async () => {
   const env = await mountRealSessionOrchestrator()
   try {
