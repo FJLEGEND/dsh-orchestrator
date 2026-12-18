@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **Phase card stopped-state indicator**: stopped Planner and Executor phase cards (`OrchestratorPhaseCard` when `useSession` or `orchestrator.running` is `false`) now hide the animated `think` / `tool` activity pills (`.dsh-orc-activity`) and header pulse dot (`.dsh-orc-pulse`) while retaining the static phase metrics row (`.dsh-orc-cardMetrics`).
+
 ## 1.8.0 (2026-12-18)
 
 ### Added

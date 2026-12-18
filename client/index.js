@@ -4034,6 +4034,8 @@ window.__ModuleLoader__.load({
     function OrchestratorPhaseCard(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const liveView = typeof props.useProjection === 'function' ? props.useProjection('orchestrator') : undefined
+      const hasSessionHook = typeof props.useSession === 'function'
+      const sessionRunning = hasSessionHook ? props.useSession(s => Boolean(s && s.running)) : undefined
       const [openReplies, setOpenReplies] = useState({})
       const [showReport, setShowReport] = useState(true)
       // Last rendered live counter values, so a changed number can flash once.
@@ -4092,6 +4094,11 @@ window.__ModuleLoader__.load({
         return () => { observer.disconnect() }
       }, [wantThink, cardEl])
       const liveCard = !closed && liveView ? cardOf(liveView.activeCard) : null
+      const ownsLive = !closed
+        && liveCard !== null
+        && liveView.role !== null
+        && (liveCard.openSeq === null || liveCard.openSeq === data.seq)
+      const isRunning = ownsLive && (hasSessionHook ? Boolean(sessionRunning) : liveView.running === true)
       const card = closed
         ? cardOf(data.closedCard)
         : (liveCard && (liveCard.openSeq === null || liveCard.openSeq === data.seq) ? liveCard : cardOf(data.closedCard))
@@ -4251,9 +4258,9 @@ window.__ModuleLoader__.load({
       }
 
       // Live activity row: two coloured, animated counters (think / tool).
-      // Closed cards keep the quiet metrics row instead, so history stays calm.
+      // Closed or stopped cards keep the quiet metrics row instead, so stopped/history cards look calm.
       let activityNode = null
-      if (!closed && phase !== null) {
+      if (isRunning && phase !== null) {
         const bumpOf = (kind, value) => {
           const previous = lastActivity.current[kind]
           lastActivity.current[kind] = value
@@ -4282,7 +4289,7 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: 'dsh-orc-cardHead' },
         h('span', { className: 'dsh-orc-badge', 'data-role': role },
-          closed ? null : h('span', { className: 'dsh-orc-pulse', 'aria-hidden': 'true' }),
+          isRunning ? h('span', { className: 'dsh-orc-pulse', 'aria-hidden': 'true' }) : null,
           t(role === 'executor' ? 'badgeExecutor' : 'badgePlanner')),
         h('span', { className: 'dsh-orc-cardStatus' }, phaseStatusText(data, t)),
         h('div', { className: 'dsh-orc-cardMeta' },

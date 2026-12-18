@@ -76,7 +76,7 @@ interface Mod {
     PHASE_RECORD: string
     stripMarkdownLine: (text: unknown) => string
     cardOf: (raw: unknown) => unknown
-    OrchestratorPhaseCard: (props: { t: Translate, node: { data: unknown }, useProjection?: (name: string) => unknown, forkAt?: (seq: number) => void }) => unknown
+    OrchestratorPhaseCard: (props: { t: Translate, node: { data: unknown }, useProjection?: (name: string) => unknown, useSession?: (selector: (s: Record<string, unknown>) => unknown) => unknown, forkAt?: (seq: number) => void }) => unknown
     FinalReplyCard: (props: { t: Translate, node: { data: unknown }, forkAt?: (seq: number) => void }) => unknown
     CardMarkdown: (props: { t: Translate, text: unknown, variant?: string }) => unknown
     cardCopyText: (data: unknown) => string
@@ -2234,9 +2234,11 @@ describe('the dock displays whole-session state and phase cards live in the tran
     plan: '# P', model: 'glm · high', closed: false, closedReason: '', closedCard: null,
     phase: null, phaseSteps: null,
   }
-  const liveProjection = (toolCalls: number, reasoningBlocks: number) => ({
+  const liveProjection = (toolCalls: number, reasoningBlocks: number, running = true, role: 'planner' | 'executor' = 'planner') => ({
+    running,
+    role,
     activeCard: {
-      openSeq: 42, role: 'planner' as const, startedAt: 1_700_000_010_000,
+      openSeq: 42, role, startedAt: 1_700_000_010_000,
       latestTool: null, asks: [], todos: [], replies: [],
     },
     phase: { toolCalls, toolFailures: 0, reasoningBlocks, byTool: {} },
@@ -2343,6 +2345,102 @@ describe('the dock displays whole-session state and phase cards live in the tran
     }))
     assert.deepEqual(numberTextsOf(el), [], 'a phase that belongs to a different openSeq is ignored')
     assert.equal(propsOf(el, 'dsh-orc-activity').length, 0, 'no stale activity row for another phase')
+  })
+
+  it('stopped planner and executor cards hide activity pills and pulse dot while keeping static metrics', () => {
+    const executorOpen = { ...liveOpen, role: 'executor', prev: 'planner', reason: 'handoff' }
+
+    // Stopped Planner (liveView.running === false)
+    resetFakeState()
+    const stoppedPlannerEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams, node: { data: liveOpen }, useProjection: () => liveProjection(7, 3, false, 'planner'),
+    }))
+    assert.equal(propsOf(stoppedPlannerEl, 'dsh-orc-activity').length, 0, 'stopped planner hides activity row')
+    assert.equal(propsOf(stoppedPlannerEl, 'dsh-orc-actCell').length, 0, 'stopped planner hides activity pills')
+    assert.equal(classNamesOf(stoppedPlannerEl).includes('dsh-orc-actSpark'), false, 'stopped planner hides sweep animation')
+    assert.equal(propsOf(stoppedPlannerEl, 'dsh-orc-pulse').length, 0, 'stopped planner hides pulse dot')
+    assert.ok(propsOf(stoppedPlannerEl, 'dsh-orc-nodeMetric').length > 0, 'stopped planner keeps static phase metrics')
+
+    // Stopped Executor (liveView.running === false)
+    resetFakeState()
+    const stoppedExecutorEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams, node: { data: executorOpen }, useProjection: () => liveProjection(5, 2, false, 'executor'),
+    }))
+    assert.equal(propsOf(stoppedExecutorEl, 'dsh-orc-activity').length, 0, 'stopped executor hides activity row')
+    assert.equal(propsOf(stoppedExecutorEl, 'dsh-orc-actCell').length, 0, 'stopped executor hides activity pills')
+    assert.equal(classNamesOf(stoppedExecutorEl).includes('dsh-orc-actSpark'), false, 'stopped executor hides sweep animation')
+    assert.equal(propsOf(stoppedExecutorEl, 'dsh-orc-pulse').length, 0, 'stopped executor hides pulse dot')
+    assert.ok(propsOf(stoppedExecutorEl, 'dsh-orc-nodeMetric').length > 0, 'stopped executor keeps static phase metrics')
+
+    // Host useSession takes precedence over projection running flag: false hides animations
+    for (const [cardData, cardRole] of [[liveOpen, 'planner'], [executorOpen, 'executor']] as const) {
+      resetFakeState()
+      const overriddenStopped = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: { data: cardData },
+        useProjection: () => liveProjection(7, 3, true, cardRole),
+        useSession: selector => selector({ running: false }),
+      }))
+      assert.equal(propsOf(overriddenStopped, 'dsh-orc-activity').length, 0, `${cardRole} hides activity row when useSession is false`)
+      assert.equal(propsOf(overriddenStopped, 'dsh-orc-actCell').length, 0, `${cardRole} hides activity pills when useSession is false`)
+      assert.equal(classNamesOf(overriddenStopped).includes('dsh-orc-actSpark'), false, `${cardRole} hides sweep animation when useSession is false`)
+      assert.equal(propsOf(overriddenStopped, 'dsh-orc-pulse').length, 0, `${cardRole} hides pulse dot when useSession is false`)
+    }
+
+    // Host useSession true on an open matching card (e.g. resumed turn) renders pills & pulse dot
+    resetFakeState()
+    const resumedEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: liveOpen },
+      useProjection: () => liveProjection(7, 3, false, 'planner'),
+      useSession: selector => selector({ running: true }),
+    }))
+    assert.equal(propsOf(resumedEl, 'dsh-orc-activity').length, 1, 'resumed card restores activity row')
+    assert.deepEqual(propsOf(resumedEl, 'dsh-orc-actCell').map(p => p['data-kind']), ['think', 'tool'])
+    assert.equal(propsOf(resumedEl, 'dsh-orc-pulse').length, 1, 'resumed card restores pulse dot')
+
+    // Missing running flag without useSession fails closed
+    resetFakeState()
+    const noRunningEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: liveOpen },
+      useProjection: () => ({
+        role: 'planner',
+        activeCard: liveProjection(7, 3, true, 'planner').activeCard,
+        phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3, byTool: {} },
+      }),
+    }))
+    assert.equal(propsOf(noRunningEl, 'dsh-orc-activity').length, 0, 'missing running fails closed for activity row')
+    assert.equal(propsOf(noRunningEl, 'dsh-orc-pulse').length, 0, 'missing running fails closed for pulse dot')
+
+    // Stale or off open cards never show activity/pulse even when useSession reports running: true
+    for (const [label, view] of [
+      ['mismatched openSeq', {
+        role: 'executor',
+        activeCard: { openSeq: 99, role: 'executor', startedAt: 1, latestTool: null, asks: [], todos: [], replies: [] },
+        phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3, byTool: {} },
+      }],
+      ['role null', {
+        role: null,
+        activeCard: liveProjection(7, 3, true, 'planner').activeCard,
+        phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3, byTool: {} },
+      }],
+      ['activeCard null', {
+        role: 'planner',
+        activeCard: null,
+        phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3, byTool: {} },
+      }],
+    ] as const) {
+      resetFakeState()
+      const staleEl = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: { data: liveOpen },
+        useProjection: () => view,
+        useSession: selector => selector({ running: true }),
+      }))
+      assert.equal(propsOf(staleEl, 'dsh-orc-activity').length, 0, `${label} hides activity row even if useSession is running`)
+      assert.equal(propsOf(staleEl, 'dsh-orc-pulse').length, 0, `${label} hides pulse dot even if useSession is running`)
+    }
   })
 
   it('planner live card mirrors the last reasoning row of its own span', () => {
