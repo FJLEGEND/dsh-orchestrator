@@ -25,6 +25,8 @@ export interface PlannerToolContext {
   sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'
   /** The exact `cd` target the user already approved through ask_user_question. */
   cdApproved?: string
+  /** Extra tool names allowed for this session's planner (workspace → global). */
+  extraTools?: ReadonlySet<string>
 }
 
 /** A pure per-call check: a denial detail, or undefined to allow. */
@@ -140,6 +142,30 @@ export const PLANNER_ALLOWED: ReadonlyMap<string, PlannerToolCheck | undefined> 
 /** The allowed names as a set (tests, prompt rendering). */
 export const PLANNER_ALLOWED_TOOLS: ReadonlySet<string> = new Set(PLANNER_ALLOWED.keys())
 
+/** Valid tool name: alphanumeric start, [A-Za-z0-9_.:/-], 1–128 chars (case-sensitive). */
+export const PLANNER_EXTRA_TOOL_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/
+
+/** Trim, filter by valid name pattern (case-sensitive), and deduplicate in order. */
+export function normalizePlannerExtraTools(raw: readonly unknown[] | undefined): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!PLANNER_EXTRA_TOOL_RE.test(trimmed) || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+/** Extra tool names that are not already in the built-in planner allowlist. */
+export function effectivePlannerExtraTools(extraTools: readonly string[] | undefined): string[] {
+  if (extraTools === undefined || extraTools.length === 0) return []
+  return normalizePlannerExtraTools(extraTools).filter(name => !PLANNER_ALLOWED_TOOLS.has(name))
+}
+
 /** One reason a tool is denied, with the tool names it covers. */
 export interface PlannerDenialGroup {
   readonly why: string
@@ -182,13 +208,14 @@ const WHY_OF = new Map<string, string>(
  * spends tokens and buries the reason.
  */
 export function plannerDenialReason(name: string, args?: unknown, context?: PlannerToolContext): string | undefined {
-  const check = PLANNER_ALLOWED.get(name)
-  if (check === undefined && !PLANNER_ALLOWED.has(name)) {
+  if (!PLANNER_ALLOWED.has(name)) {
+    if (context?.extraTools?.has(name) === true) return undefined
     const why = WHY_OF.get(name) ?? 'is not on the planner allowlist'
     return `The planner role does not run the work: "${name}" ${why}. `
       + 'Read anything (files, git with git_inspect, web, session log, long-term memory), record memory with topic_save / topic_observe, '
       + 'then hand the work to the executor with orchestrator_handoff(plan).'
   }
+  const check = PLANNER_ALLOWED.get(name)
   const detail = check?.(args, context)
   if (detail === undefined) return undefined
   return `The planner role cannot call "${name}" that way: ${detail}. `

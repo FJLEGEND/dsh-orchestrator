@@ -15,6 +15,7 @@ const GLOBAL = {
   maxParallelTasks: 3,
   taskTimeoutMs: 300000,
   parallelFailurePolicy: 'continue' as const,
+  plannerExtraTools: [] as string[],
 }
 
 test('workspaceScoped defaults to on and workspaces start empty', () => {
@@ -123,6 +124,7 @@ test('applyOverride keeps the base object when the override is absent', () => {
     maxParallelTasks: 3,
     taskTimeoutMs: 300000,
     parallelFailurePolicy: 'continue' as const,
+    plannerExtraTools: [] as string[],
   }
   assert.equal(applyOverride(base, undefined), base)
   assert.equal(applyOverride(base, { enabled: false }).enabled, false)
@@ -150,6 +152,52 @@ test('askStyle resolves workspace → global, and an empty override inherits', (
 
   // Neither layer configured: the empty string is what lets the panel run.
   assert.equal(resolveValues(Config({ ...GLOBAL }), '/work/a').askStyle, '')
+})
+
+test('plannerExtraTools resolves workspace → global, omitted workspace key inherits, explicit [] clears global', () => {
+  const globalOnly = Config({ ...GLOBAL, plannerExtraTools: ['webfetch', 'compress'] })
+  assert.deepEqual(resolveValues(globalOnly, '/work/a').plannerExtraTools, ['webfetch', 'compress'])
+
+  const overridden = Config({
+    ...GLOBAL,
+    plannerExtraTools: ['webfetch', 'compress'],
+    workspaces: {
+      '/work/a': { plannerExtraTools: ['search_context'] },
+      '/work/b': { plannerExtraTools: [] },
+      '/work/c': { plannerExtraTools: ['  decompress ', 'webfetch', 'webfetch', '<bad>'] },
+    },
+  })
+  assert.deepEqual(resolveValues(overridden, '/work/a').plannerExtraTools, ['search_context'], 'the workspace list replaces the global one')
+  assert.deepEqual(resolveValues(overridden, '/work/b').plannerExtraTools, [], 'an explicit [] clears the global extras')
+  assert.deepEqual(resolveValues(overridden, '/work/c').plannerExtraTools, ['decompress', 'webfetch'], 'workspace values are normalized')
+  assert.deepEqual(resolveValues(overridden, '/work/z').plannerExtraTools, ['webfetch', 'compress'], 'another workspace keeps the global list')
+})
+
+test('sparse workspace override without plannerExtraTools inherits global plannerExtraTools (schemastery implicit-array regression)', () => {
+  const config = Config({
+    ...GLOBAL,
+    plannerExtraTools: ['webfetch'],
+    workspaces: {
+      '/work/sparse': { executorStepCap: 5 },
+      '/work/partial': { planner: { model: 'planner-p' } },
+    },
+  })
+  const sparse = config.workspaces.get()!['/work/sparse'] as Record<string, unknown>
+  assert.equal(Object.hasOwn(sparse, 'plannerExtraTools'), false, 'omitted key must stay absent, not materialized as []')
+  assert.equal(sparse.plannerExtraTools, undefined)
+  assert.deepEqual(resolveValues(config, '/work/sparse').plannerExtraTools, ['webfetch'])
+  assert.deepEqual(resolveValues(config, '/work/partial').plannerExtraTools, ['webfetch'])
+  assert.deepEqual(resolveValues(config, '/work/sparse').plannerExtraTools, ['webfetch'])
+})
+
+test('workspaceScoped off ignores workspace plannerExtraTools override', () => {
+  const config = Config({
+    ...GLOBAL,
+    workspaceScoped: false,
+    plannerExtraTools: ['webfetch'],
+    workspaces: { '/work/a': { plannerExtraTools: [] } },
+  })
+  assert.deepEqual(resolveValues(config, '/work/a').plannerExtraTools, ['webfetch'])
 })
 
 test('a workspace override accepts partial routes and sparse scalar fields (regression)', () => {
