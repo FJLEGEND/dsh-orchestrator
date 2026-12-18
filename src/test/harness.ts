@@ -67,6 +67,14 @@ export async function mountRealSessionOrchestrator(
   const agents = new Map<string, unknown>()
   const tools = new Map<string, { execute: (args: unknown, exec: unknown) => Promise<unknown> }>()
   /**
+   * Full per-scope tool views, keyed by the scope object (an Agent). A scope
+   * present here answers `getAll(scope)` with exactly its list — modelling
+   * dsh's scope chain where preset tools are visible only to a scoped read.
+   * Any other scope falls back to the unscoped global `tools` map.
+   */
+  const scopeTools = new Map<object, Array<{ name?: string, description?: string, execute: (args: unknown, exec: unknown) => Promise<unknown> }> | Error>()
+  const toolsGetAllScopes: unknown[] = []
+  /**
    * Per-Agent tool visibility, keyed by tool name (off-cleanup gate tests).
    * dsh 0.3.0 removed the registration-time `when` predicate: the plugin now
    * includes an `AgentToolRegistry` and calls `set(agent, names)`, so the
@@ -105,6 +113,19 @@ export async function mountRealSessionOrchestrator(
       return () => {}
     },
     guard: () => {},
+    // Scoped live view for the tool-catalog route (dsh-tools getAll(scope?)):
+    // unscoped reads the global layer only; a scoped read that has a recorded
+    // view answers with it (an additive view is built by the test from the
+    // same underlying list).
+    getAll: (scope?: object) => {
+      toolsGetAllScopes.push(scope)
+      if (scope !== undefined && scopeTools.has(scope)) {
+        const view = scopeTools.get(scope)!
+        if (view instanceof Error) throw view
+        return view
+      }
+      return [...tools.values()]
+    },
   } as never)
   ctx.provide('llm', {
     registerAdapter: () => {},
@@ -142,6 +163,8 @@ export async function mountRealSessionOrchestrator(
     listeners,
     agents,
     tools,
+    scopeTools,
+    toolsGetAllScopes,
     toolWhen,
     commands,
     /** The orchestrator fiber itself, so a test can dispose/remount ONLY the loop (a restart). */

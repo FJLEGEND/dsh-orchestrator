@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0 (2026-12-18)
+
+### Added
+
+- **Tool-name suggestions for `plannerExtraTools` (`refs #39`)**: the Loop settings input now offers candidates from the host tool registry (`POST /api/dsh-orchestrator/tool-catalog`) with exact / prefix / substring / subsequence matching, a single "did you mean" hint for typos, a "used recently" marker (called in a currently open session), built-in / high-risk / added badges, keyboard navigation (↑/↓/Enter/Escape) and ARIA combobox/listbox semantics. When the live list is unavailable (PTC registry, empty list, registry or composition error) the RPC degrades to the built-in allowlist plus denied list and the UI shows a caption; free-text entry keeps working in every state.
+
+### Fixed
+
+- The `plannerExtraTools` hint and placeholder no longer use the nonexistent `webfetch` as an example; examples now use real host tool names (the host's web fetch tool is `web_fetch`, which is already built in).
+
 ## 1.7.0 (2026-12-18)
 
 ### Added

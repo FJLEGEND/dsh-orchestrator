@@ -74,6 +74,7 @@ import { resolveDecisionKey } from './decision/key.js'
 import { DecisionLog, retentionDaysOf } from './decision/log.js'
 import type { DecisionOutcome } from './decision/caller.js'
 import { registerDecisionStatsRpc } from './decision-stats-rpc.js'
+import { HIDDEN_TOOL_NAMES, registerToolCatalogRpc } from './tool-catalog-rpc.js'
 import { UpgradeService, registerUpgradeRpc } from './upgrade-rpc.js'
 import { plannerKindOf, reviewAgreement, goalAgreement, shouldRecord, PlannerToolScope } from './decision/compare.js'
 import {
@@ -2331,6 +2332,15 @@ export default class Orchestrator extends Service {
       } catch (error: unknown) {
         ctx.logger.warn('dsh-orchestrator: upgrade route registration failed: %o', error)
       }
+      try {
+        registerToolCatalogRpc(connectionCtx, {
+          listTools: () => this.liveToolList(),
+          usage: () => this.toolUsageSnapshot(),
+          hiddenNames: new Set([...HIDDEN_TOOL_NAMES, RUN_TASKS]),
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn('dsh-orchestrator: tool catalog route registration failed: %o', error)
+      }
     })
   }
 
@@ -2493,6 +2503,85 @@ export default class Orchestrator extends Service {
       throw new Error('dsh-orchestrator is not ready; await plugin activation before running an agent')
     }
     return this.handle.stateOf(session)
+  }
+
+  /**
+   * Tool call counts across every currently live session (root and subagent),
+   * summed from `sessionActivity.byTool`. A session whose fold throws is
+   * skipped so one broken session cannot empty the whole catalog overlay.
+   */
+  private usedToolCounts(): Record<string, number> {
+    return this.toolUsageSnapshot().counts
+  }
+
+  /** Number of live sessions whose projection fold was read successfully. */
+  private usedSessionCount(): number {
+    return this.toolUsageSnapshot().sessions
+  }
+
+  /**
+   * Live tool list for the catalog route.
+   *
+   * `ctx.tools.getAll()` without a scope reads only the global layer, while
+   * Web/Desktop profiles register their host tools (web_fetch, bash, fs, …)
+   * in preset subtrees that a scoped read (an Agent) sees through its scope
+   * chain. Read each live agent's view and merge by name; a PTC-preset agent
+   * therefore reports its lone `run_code` entry, which the route maps to
+   * `ptc-degraded`. With no live agents, fall back to the unscoped view.
+   * One failing scope never hides the tools other scopes report; only when
+   * every scoped read fails (or there are no agents and the unscoped read
+   * fails) does the failure reach the route's degradation chain.
+   */
+  private liveToolList(): readonly { name: string; description?: string }[] {
+    const tools = this.ctx.tools as { getAll?: (scope?: object) => readonly { name: string; description?: string }[] } | undefined
+    if (typeof tools?.getAll !== 'function') {
+      const error = new Error('tool registry is unavailable') as Error & { code: string }
+      error.name = 'ToolRegistryUnavailableError'
+      error.code = 'TOOL_REGISTRY_UNAVAILABLE'
+      throw error
+    }
+    const agents = this.ctx.agents.list()
+    if (agents.length === 0) return tools.getAll()
+    const byName = new Map<string, { name: string; description?: string }>()
+    let succeeded = false
+    let lastError: unknown
+    for (const agent of agents) {
+      try {
+        for (const tool of tools.getAll(agent)) {
+          if (!byName.has(tool.name)) byName.set(tool.name, tool)
+        }
+        succeeded = true
+      } catch (error: unknown) {
+        lastError = error
+      }
+    }
+    if (!succeeded) throw lastError
+    return [...byName.values()]
+  }
+
+  private toolUsageSnapshot(): { counts: Record<string, number>; sessions: number } {
+    const counts: Record<string, number> = {}
+    if (this.handle === undefined) return { counts, sessions: 0 }
+    let sessions = 0
+    for (const agent of this.ctx.agents.list()) {
+      try {
+        const state = this.handle.stateOf(agent.session)
+        const byTool = state.sessionActivity.byTool
+        sessions += 1
+        for (const [name, count] of Object.entries(byTool)) {
+          if (typeof count !== 'number' || !Number.isFinite(count)) continue
+          counts[name] = (counts[name] ?? 0) + count
+        }
+      } catch (error: unknown) {
+        // A broken projection fold fails on every refresh; warn once per
+        // session instead of flooding the log on each catalog request.
+        if (!this.activityWarned.has(agent.session)) {
+          this.activityWarned.add(agent.session)
+          this.ctx.logger.warn('dsh-orchestrator: reading session activity failed: %o', error)
+        }
+      }
+    }
+    return { counts, sessions }
   }
 
   /**
@@ -2693,6 +2782,8 @@ export default class Orchestrator extends Service {
    */
   private readonly plannerPlanDirs = new WeakMap<Session, string>()
   private readonly plannerStoreWarned = new WeakSet<Session>()
+  /** Sessions whose activity-fold failure was already reported (one warn each). */
+  private readonly activityWarned = new WeakSet<Session>()
 
   /**
    * A read-only sandbox cannot persist anything: skip the store write and warn

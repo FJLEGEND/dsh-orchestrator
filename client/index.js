@@ -146,13 +146,26 @@ window.__ModuleLoader__.load({
         askStyleCustomLabel: '自定义类别',
         askStyleCustomPlaceholder: '例如：发布节奏、数据迁移',
         plannerExtraToolsTitle: 'Planner 额外允许的工具',
-        plannerExtraToolsHint: '在内置只读白名单之外，额外放行给 planner 调用的工具名（逗号、空格或换行分隔，大小写敏感）。仅建议添加只读或上下文管理工具（如 webfetch、compress、decompress、search_context、acp_status）；安全责任由配置者承担，请勿随意添加执行命令或写文件类工具。',
+        plannerExtraToolsHint: '在内置只读白名单之外，额外放行给 planner 调用的工具名（逗号、空格或换行分隔，大小写敏感）。仅建议添加只读或上下文管理工具（如 compress, decompress, search_context, acp_status）；安全责任由配置者承担，请勿随意添加执行命令或写文件类工具。输入时会按当前部署的真实工具名给出候选；「近期调用过」统计自当前打开的会话（任意角色）。',
         plannerExtraToolsLabel: '额外工具名列表',
-        plannerExtraToolsPlaceholder: '例如：webfetch, compress, decompress, search_context, acp_status',
+        plannerExtraToolsPlaceholder: '例如：compress, decompress, search_context, acp_status',
         plannerExtraToolsInherited: '当前继承全局配置（修改后仅覆盖此工作区；留空可显式清空此工作区的额外工具）。',
         plannerExtraToolsOverridden: '当前工作区已覆盖全局配置。',
         plannerExtraToolsReset: '恢复继承全局',
         plannerExtraToolsWarnDangerous: '注意：{tools} 属于高风险执行/写入/调度类工具，放行后 planner 可绕过规划/执行角色边界，请确认这是你的预期。',
+        toolsCatalogLoading: '正在读取工具清单…',
+        toolsCatalogDegraded: '未读到实时工具清单，候选来自内置名单，第三方插件工具可能缺失。',
+        toolsCatalogPtc: 'PTC 工具注册表模式下实时清单不可用，候选来自内置名单。',
+        toolsCatalogFailed: '工具候选不可用（仍可手动输入）。',
+        toolsCatalogBuiltinDesc: '内置 planner 白名单已包含，无需添加',
+        toolsCatalogDeniedDesc: '内置名单：高风险工具（planner 默认拒绝）',
+        toolsBadgeBuiltin: '内置',
+        toolsBadgeUsed: '近期调用过',
+        toolsBadgeDenied: '高风险',
+        toolsBadgeAdded: '已添加',
+        toolsSuggestEmpty: '没有匹配的工具名（仍可手动输入）',
+        toolsSuggestDidYouMean: '你是不是想要：{name}？',
+        toolsSuggestAriaLabel: '工具名候选',
         errExtraToolName: '工具名 "{name}" 格式无效（仅允许字母/数字开头，包含字母、数字、_ . : / -，长度 1–128）。',
         autosaveInvalid: '有字段无效，未写入。',
         retry: '重试',
@@ -433,13 +446,26 @@ window.__ModuleLoader__.load({
         askStyleCustomLabel: 'Custom categories',
         askStyleCustomPlaceholder: 'e.g. release cadence, data migration',
         plannerExtraToolsTitle: 'Extra planner-allowed tools',
-        plannerExtraToolsHint: 'Additional tool names allowed for the planner beyond the built-in allowlist (comma-, space-, or newline-separated, case-sensitive). Intended for read-only or context-management tools (e.g. webfetch, compress, decompress, search_context, acp_status). Security is your responsibility — avoid shell, file-write, or agent-dispatch tools.',
+        plannerExtraToolsHint: 'Additional tool names allowed for the planner beyond the built-in allowlist (comma-, space-, or newline-separated, case-sensitive). Intended for read-only or context-management tools (e.g. compress, decompress, search_context, acp_status). Security is your responsibility — avoid shell, file-write, or agent-dispatch tools. As you type, suggestions come from the tools actually deployed here; “used recently” counts calls in currently open sessions (any role).',
         plannerExtraToolsLabel: 'Extra tool names',
-        plannerExtraToolsPlaceholder: 'e.g. webfetch, compress, decompress, search_context, acp_status',
+        plannerExtraToolsPlaceholder: 'e.g. compress, decompress, search_context, acp_status',
         plannerExtraToolsInherited: 'Inheriting the global list (editing overrides this workspace only; clearing to empty explicitly disables global extras here).',
         plannerExtraToolsOverridden: 'Overridden for this workspace.',
         plannerExtraToolsReset: 'Inherit global',
         plannerExtraToolsWarnDangerous: 'Warning: {tools} are high-risk execution, write, or dispatch tools. Allowing them lets the planner bypass the planner/executor boundary.',
+        toolsCatalogLoading: 'Loading tool catalog…',
+        toolsCatalogDegraded: 'Live tool list unavailable; candidates come from the built-in list and may miss third-party plugin tools.',
+        toolsCatalogPtc: 'The PTC tool registry hides real tool names; candidates come from the built-in list.',
+        toolsCatalogFailed: 'Tool suggestions unavailable (you can still type names).',
+        toolsCatalogBuiltinDesc: 'Already in the built-in planner allowlist — no need to add',
+        toolsCatalogDeniedDesc: 'Built-in list: high-risk tool (denied for the planner by default)',
+        toolsBadgeBuiltin: 'built-in',
+        toolsBadgeUsed: 'used recently',
+        toolsBadgeDenied: 'high-risk',
+        toolsBadgeAdded: 'added',
+        toolsSuggestEmpty: 'No matching tool name (you can still type it)',
+        toolsSuggestDidYouMean: 'Did you mean {name}?',
+        toolsSuggestAriaLabel: 'Tool name suggestions',
         errExtraToolName: 'Invalid tool name "{name}" (must start with a letter or digit and use only letters, digits, _, ., :, /, -; 1–128 chars).',
         autosaveInvalid: 'Some fields are invalid; not saved.',
         retry: 'Retry',
@@ -1008,6 +1034,126 @@ window.__ModuleLoader__.load({
       return out
     }
 
+    /** The text after the last EXTRA_TOOL_SPLIT separator (the token being typed). */
+    function trailingTokenOf(text) {
+      if (typeof text !== 'string' || text === '') return ''
+      const parts = text.split(EXTRA_TOOL_SPLIT)
+      return parts[parts.length - 1]
+    }
+
+    /** True when `needle` appears in `haystack` in order (case already folded). */
+    function isSubsequence(needle, haystack) {
+      let at = 0
+      for (let i = 0; i < haystack.length && at < needle.length; i++) {
+        if (haystack[i] === needle[at]) at += 1
+      }
+      return at === needle.length
+    }
+
+    /**
+     * Bounded Damerau-Levenshtein (optimal string alignment) distance. Returns
+     * `max + 1` as soon as the distance is known to exceed `max` or once a row
+     * minimum passes the bound. Adjacent transpositions cost 1.
+     */
+    function boundedEditDistance(a, b, max) {
+      const left = typeof a === 'string' ? a : String(a ?? '')
+      const right = typeof b === 'string' ? b : String(b ?? '')
+      const limit = typeof max === 'number' && Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0
+      if (left === right) return 0
+      const n = left.length
+      const m = right.length
+      if (Math.abs(n - m) > limit) return limit + 1
+      let prev2 = null
+      let prev = new Array(m + 1)
+      for (let j = 0; j <= m; j++) prev[j] = j
+      for (let i = 1; i <= n; i++) {
+        const cur = new Array(m + 1)
+        cur[0] = i
+        let rowMin = cur[0]
+        for (let j = 1; j <= m; j++) {
+          const cost = left[i - 1] === right[j - 1] ? 0 : 1
+          let value = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+          if (i > 1 && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) {
+            value = Math.min(value, prev2[j - 2] + 1)
+          }
+          cur[j] = value
+          if (value < rowMin) rowMin = value
+        }
+        if (rowMin > limit) return limit + 1
+        prev2 = prev
+        prev = cur
+      }
+      return prev[m] > limit ? limit + 1 : prev[m]
+    }
+
+    /**
+     * Rank tool catalog entries for the current query. Tiers (case-insensitive):
+     * 0 exact, 1 prefix, 2 substring, 3 subsequence. Within a tier: used count
+     * desc, name length asc, code-point order. Already-added names move last.
+     * When no tier 0-3 row matches, a single bounded-distance suggestion is
+     * offered (<=1, or <=2 for names of 8+ chars).
+     */
+    function matchToolCandidates(tools, query, opts) {
+      const list = Array.isArray(tools) ? tools : []
+      const q = typeof query === 'string' ? query.trim().toLowerCase() : ''
+      const added = opts && opts.added && typeof opts.added.has === 'function' ? opts.added : new Set()
+      const rawLimit = opts && typeof opts.limit === 'number' && Number.isFinite(opts.limit) ? opts.limit : SUGGEST_LIMIT
+      const limit = Math.max(0, Math.floor(rawLimit))
+      const matched = []
+      if (q !== '') {
+        for (const tool of list) {
+          if (!tool || typeof tool.name !== 'string' || tool.name === '') continue
+          const lower = tool.name.toLowerCase()
+          let tier = -1
+          if (lower === q) tier = 0
+          else if (lower.startsWith(q)) tier = 1
+          else if (lower.includes(q)) tier = 2
+          else if (isSubsequence(q, lower)) tier = 3
+          if (tier === -1) continue
+          matched.push({ ...tool, added: added.has(tool.name), tier })
+        }
+        const compare = (a, b) => {
+          if (a.added !== b.added) return a.added ? 1 : -1
+          if (a.tier !== b.tier) return a.tier - b.tier
+          const usedA = typeof a.used === 'number' ? a.used : 0
+          const usedB = typeof b.used === 'number' ? b.used : 0
+          if (usedA !== usedB) return usedB - usedA
+          if (a.name.length !== b.name.length) return a.name.length - b.name.length
+          return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+        }
+        matched.sort(compare)
+      }
+      let didYouMean = null
+      if (matched.length === 0 && q !== '') {
+        let best = null
+        for (const tool of list) {
+          if (!tool || typeof tool.name !== 'string' || tool.name === '') continue
+          const lower = tool.name.toLowerCase()
+          const threshold = lower.length >= 8 ? 2 : 1
+          const distance = boundedEditDistance(q, lower, threshold)
+          if (distance > threshold) continue
+          if (
+            best === null
+            || distance < best.distance
+            || (distance === best.distance && lower.length < best.name.length)
+            || (distance === best.distance && lower.length === best.name.length && lower < best.name)
+          ) {
+            best = { name: tool.name, distance }
+          }
+        }
+        if (best !== null) didYouMean = best.name
+      }
+      return { rows: matched.slice(0, limit), didYouMean }
+    }
+
+    /** Replace the trailing token with `name, `, keeping the text and separators before it. */
+    function applyToolPick(text, name) {
+      const source = typeof text === 'string' ? text : ''
+      const trailing = trailingTokenOf(source)
+      const prefix = source.slice(0, source.length - trailing.length)
+      return `${prefix}${name}, `
+    }
+
     /** Every leaf a draft carries, in the order the form lays them out. */
     const LEAF_PATHS = [
       ['enabled'],
@@ -1267,6 +1413,13 @@ window.__ModuleLoader__.load({
     const DECISION_STATS_RPC_METHOD = 'dsh-orchestrator/decision-stats'
     /** The exact /api route and RPC method behind the version chip (check + run). */
     const UPGRADE_RPC_METHOD = 'dsh-orchestrator/upgrade'
+    /** The exact /api route and RPC method for the read-only tool catalog. */
+    const TOOL_CATALOG_API_PATH = '/api/dsh-orchestrator/tool-catalog'
+    const TOOL_CATALOG_RPC_METHOD = 'dsh-orchestrator/tool-catalog'
+    /** Successful replies (live or degraded) stay fresh for a minute; a refocus past this refetches. */
+    const TOOL_CATALOG_TTL_MS = 60_000
+    /** Most suggestion rows the listbox shows at once. */
+    const SUGGEST_LIMIT = 8
 
     /**
      * Percent remaining → chip level, worst window wins: `err` below 10 (red),
@@ -1518,6 +1671,64 @@ window.__ModuleLoader__.load({
         border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
       },
       warnText: { margin: 0, flex: '1 1 240px' },
+      suggest: {
+        display: 'grid',
+        gap: '2px',
+        margin: 0,
+        padding: '4px',
+        listStyle: 'none',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: '8px',
+        background: 'var(--dsw-alias-bg-layer-1)',
+      },
+      suggestRow: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '4px 8px',
+        borderRadius: '6px',
+        cursor: 'pointer',
+        fontSize: '12px',
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      suggestRowActive: { background: 'var(--dsw-alias-bg-module-platform)' },
+      suggestName: {
+        fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+        whiteSpace: 'nowrap',
+      },
+      suggestDesc: {
+        flex: '1 1 auto',
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        color: 'var(--dsw-alias-label-secondary)',
+      },
+      badge: {
+        fontSize: '11px',
+        padding: '1px 6px',
+        borderRadius: '999px',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        color: 'var(--dsw-alias-label-secondary)',
+        whiteSpace: 'nowrap',
+      },
+      badgeUsed: {
+        fontSize: '11px',
+        padding: '1px 6px',
+        borderRadius: '999px',
+        color: 'var(--dsw-alias-state-success-primary)',
+        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, transparent)',
+        whiteSpace: 'nowrap',
+      },
+      badgeMuted: {
+        fontSize: '11px',
+        padding: '1px 6px',
+        borderRadius: '999px',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        color: 'var(--dsw-alias-label-secondary)',
+        opacity: 0.7,
+        whiteSpace: 'nowrap',
+      },
       actions: { display: 'flex', gap: '8px', marginLeft: 'auto' },
       button: {
         padding: '5px 12px',
@@ -1771,18 +1982,70 @@ window.__ModuleLoader__.load({
       // Set while an explicit reset-to-global is pending for plannerExtraTools,
       // so the override badge clears before the Host snapshot catches up.
       const [extraToolsReset, setExtraToolsReset] = useState(false)
+      // Tool catalog for the plannerExtraTools input: fetched once on entering
+      // the Loop tab, reused while fresh, refetched after a refocus when stale.
+      const [toolCatalog, setToolCatalog] = useState({ status: 'idle', reply: null })
+      const [suggestOpen, setSuggestOpen] = useState(false)
+      const [suggestIndex, setSuggestIndex] = useState(0)
       // The last successfully written values (keyed by effective scope), the
       // pending write, and a change parked behind an in-flight write.
       const baseRef = useRef(null)
       const pendingRef = useRef(null)
       const timerRef = useRef(null)
       const queuedRef = useRef(null)
+      const catalogLiveRef = useRef(false)
+      const catalogInFlightRef = useRef(false)
+      const loadToolCatalog = () => {
+        const host = pluginCtx
+        if (host === null) {
+          if (catalogLiveRef.current) setToolCatalog({ status: 'failed', reply: null })
+          return
+        }
+        const connection = typeof host.get === 'function' ? host.get('connection') : host.connection
+        if (!connection || typeof connection.rpc?.call !== 'function') {
+          if (catalogLiveRef.current) setToolCatalog({ status: 'failed', reply: null })
+          return
+        }
+        const memo = toolCatalogMemo
+        if (memo !== null && Date.now() - memo.at < TOOL_CATALOG_TTL_MS) {
+          if (catalogLiveRef.current) setToolCatalog({ status: 'ready', reply: memo.reply })
+          return
+        }
+        if (catalogInFlightRef.current) return
+        catalogInFlightRef.current = true
+        // Keep the previous reply during the fetch so the list does not blink.
+        if (catalogLiveRef.current) setToolCatalog(prev => ({ status: 'loading', reply: prev.reply }))
+        connection.rpc.call('/api', TOOL_CATALOG_RPC_METHOD, {})
+          .then(result => {
+            if (!catalogLiveRef.current) return
+            const value = result && typeof result === 'object' && result.ok === true
+              ? result.value
+              : result && typeof result === 'object' && result.ok === undefined
+                ? result
+                : null
+            if (value && typeof value === 'object' && typeof value.source === 'string' && Array.isArray(value.tools)) {
+              toolCatalogMemo = { at: Date.now(), reply: value }
+              setToolCatalog({ status: 'ready', reply: value })
+            } else {
+              setToolCatalog(prev => ({ status: 'failed', reply: prev.reply }))
+            }
+          })
+          .catch(() => { if (catalogLiveRef.current) setToolCatalog(prev => ({ status: 'failed', reply: prev.reply })) })
+          .finally(() => { catalogInFlightRef.current = false })
+      }
       useEffect(() => (catalogStore === null
         ? undefined
         : catalogStore.subscribe(() => { setCatalog(catalogStore.snapshot()) })), [])
       useEffect(() => (workspaceStore === null
         ? undefined
         : workspaceStore.subscribe(() => { setWorkspaceRows(workspaceStore.snapshot()) })), [])
+      // Tool catalog: one read when the Loop tab opens (or on mount when it is
+      // the active tab); a live reply inside TTL is reused across mounts.
+      useEffect(() => {
+        catalogLiveRef.current = true
+        if (pageTab === 'loop') loadToolCatalog()
+        return () => { catalogLiveRef.current = false }
+      }, [pageTab])
       // Read-only stats: one RPC when the Decision tab opens. A missing
       // connection or a failed call leaves the table empty — never block the
       // settings form on telemetry.
@@ -2594,19 +2857,166 @@ window.__ModuleLoader__.load({
                 unsetLeaves: [['plannerExtraTools']],
               })
             }
+            const inputText = extraToolsText !== null ? extraToolsText : tools.join(', ')
+            const trailing = trailingTokenOf(inputText)
+            const query = trailing.trim()
+            const addedTools = new Set(parseExtraToolsText(inputText.slice(0, inputText.length - trailing.length)))
+            const catalogReply = toolCatalog.reply
+            const catalogState = catalogReply !== null
+              ? (catalogReply.source === 'ptc-degraded' ? 'ptc-degraded' : catalogReply.source === 'live' ? 'live' : 'static')
+              : toolCatalog.status === 'loading' ? 'loading' : toolCatalog.status === 'failed' ? 'failed' : 'idle'
+            const showSuggest = !disabled && suggestOpen && query !== '' && catalogReply !== null
+            const catalogTools = catalogReply && Array.isArray(catalogReply.tools) ? catalogReply.tools : []
+            const matched = showSuggest
+              ? matchToolCandidates(catalogTools, query, { added: addedTools, limit: SUGGEST_LIMIT })
+              : { rows: [], didYouMean: null }
+            const selectableRows = matched.rows.filter(row => row.builtin !== true && row.added !== true)
+            const activePosition = selectableRows.length > 0
+              ? Math.min(Math.max(suggestIndex, 0), selectableRows.length - 1)
+              : -1
+            const activeRow = activePosition >= 0 ? selectableRows[activePosition] : null
+            const pickTool = name => {
+              onTextChange(applyToolPick(inputText, name))
+              setSuggestIndex(0)
+            }
+            const catalogStatusKey = catalogState === 'loading' ? 'toolsCatalogLoading'
+              : catalogState === 'static' ? 'toolsCatalogDegraded'
+                : catalogState === 'ptc-degraded' ? 'toolsCatalogPtc'
+                  : catalogState === 'failed' ? 'toolsCatalogFailed'
+                    : null
+            const catalogProps = {
+              'data-role': 'planner-extra-tools-catalog',
+              'data-catalog-state': catalogState,
+            }
+            if (catalogReply && typeof catalogReply.reason === 'string') catalogProps['data-catalog-reason'] = catalogReply.reason
+            const catalogNode = suggestOpen && catalogState !== 'idle'
+              ? h('div', catalogProps, catalogStatusKey !== null ? h('p', { style: S.hint }, t(catalogStatusKey)) : null)
+              : null
+            const suggestNode = showSuggest
+              ? h('div', {
+                style: S.suggest,
+                'data-role': 'planner-extra-tools-suggest',
+                role: 'listbox',
+                id: 'orc-extra-tools-suggest',
+                'aria-label': t('toolsSuggestAriaLabel'),
+              },
+              ...(matched.rows.length > 0
+                ? matched.rows.map(row => {
+                  const unselectable = row.builtin === true || row.added === true
+                  const active = activeRow !== null && activeRow.name === row.name
+                  const badges = []
+                  if (row.builtin === true) badges.push(h('span', { key: 'builtin', style: S.badge }, t('toolsBadgeBuiltin')))
+                  if (row.denied === true) badges.push(h('span', { key: 'denied', style: S.badge }, t('toolsBadgeDenied')))
+                  if (typeof row.used === 'number' && row.used >= 1) badges.push(h('span', { key: 'used', style: S.badgeUsed }, t('toolsBadgeUsed')))
+                  if (row.added === true) badges.push(h('span', { key: 'added', style: S.badgeMuted }, t('toolsBadgeAdded')))
+                  const fallbackDesc = row.builtin === true
+                    ? t('toolsCatalogBuiltinDesc')
+                    : row.denied === true ? t('toolsCatalogDeniedDesc') : ''
+                  const desc = row.description !== undefined && row.description !== null && String(row.description) !== ''
+                    ? String(row.description)
+                    : fallbackDesc
+                  const rowStyle = Object.assign(
+                    {},
+                    S.suggestRow,
+                    active ? S.suggestRowActive : null,
+                    unselectable ? { opacity: 0.6, cursor: 'default' } : null,
+                  )
+                  return h('div', {
+                    key: row.name,
+                    role: 'option',
+                    id: `orc-extra-tools-opt-${row.name}`,
+                    'data-option': row.name,
+                    'aria-selected': active ? 'true' : 'false',
+                    'aria-disabled': unselectable ? 'true' : undefined,
+                    'data-active': active ? 'true' : undefined,
+                    style: rowStyle,
+                    onMouseDown: event => {
+                      if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                      if (!unselectable) pickTool(row.name)
+                    },
+                  },
+                  h('span', { style: S.suggestName }, row.name),
+                  ...badges,
+                  h('span', { key: 'desc', style: S.suggestDesc, title: desc }, desc))
+                })
+                : [matched.didYouMean !== null
+                  ? h('div', {
+                    role: 'option',
+                    'data-role': 'planner-extra-tools-dym',
+                    'data-option': matched.didYouMean,
+                    'aria-selected': 'true',
+                    style: Object.assign({}, S.suggestRow, S.suggestRowActive),
+                    onMouseDown: event => {
+                      if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                      pickTool(matched.didYouMean)
+                    },
+                  }, t('toolsSuggestDidYouMean', { name: matched.didYouMean }))
+                  : h('div', { style: S.hint, 'data-role': 'planner-extra-tools-suggest-empty' }, t('toolsSuggestEmpty'))]))
+              : null
             return h('div', { style: S.field, 'data-field-row': 'plannerExtraTools' },
               h('label', { style: S.label }, t('plannerExtraToolsLabel')),
               h('input', {
                 style: S.control,
                 type: 'text',
-                value: extraToolsText !== null ? extraToolsText : tools.join(', '),
+                value: inputText,
                 disabled,
                 placeholder: t('plannerExtraToolsPlaceholder'),
+                role: 'combobox',
+                'aria-autocomplete': 'list',
+                'aria-expanded': showSuggest ? 'true' : 'false',
+                'aria-controls': showSuggest ? 'orc-extra-tools-suggest' : undefined,
+                'aria-activedescendant': activeRow !== null ? `orc-extra-tools-opt-${activeRow.name}` : undefined,
                 'aria-label': t('plannerExtraToolsLabel'),
                 'data-field': 'plannerExtraTools',
-                onChange: event => { onTextChange(event.target.value) },
-                onBlur: () => { if (fieldErrors.plannerExtraTools === undefined) setExtraToolsText(null) },
+                onFocus: () => {
+                  setSuggestOpen(true)
+                  const memo = toolCatalogMemo
+                  const stale = memo === null || Date.now() - memo.at >= TOOL_CATALOG_TTL_MS
+                  if ((stale || toolCatalog.status === 'failed') && toolCatalog.status !== 'loading') loadToolCatalog()
+                },
+                onChange: event => {
+                  setSuggestIndex(0)
+                  setSuggestOpen(true)
+                  onTextChange(event.target.value)
+                },
+                onBlur: () => {
+                  if (fieldErrors.plannerExtraTools === undefined) setExtraToolsText(null)
+                  setSuggestOpen(false)
+                },
+                onKeyDown: event => {
+                  // IME composition owns Enter/Escape while a candidate window is open.
+                  if (event && (event.isComposing || event.keyCode === 229)) return
+                  if (disabled) return
+                  const key = event && event.key
+                  if (key === 'ArrowDown' || key === 'ArrowUp') {
+                    if (!showSuggest || selectableRows.length === 0) return
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    const delta = key === 'ArrowDown' ? 1 : -1
+                    setSuggestIndex((activePosition + delta + selectableRows.length) % selectableRows.length)
+                    return
+                  }
+                  if (key === 'Enter') {
+                    if (!showSuggest) return
+                    if (selectableRows.length > 0) {
+                      const row = selectableRows[activePosition]
+                      if (row) {
+                        if (typeof event.preventDefault === 'function') event.preventDefault()
+                        pickTool(row.name)
+                      }
+                    } else if (matched.didYouMean !== null) {
+                      if (typeof event.preventDefault === 'function') event.preventDefault()
+                      pickTool(matched.didYouMean)
+                    }
+                    return
+                  }
+                  if (key === 'Escape' && showSuggest) {
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    setSuggestOpen(false)
+                  }
+                },
               }),
+              catalogNode,
+              suggestNode,
               fieldError !== null
                 ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
                 : null,
@@ -2791,6 +3201,9 @@ window.__ModuleLoader__.load({
     // The route page also renders the summary view; both share the module's one
     // catalog store, loaded on apply and refreshed on Host model events.
     let catalogStore = null
+    // The last successful tool-catalog reply, shared across mounts. Any source
+    // (live or degraded) is reused while within TTL; failures are never cached.
+    let toolCatalogMemo = null
     let pluginCtx = null
     // Registered workspaces, shared by every surface that offers a scope.
     let workspaceStore = null
@@ -5002,6 +5415,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         return { ok: false, error: { message: 'modelCatalog unavailable' } }
       }
       catalogStore = createCatalog(loadCatalog)
+      toolCatalogMemo = null
       void catalogStore.refresh()
 
       // Quota store: one exact-route call per provider route. A context
@@ -5198,6 +5612,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         effortIds, modelOf, displayNameOf, modelLabelOf, createCatalog, scopedOf, overridesOf, applied, workspaceOps, leafAt, LEAF_PATHS, GLOBAL_SCOPE,
         ASK_STYLE_FIXED, askStyleParts, encodeAskStyle,
         EXTRA_TOOL_NAME_RE, EXTRA_TOOL_SPLIT, DANGEROUS_PLANNER_TOOLS, extraToolsOf, parseExtraToolsText,
+        TOOL_CATALOG_RPC_METHOD, TOOL_CATALOG_TTL_MS, SUGGEST_LIMIT,
+        trailingTokenOf, boundedEditDistance, matchToolCandidates, applyToolPick,
         selectionProviderOf, catalogStoreOf: () => catalogStore,
         OrchestratorToggle, toggleTargetOf, comboOptionsOf, COMBO_NAME_RE, FormBody, RoleSection,
         DECISION_BACKENDS, DECISION_KEYS, isNewerVersion, upgradeChipOf, UPGRADE_RPC_METHOD,
