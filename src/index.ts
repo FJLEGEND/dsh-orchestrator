@@ -955,13 +955,13 @@ export default class Orchestrator extends Service {
   }
 
   /** Compare the current effective extra tools against what the planner was last told. */
-  private extraToolsSnapshot(session: Session): { tools: string[], fp: string, prev: string | undefined, changed: boolean, cleared: boolean } {
+  private extraToolsSnapshot(session: Session): { tools: string[], fp: string, changed: boolean, cleared: boolean } {
     const tools = effectivePlannerExtraTools(this.plannerExtraToolsOf(session))
     const fp = tools.join('\0')
     const prev = this.lastNotifiedExtraTools.get(session)
     const changed = (prev !== undefined && prev !== fp) || (prev === undefined && fp !== '')
     const cleared = prev !== undefined && prev !== '' && fp === ''
-    return { tools, fp, prev, changed, cleared }
+    return { tools, fp, changed, cleared }
   }
 
   /**

@@ -31,7 +31,7 @@ Every change in the settings page is written immediately (number fields after a 
 
 ## Local snapshot / restore
 
-Model-related settings (routes, combos, limits, workspace overrides, `plannerSkills`) are mirrored to `dsh-orchestrator.config.json` in the active profile directory (`~/.dsh/profiles/<profile>/`). If the plugin is uninstalled and reinstalled, the next start restores that snapshot **only when the config is completely unconfigured** (both routes empty and no combos) — an existing configuration is never overwritten. Behavior switches (`enabled`, `quotaEnabled`) are not snapshotted; they keep their own defaults on a fresh install.
+Model-related settings (routes, combos, limits, workspace overrides, `plannerSkills`, `plannerExtraTools`) are mirrored to `dsh-orchestrator.config.json` in the active profile directory (`~/.dsh/profiles/<profile>/`). If the plugin is uninstalled and reinstalled, the next start restores that snapshot **only when the config is completely unconfigured** (both routes empty and no combos) — an existing configuration is never overwritten. Behavior switches (`enabled`, `quotaEnabled`) are not snapshotted; they keep their own defaults on a fresh install.
 
 ## Combination naming
 

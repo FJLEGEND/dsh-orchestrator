@@ -968,10 +968,14 @@ window.__ModuleLoader__.load({
     const EXTRA_TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/
     const EXTRA_TOOL_SPLIT = /[\s,，、;；\n]+/
     const DANGEROUS_PLANNER_TOOLS = new Set([
-      'bash', 'pwsh', 'terminal_open', 'terminal_send', 'codemode', 'run_code', 'ralph',
+      'bash', 'pwsh', 'terminal_open', 'terminal_send', 'terminal_read', 'terminal_close',
+      'terminal_signal', 'terminal_list', 'codemode', 'run_code', 'ralph',
       'write', 'edit', 'apply_patch', 'str_replace_editor',
+      'office_render', 'office_convert', 'office_recalculate',
       'subagent', 'subagent_fork', 'use_agent', 'ask_agent', 'send_message',
-      'plugin_manager', 'mcp_call',
+      'interrupt_agent', 'team_task_create', 'team_task_update',
+      'plugin_manager', 'cron_create', 'cron_delete', 'cron_report',
+      'schedule_create', 'schedule_edit', 'job_kill', 'mcp_call',
     ])
 
     /** Split free-form tool-name text, trim, drop empties, and dedupe in order (case preserved). */
@@ -1089,14 +1093,27 @@ window.__ModuleLoader__.load({
      * ones the user brought back to the global value (so the file stays small
      * and a later global edit reaches this workspace again).
      */
-    function workspaceOps(base, path, next, previous) {
+    function workspaceOps(base, path, next, previous, intent) {
       const ops = []
+      // Explicit reset-to-global intent: the caller names leaves that must be
+      // unset even when the stored override happens to equal the global value
+      // (redundant equal overrides otherwise look unchanged and survive). The
+      // generic equality rule below stays untouched for every other leaf.
+      const forcedUnset = new Set(
+        intent && Array.isArray(intent.unset)
+          ? intent.unset.map(leaf => leaf.join('.'))
+          : [],
+      )
       // Leaves that still carry a real override AFTER this edit. An empty
       // askStyle is the "inherit the global" sentinel, never a stored value.
       let remaining = 0
       for (const leaf of LEAF_PATHS) {
         const value = leafAt(next, leaf)
         const before = leafAt(previous, leaf)
+        if (forcedUnset.has(leaf.join('.'))) {
+          if (before !== undefined) ops.push({ op: 'unset', path: ['workspaces', path, ...leaf] })
+          continue
+        }
         if (before !== undefined && JSON.stringify(before) === JSON.stringify(value)) {
           // An unchanged leaf may still be a stored override (e.g. `enabled:
           // false` against a global `true`), so count it as retained.
@@ -1751,6 +1768,9 @@ window.__ModuleLoader__.load({
       // user's exact keystrokes (so a trailing comma isn't swallowed by the
       // controlled round-trip); blur / scope change resets it to null.
       const [extraToolsText, setExtraToolsText] = useState(null)
+      // Set while an explicit reset-to-global is pending for plannerExtraTools,
+      // so the override badge clears before the Host snapshot catches up.
+      const [extraToolsReset, setExtraToolsReset] = useState(false)
       // The last successfully written values (keyed by effective scope), the
       // pending write, and a change parked behind an in-flight write.
       const baseRef = useRef(null)
@@ -1876,7 +1896,7 @@ window.__ModuleLoader__.load({
       // snapshot.revision`) so a Retry after a conflict never re-sends a stale
       // revision. `after` runs once this write settles, so a queued change
       // never overlaps it.
-      const commit = async (next, scopePath, base, after) => {
+      const commit = async (next, scopePath, base, after, unsetLeaves = null) => {
         if (!mutate || !writable) { if (after) after(); return }
         const errors = validate(next, t)
         if (errors.length > 0) {
@@ -1889,7 +1909,7 @@ window.__ModuleLoader__.load({
         setFieldErrors({})
         const ops = scopePath === null
           ? diffOps(base, next)
-          : workspaceOps(globalDraft, scopePath, next, previousOverride)
+          : workspaceOps(globalDraft, scopePath, next, previousOverride, unsetLeaves === null ? undefined : { unset: unsetLeaves })
         if (ops.length === 0) {
           setDraft(null)
           setNotice(null)
@@ -1908,11 +1928,11 @@ window.__ModuleLoader__.load({
           } else {
             // Host refused (e.g. a concurrent edit): keep the latest values so
             // Retry re-commits them; the revision is resolved by the Host.
-            pendingRef.current = { values: next, scope: effectiveScope }
+            pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
             setNotice({ kind: 'error', text: t('refused'), retry: true })
           }
         } catch (error) {
-          pendingRef.current = { values: next, scope: effectiveScope }
+          pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
           setNotice({ kind: 'error', text: t('failed', { error: String(error && error.message ? error.message : error) }), retry: true })
         } finally {
           if (after) after()
@@ -1921,7 +1941,7 @@ window.__ModuleLoader__.load({
 
       // Apply a local change and autosave it. `debounce` defers the write for
       // keystroke-driven fields; all other controls write immediately.
-      const change = (transform, { debounce = false } = {}) => {
+      const change = (transform, { debounce = false, unsetLeaves = null } = {}) => {
         const base = baseRef.current !== null && baseRef.current.scope === effectiveScope
           ? baseRef.current : { values: accepted }
         const next = transform(values)
@@ -1930,7 +1950,7 @@ window.__ModuleLoader__.load({
         // A write is in flight: park this change and commit it once the
         // previous one settles, so two writes never share a revision window.
         if (pendingRef.current === true) {
-          queuedRef.current = { transform }
+          queuedRef.current = { transform, unsetLeaves }
           return
         }
         const run = () => {
@@ -1940,8 +1960,8 @@ window.__ModuleLoader__.load({
             if (queued === null) return
             // Re-run the parked change against the state the settled write left.
             const latest = baseRef.current !== null && baseRef.current.scope === effectiveScope ? baseRef.current.values : serverAccepted
-            void commit(queued.transform(latest), scopedPath, latest)
-          })
+            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves)
+          }, unsetLeaves)
         }
         if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
         if (debounce) timerRef.current = setTimeout(() => { timerRef.current = null; run() }, AUTOSAVE_DEBOUNCE_MS)
@@ -1953,7 +1973,7 @@ window.__ModuleLoader__.load({
         if (pending === null || typeof pending !== 'object') return
         const base = baseRef.current !== null && baseRef.current.scope === pending.scope ? baseRef.current.values : serverAccepted
         pendingRef.current = null
-        void commit(pending.values, scopedPath, base)
+        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null)
       }
 
       const selectScope = (next) => {
@@ -1963,6 +1983,7 @@ window.__ModuleLoader__.load({
         setComboTab('orchestrator')
         setAskMode('auto')
         setExtraToolsText(null)
+        setExtraToolsReset(false)
         setScope(next)
         writeScopeChoice(next)
       }
@@ -2552,9 +2573,14 @@ window.__ModuleLoader__.load({
             const fieldError = fieldErrors.plannerExtraTools ?? null
             const risky = tools.filter(name => DANGEROUS_PLANNER_TOOLS.has(name))
             // The merged draft carries the global list even when the workspace
-            // inherits it, so read the RAW override to tell the two apart.
-            const hasOverride = scopedPath !== null && Object.hasOwn(previousOverride, 'plannerExtraTools')
+            // inherits it, so combine the RAW override, draft divergence from
+            // the global list, and a pending reset intent.
+            const hasOverride = scopedPath !== null && (
+              (!extraToolsReset && Object.hasOwn(previousOverride, 'plannerExtraTools'))
+              || JSON.stringify(tools) !== JSON.stringify(globalDraft.plannerExtraTools)
+            )
             const onTextChange = (raw) => {
+              setExtraToolsReset(false)
               setExtraToolsText(raw)
               change(current => ({
                 ...current,
@@ -2563,7 +2589,10 @@ window.__ModuleLoader__.load({
             }
             const resetToGlobal = () => {
               setExtraToolsText(null)
-              change(current => ({ ...current, plannerExtraTools: globalDraft.plannerExtraTools }))
+              setExtraToolsReset(true)
+              change(current => ({ ...current, plannerExtraTools: globalDraft.plannerExtraTools }), {
+                unsetLeaves: [['plannerExtraTools']],
+              })
             }
             return h('div', { style: S.field, 'data-field-row': 'plannerExtraTools' },
               h('label', { style: S.label }, t('plannerExtraToolsLabel')),

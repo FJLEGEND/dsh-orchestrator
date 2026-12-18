@@ -4,7 +4,7 @@
 
 ### Added
 
-- **Configurable planner extra tools (`plannerExtraTools`, closes #39)**: an exact-name allowlist that extends the planner's built-in read-only tools without changing the system prompt bytes (the active list is announced via an `<orchestrator-state>` notice, preserving prompt cache; changes take effect live without restart). Built-in allowlist and per-call guards take precedence and cannot be bypassed. Supports per-workspace overrides with replace semantics and explicit `[]` clearing, a dedicated section in the Loop settings tab with a non-blocking warning for high-risk tools, bilingual dictionaries, config snapshots (legacy snapshots without the key restore with `[]`), and round-trip persistence.
+- **Configurable planner extra tools (`plannerExtraTools`, closes #39)**: an exact-name allowlist that extends the planner's built-in read-only tools without changing the system prompt bytes (the active list is announced via an `<orchestrator-state>` notice, preserving prompt cache; changes take effect live without restart). Built-in allowlist and per-call guards take precedence and cannot be bypassed. Supports per-workspace overrides with replace semantics and explicit `[]` clearing, a dedicated section in the Loop settings tab with a non-blocking warning for high-risk tools, bilingual dictionaries, config snapshots (legacy snapshots without the key leave it unwritten, so the current configured value — the default `[]` when unconfigured — stays in effect), and round-trip persistence.
 
 ## 1.6.1 (2026-12-16)
 

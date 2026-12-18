@@ -23,7 +23,7 @@ export const SNAPSHOT_FILENAME = 'dsh-orchestrator.config.json'
 /** Namespace of this plugin's config entry (matches `name` in index.ts). */
 export const CONFIG_NAMESPACE = 'dsh-orchestrator'
 
-/** Only model-related fields are snapshotted; behavior switches are not. */
+/** Only model-related fields are snapshotted; behavior switches (`enabled`, `quotaEnabled`) are not. */
 export interface ConfigSnapshot {
   planner: { provider: string; model: string; effort: string }
   executor: { provider: string; model: string; effort: string }
