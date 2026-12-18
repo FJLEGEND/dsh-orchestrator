@@ -77,6 +77,7 @@ The settings page has two tabs: **loop** (routes, combinations, limits, quota ch
 | `workspaceScoped` | Enable per-workspace overrides | `true` |
 | `workspaces` | Overrides keyed by absolute workspace path | `{}` |
 | `askStyle` | Decision categories needing your sign-off: `''` = not configured (ask once, then save to global), `none` = the agent decides everything, otherwise a `、`/comma-separated list; a workspace override of `''` inherits the global value | empty |
+| `plannerExtraTools` | Extra tool names allowed for the planner beyond the built-in allowlist (case-sensitive exact names; a workspace override replaces the global list, and an explicit `[]` clears it) | `[]` |
 | `quotaEnabled` | Show the dock quota chip and allow usage queries | `false` |
 | `decisionEnabled` | Master switch for the optional decision layer; off = zero decision calls | `false` |
 | `decisionClassify` | Let the decision model classify the incoming user turn | `false` |
@@ -112,6 +113,8 @@ The same thing as YAML (profile `cordis.patch.yml`):
 Only the keys listed in a workspace override change; the rest are inherited. Settings typed into the page are saved as you go — there is no Save button.
 
 **Decision style (`askStyle`).** Which plan-level decisions need your sign-off is a config value, resolved workspace → global. When both are unset the loop asks once (a multi-select of Technical / Security / Scope changes plus free text) and saves the answer to the **global** layer, so later sessions never ask again. `none` lets the agent decide everything without asking; a workspace value of `''` inherits the global one. The Loop settings tab edits both layers.
+
+**Extra planner tools (`plannerExtraTools`).** The planner runs with a fixed built-in read-only allowlist; `plannerExtraTools` adds exact tool names on top of it. The system prompt stays byte-identical — the active list is announced through an `<orchestrator-state>` notice — so prompt caching is preserved, and changes take effect live. Names are case-sensitive and match exactly (no wildcards); the settings UI accepts comma-, space- or newline-separated input, and the config is a string array in YAML. A workspace override **replaces** the global list rather than extending it, and an explicit `[]` clears the global extras for that workspace. Built-in safety checks still win: per-call guarded tools (e.g. `working_directory`, `topic_observe`, `topic_save`) cannot be bypassed by listing them here. **Security:** only add read-only or context-management tools — never command execution, file writing, or subagent dispatch tools. For a `billion-context` setup, a typical value is `compress, decompress, search_context, acp_status`. The Loop settings tab edits both layers and shows a non-blocking warning for high-risk names; snapshots include the key, and legacy snapshots without it restore with the default `[]`.
 
 **Quota chip.** With `quotaEnabled` on, the dock shows the **remaining** percentage of each usage window for opencode go, zai and minimax (e.g. `5h 70% | W 9%`), colored by the worst window: below 10% red, 10–20% yellow, above 20% green. Off by default; while it is off no key is read and no request is sent.
 

@@ -77,6 +77,7 @@ dsh plugin --profile <web|desktop> add @aiwayds/dsh-orchestrator
 | `workspaceScoped` | 是否启用按工作区覆盖配置 | `true` |
 | `workspaces` | 以工作区绝对路径为键的覆盖项 | `{}` |
 | `askStyle` | 需要用户拍板的决策类别：`''` = 未配置（首次询问一次并写入全局）、`none` = 全部由 agent 自行决策，其他值为 `、`/逗号分隔的类别列表；工作区留空表示继承全局 | 空 |
+| `plannerExtraTools` | 在内置白名单之外额外放行给 planner 的工具名（大小写敏感、精确匹配；工作区覆盖为替换全局列表，显式 `[]` 表示清空） | `[]` |
 | `quotaEnabled` | 是否在 dock 显示额度芯片并允许用量查询 | `false` |
 | `decisionEnabled` | 可选决策层的总开关；关闭 = 零决策调用 | `false` |
 | `decisionClassify` | 用决策模型分类用户这一轮的输入 | `false` |
@@ -112,6 +113,8 @@ dsh plugin --profile <web|desktop> add @aiwayds/dsh-orchestrator
 工作区覆盖只改其中列出的键，其余继承全局值。设置页里的改动随改随存，没有「保存」按钮。
 
 **决策风格（`askStyle`）。** 哪些计划层决策需要用户拍板是一个配置项，按「工作区 → 全局」解析。两层都未配置时只询问一次（多选「技术问题 / 安全问题 / 需求变化」并可填自定义类别），并把答案写入**全局**层，之后会话不再询问。`none` 表示全部由 agent 自行决策；工作区值为 `''` 时继承全局。设置页 Loop tab 可编辑这两层。
+
+**额外 planner 工具（`plannerExtraTools`）。** planner 默认只有固定的内置只读白名单；`plannerExtraTools` 在白名单之外追加精确的工具名。系统提示词保持逐字节不变，当前生效列表通过 `<orchestrator-state>` 通知注入，从而保留提示词缓存，修改后热更新即时生效。工具名大小写敏感、精确匹配（不支持通配符）；设置页接受逗号、空格或换行分隔，YAML 中为字符串数组。工作区覆盖是**替换**而非追加全局列表，显式 `[]` 表示该工作区清空全局额外工具。内置安全护栏优先：已由逐调用检查保护的工具（如 `working_directory`、`topic_observe`、`topic_save`）不会因为加入此列表而被绕过。**安全提醒：** 只应添加只读或上下文管理类工具，请勿添加执行命令、写文件或调度子代理类工具。`billion-context` 场景的典型配置为 `compress, decompress, search_context, acp_status`。设置页 Loop tab 可编辑两层，并对高风险工具展示非阻塞警告；配置快照包含该键，旧版快照缺省时按默认 `[]` 恢复。
 
 **额度芯片。** 打开 `quotaEnabled` 后，dock 显示 opencode go / zai / minimax 各用量窗口的**剩余**百分比（例如 `5h 70% | W 9%`），并按最差的一档着色：剩余低于 10% 红色、10–20% 黄色、高于 20% 绿色。默认关闭；关闭时不读取密钥、不发起任何用量查询。
 
