@@ -74,6 +74,7 @@ import { resolveDecisionKey } from './decision/key.js'
 import { DecisionLog, retentionDaysOf } from './decision/log.js'
 import type { DecisionOutcome } from './decision/caller.js'
 import { registerDecisionStatsRpc } from './decision-stats-rpc.js'
+import { HIDDEN_TOOL_NAMES, registerToolCatalogRpc } from './tool-catalog-rpc.js'
 import { UpgradeService, registerUpgradeRpc } from './upgrade-rpc.js'
 import { plannerKindOf, reviewAgreement, goalAgreement, shouldRecord, PlannerToolScope } from './decision/compare.js'
 import {
@@ -2331,6 +2332,25 @@ export default class Orchestrator extends Service {
       } catch (error: unknown) {
         ctx.logger.warn('dsh-orchestrator: upgrade route registration failed: %o', error)
       }
+      try {
+        registerToolCatalogRpc(connectionCtx, {
+          listTools: () => {
+            const tools = this.ctx.tools as { getAll?: () => readonly { name: string; description?: string }[] } | undefined
+            if (typeof tools?.getAll !== 'function') {
+              const error = new Error('tool registry is unavailable') as Error & { code: string }
+              error.name = 'ToolRegistryUnavailableError'
+              error.code = 'TOOL_REGISTRY_UNAVAILABLE'
+              throw error
+            }
+            return tools.getAll()
+          },
+          usedCounts: () => this.usedToolCounts(),
+          sessionCount: () => this.usedSessionCount(),
+          hiddenNames: new Set([...HIDDEN_TOOL_NAMES, RUN_TASKS]),
+        })
+      } catch (error: unknown) {
+        ctx.logger.warn('dsh-orchestrator: tool catalog route registration failed: %o', error)
+      }
     })
   }
 
@@ -2493,6 +2513,40 @@ export default class Orchestrator extends Service {
       throw new Error('dsh-orchestrator is not ready; await plugin activation before running an agent')
     }
     return this.handle.stateOf(session)
+  }
+
+  /**
+   * Tool call counts across every currently live session (root and subagent),
+   * summed from `sessionActivity.byTool`. A session whose fold throws is
+   * skipped so one broken session cannot empty the whole catalog overlay.
+   */
+  private usedToolCounts(): Record<string, number> {
+    return this.toolUsageSnapshot().counts
+  }
+
+  /** Number of live sessions whose projection fold was read successfully. */
+  private usedSessionCount(): number {
+    return this.toolUsageSnapshot().sessions
+  }
+
+  private toolUsageSnapshot(): { counts: Record<string, number>; sessions: number } {
+    const counts: Record<string, number> = {}
+    if (this.handle === undefined) return { counts, sessions: 0 }
+    let sessions = 0
+    for (const agent of this.ctx.agents.list()) {
+      try {
+        const state = this.handle.stateOf(agent.session)
+        const byTool = state.sessionActivity.byTool
+        sessions += 1
+        for (const [name, count] of Object.entries(byTool)) {
+          if (typeof count !== 'number' || !Number.isFinite(count)) continue
+          counts[name] = (counts[name] ?? 0) + count
+        }
+      } catch (error: unknown) {
+        this.ctx.logger.warn('dsh-orchestrator: reading session activity failed: %o', error)
+      }
+    }
+    return { counts, sessions }
   }
 
   /**

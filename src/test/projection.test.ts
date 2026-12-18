@@ -881,3 +881,37 @@ test('v12 TASK_RECORD folds 6-state task lifecycle, monotonic deltas without con
   assert.equal(state.taskItems[0]?.status, 'cancelled')
   assert.equal(state.activeCard?.tasks?.[1]?.status, 'cancelled')
 })
+
+test('sessionActivity.byTool accumulates tool/call counts across user turns and role records (the used-marker source)', () => {
+  let state = roleProjectionDefinition.init({} as never, 0 as never)
+  state = fold([
+    roleEv({ role: 'planner', reason: 'activate', plan: null, notes: null, reviewRound: 0, prev: null, selection: PLANNER }),
+    ev('turn/start', { turn: 1 }),
+    ev('step/start', { turn: 1, step: 1 }),
+    ev('tool/call', { turn: 1, step: 1, name: 'web_fetch', callId: 't1', arguments: '{}' }),
+  ], state)
+  assert.deepEqual(state.sessionActivity.byTool, { web_fetch: 1 })
+
+  // Handoff to the executor keeps the whole-session tally (role switch is not a reset).
+  state = fold([
+    result('t1', { text: 'ok' }),
+    roleEv(roleEvent(state, 'executor', 'handoff', { plan: '# P', selection: EXECUTOR })),
+    ev('step/start', { turn: 1, step: 2 }),
+    ev('tool/call', { turn: 1, step: 2, name: 'bash', callId: 't2', arguments: '{}' }),
+    result('t2', { text: 'ok' }),
+  ], state)
+  assert.deepEqual(state.sessionActivity.byTool, { web_fetch: 1, bash: 1 })
+  assert.deepEqual(state.activity.byTool, { web_fetch: 1, bash: 1 })
+
+  // A new user turn resets the per-turn activity but sessionActivity keeps accumulating.
+  state = fold([
+    ev('turn/start', { turn: 2 }),
+    roleEv(roleEvent(state, 'planner', 'user', { plan: null, notes: null, selection: PLANNER })),
+    ev('step/start', { turn: 2, step: 3 }),
+    ev('tool/call', { turn: 2, step: 3, name: 'web_fetch', callId: 't3', arguments: '{}' }),
+  ], state)
+  assert.deepEqual(state.sessionActivity.byTool, { web_fetch: 2, bash: 1 })
+  assert.deepEqual(state.activity.byTool, { web_fetch: 1 }, 'per-turn activity starts fresh after the user role record')
+  // A replacement event (pruner rewrite) must not double count; only appends count.
+  assert.equal(state.sessionActivity.toolCalls, 3)
+})

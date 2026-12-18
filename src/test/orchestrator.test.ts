@@ -21,6 +21,7 @@ async function mountOrchestrator(options: {
   skills?: { register?: (skill: unknown) => () => void, list: (options?: unknown) => Promise<unknown[]>, get: (name: string, options?: unknown) => Promise<unknown> }
   workingDirectory?: { ensure: (agent: unknown, signal?: AbortSignal) => Promise<string> }
   sandboxPolicy?: { resolve: (request?: unknown) => { mode: 'read-only' | 'workspace-write' | 'danger-full-access' } }
+  connection?: unknown
 } = {}) {
   const ctx = new Context()
   const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
@@ -33,6 +34,7 @@ async function mountOrchestrator(options: {
   }) as typeof ctx.on
 
   const tools = new Map<string, { execute: (args: unknown, exec: unknown) => Promise<unknown> }>()
+  let toolsGetAllCalls = 0
   const guards: Array<(exec: unknown) => unknown> = []
   const commands = new Map<string, (inv: { agent: unknown, rawInput: string, signal?: AbortSignal }) => Promise<unknown>>()
   const warnings: unknown[][] = []
@@ -60,6 +62,10 @@ async function mountOrchestrator(options: {
       return () => {}
     },
     guard: (fn: (exec: unknown) => unknown) => { guards.push(fn) },
+    getAll: () => {
+      toolsGetAllCalls += 1
+      return [...tools.values()]
+    },
   } as never)
   ctx.provide('llm', {
     registerAdapter: () => {},
@@ -97,6 +103,7 @@ async function mountOrchestrator(options: {
   if (options.skills !== undefined) ctx.provide('skills', options.skills as never)
   if (options.workingDirectory !== undefined) ctx.provide('workingDirectory', options.workingDirectory as never)
   if (options.sandboxPolicy !== undefined) ctx.provide('sandboxPolicy', options.sandboxPolicy as never)
+  if (options.connection !== undefined) ctx.provide('connection' as never, options.connection as never)
 
   const fiber = ctx.plugin(Orchestrator, makeRawConfig(options.config))
   await fiber.await()
@@ -111,6 +118,7 @@ async function mountOrchestrator(options: {
     warnings,
     streamCalls,
     agents,
+    toolsGetAllCalls: () => toolsGetAllCalls,
     setState: (next: typeof activeState) => { activeState = next },
   }
 }
@@ -2829,5 +2837,69 @@ test('orchestrator_run_tasks degrades gracefully when subagents service is absen
     assert.equal(env.orchestrator.state(session).role, 'executor')
   } finally {
     await env.dispose()
+  }
+})
+
+test('usedToolCounts sums sessionActivity.byTool over live agents and skips a session whose fold throws', async () => {
+  const base = roleProjectionDefinition.init({} as never, 0 as never)
+  const stateA = {
+    ...base,
+    sessionActivity: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 0, byTool: { read: 2, compress: 1 } },
+  }
+  const stateB = {
+    ...base,
+    sessionActivity: { toolCalls: 4, toolFailures: 0, reasoningBlocks: 0, byTool: { compress: 3, bash: 1 } },
+  }
+  const sessionA = { header: { id: 'used-a' } }
+  const sessionB = { header: { id: 'used-b' } }
+  const broken = { header: { id: 'used-broken' } }
+  const env = await mountOrchestrator({
+    stateOf: (session) => {
+      if (session === broken) throw new Error('broken projection fold')
+      return session === sessionB ? stateB : stateA
+    },
+  })
+  try {
+    env.agents.set('used-a', { session: sessionA })
+    env.agents.set('used-b', { session: sessionB })
+    env.agents.set('used-broken', { session: broken })
+    const orchestrator = env.ctx.get('orchestrator') as unknown as { usedToolCounts(): Record<string, number>; usedSessionCount(): number }
+    assert.deepEqual(orchestrator.usedToolCounts(), { read: 2, compress: 4, bash: 1 })
+    assert.equal(orchestrator.usedSessionCount(), 2, 'the throwing session is skipped')
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('the tool-catalog source reads ctx.tools.getAll lazily: zero calls during init, one per request', async () => {
+  let handler: ((request: Request) => Promise<Response>) | undefined
+  let registeredPath = ''
+  const connection = {
+    fetch: {
+      register: (route: { path: string, fetch: (request: Request) => Promise<Response> }) => {
+        registeredPath = route.path
+        handler = route.fetch
+      },
+    },
+  }
+  const env = await mountOrchestrator({ connection })
+  try {
+    assert.equal(env.toolsGetAllCalls(), 0, 'no live tool read while the plugin initializes')
+    assert.equal(registeredPath, '/api/dsh-orchestrator/tool-catalog')
+    assert.ok(handler, 'tool-catalog route registered when connection is present')
+    const post = () => handler!(new Request('http://x/api/dsh-orchestrator/tool-catalog', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'client-request', rpcId: 'r1', method: 'dsh-orchestrator/tool-catalog', payload: {} }),
+      headers: { 'content-type': 'application/json' },
+    }))
+    const first = await (await post()).json() as { result: { ok: boolean, value?: { source: string, tools: Array<{ name: string }> } } }
+    assert.equal(first.result.ok, true)
+    assert.equal(env.toolsGetAllCalls(), 1, 'one getAll per request')
+    assert.equal(first.result.value?.source, 'live')
+    assert.equal(first.result.value?.tools.some(tool => tool.name === 'orchestrator_handoff'), true)
+    await post()
+    assert.equal(env.toolsGetAllCalls(), 2, 'no cache between requests')
+  } finally {
+    await env.fiber.dispose()
   }
 })

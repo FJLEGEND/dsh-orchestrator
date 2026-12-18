@@ -105,6 +105,8 @@ export async function mountRealSessionOrchestrator(
       return () => {}
     },
     guard: () => {},
+    // Unscoped live view for the tool-catalog route (dsh-tools getAll(scope?)).
+    getAll: () => [...tools.values()],
   } as never)
   ctx.provide('llm', {
     registerAdapter: () => {},
