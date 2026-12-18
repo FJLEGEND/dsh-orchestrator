@@ -32,6 +32,11 @@ interface Mod {
     ASK_STYLE_FIXED: string[]
     askStyleParts: (raw: string) => { mode: string, fixed: string[], custom: string }
     encodeAskStyle: (mode: string, fixed: string[], custom: string) => string
+    EXTRA_TOOL_NAME_RE?: RegExp
+    EXTRA_TOOL_SPLIT?: RegExp
+    DANGEROUS_PLANNER_TOOLS?: Set<string>
+    extraToolsOf?: (values: unknown) => string[]
+    parseExtraToolsText?: (text: string) => string[]
     routeText: (route: Route, t: Translate) => string
     sameRoute: (a: Route, b: Route) => boolean
     routeReady: (route: Route) => boolean
@@ -157,6 +162,7 @@ interface Draft {
   decisionReviewThreshold?: number
   decisionLogRetentionDays?: number
   askStyle?: string
+  plannerExtraTools: string[]
 }
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
@@ -384,6 +390,7 @@ const draft = (over: Partial<Draft> = {}): Draft => ({
   decisionReviewThreshold: 0.7,
   decisionLogRetentionDays: 7,
   askStyle: '',
+  plannerExtraTools: [],
   ...over,
 })
 
@@ -470,6 +477,7 @@ describe('draft normalization', () => {
       decisionReviewThreshold: 0.7,
       decisionLogRetentionDays: 7,
       askStyle: '',
+      plannerExtraTools: [],
     })
   })
 
@@ -487,6 +495,22 @@ describe('draft normalization', () => {
     // Empty custom selection must NEVER silently become '' (that would ask again).
     assert.equal(__test.encodeAskStyle('custom', [], ''), 'none')
     assert.deepEqual(__test.ASK_STYLE_FIXED, ['技术问题', '安全问题', '需求变化'])
+  })
+
+  it('parseExtraToolsText and extraToolsOf split delimiters, preserve case, and deduplicate', () => {
+    assert.deepEqual(
+      __test.parseExtraToolsText?.('webfetch, compress, decompress，search_context、acp_status; mcp__jev__check\nread'),
+      ['webfetch', 'compress', 'decompress', 'search_context', 'acp_status', 'mcp__jev__check', 'read'],
+    )
+    assert.deepEqual(__test.parseExtraToolsText?.('WebFetch  webfetch\tWebFetch'), ['WebFetch', 'webfetch'])
+    assert.deepEqual(__test.parseExtraToolsText?.('   ,，、;；\n '), [])
+    assert.deepEqual(__test.parseExtraToolsText?.(''), [])
+    assert.deepEqual(__test.extraToolsOf?.({ plannerExtraTools: [' webfetch ', '', 'webfetch', 42, 'Compress'] }), ['webfetch', 'Compress'])
+    assert.deepEqual(__test.extraToolsOf?.({ plannerExtraTools: 'webfetch' }), [])
+    assert.deepEqual(__test.extraToolsOf?.(undefined), [])
+    assert.deepEqual(__test.normalize({ plannerExtraTools: ['webfetch', 'compress'] }).plannerExtraTools, ['webfetch', 'compress'])
+    assert.deepEqual(__test.normalize({ plannerExtraTools: ['webfetch', 'webfetch'] }).plannerExtraTools, ['webfetch'])
+    assert.deepEqual(__test.normalize({ plannerExtraTools: [1, null] }).plannerExtraTools, [])
   })
 
   it('normalizes the decision keys, falling back on anything unusable', () => {
@@ -616,6 +640,16 @@ describe('diffOps', () => {
       { op: 'set', path: ['decisionReviewThreshold'], value: 0.85 },
     ])
   })
+
+  it('emits set for plannerExtraTools changes and empty ops when unchanged', () => {
+    assert.deepEqual(__test.diffOps(draft(), draft()), [])
+    assert.deepEqual(__test.diffOps(draft(), draft({ plannerExtraTools: ['webfetch', 'compress'] })), [
+      { op: 'set', path: ['plannerExtraTools'], value: ['webfetch', 'compress'] },
+    ])
+    assert.deepEqual(__test.diffOps(draft({ plannerExtraTools: ['webfetch'] }), draft({ plannerExtraTools: [] })), [
+      { op: 'set', path: ['plannerExtraTools'], value: [] },
+    ])
+  })
 })
 
 describe('validation', () => {
@@ -676,6 +710,56 @@ describe('validation', () => {
       'combos.glm.executor': 'errSame',
     })
     assert.match(__test.validate(draft({ combos: { orchestrator: { planner: route('', ''), executor: route('', '') } } }), t)[0] ?? '', /combos\.orchestrator: .*errComboName/)
+  })
+
+  it('validate rejects invalid tool names in plannerExtraTools and maps error to plannerExtraTools', () => {
+    assert.deepEqual(__test.validate(draft({ plannerExtraTools: ['webfetch', 'compress', 'billion-context:compress'] }), t), [])
+    assert.deepEqual(__test.validate(draft({ plannerExtraTools: ['webfetch', 'bad name'] }), t), [
+      'plannerExtraToolsLabel: errExtraToolName',
+    ])
+    assert.match(__test.validate(draft({ plannerExtraTools: ['<script>'] }), t)[0] ?? '', /^plannerExtraToolsLabel: errExtraToolName/)
+    const fields = __test.errorsToFields(['plannerExtraToolsLabel: errExtraToolName'], t)
+    assert.deepEqual(fields, { plannerExtraTools: 'errExtraToolName' })
+    const re = __test.EXTRA_TOOL_NAME_RE
+    assert.ok(re)
+    for (const ok of ['webfetch', 'WebFetch', 'mcp__jev__check', 'my.plugin/read', 'billion-context:compress']) {
+      assert.match(ok, re!, `valid name ${ok}`)
+    }
+    for (const bad of ['', ' bad', 'bad name', '<tool>', '-bad', 'x'.repeat(129)]) {
+      assert.doesNotMatch(bad, re!, `invalid name ${bad}`)
+    }
+    assert.ok(__test.DANGEROUS_PLANNER_TOOLS?.has('bash'))
+    assert.ok(__test.DANGEROUS_PLANNER_TOOLS?.has('write'))
+  })
+
+  it('client name regex matches policy.ts and the dangerous list matches PLANNER_DENIED_GROUPS', () => {
+    const clientSource = readFileSync(new URL('../../client/index.js', import.meta.url), 'utf8')
+    const policySource = readFileSync(new URL('../../src/policy.ts', import.meta.url), 'utf8')
+    const clientRegex = /const EXTRA_TOOL_NAME_RE\s*=\s*(\/[^\n]+\/)/.exec(clientSource)?.[1]
+    const policyRegex = /export const PLANNER_EXTRA_TOOL_RE\s*=\s*(\/[^\n]+\/)/.exec(policySource)?.[1]
+    assert.ok(clientRegex, 'EXTRA_TOOL_NAME_RE literal found in client/index.js')
+    assert.ok(policyRegex, 'PLANNER_EXTRA_TOOL_RE literal found in src/policy.ts')
+    assert.equal(clientRegex, policyRegex, 'client and server tool-name regex literals stay in sync')
+
+    const block = /export const PLANNER_DENIED_GROUPS[\s\S]*?=\s*\[([\s\S]*?)\n\]/.exec(policySource)?.[1]
+    assert.ok(block, 'PLANNER_DENIED_GROUPS block found in src/policy.ts')
+    const denied = new Set<string>()
+    for (const group of block.matchAll(/tools:\s*\[([^\]]*)\]/g)) {
+      for (const name of group[1]!.matchAll(/'([^']+)'/g)) denied.add(name[1]!)
+    }
+    assert.ok(denied.size > 0, 'parsed denied tools from policy.ts')
+    const dangerous = __test.DANGEROUS_PLANNER_TOOLS
+    assert.ok(dangerous)
+    for (const added of [
+      'cron_create', 'cron_delete', 'cron_report', 'schedule_create', 'schedule_edit', 'job_kill',
+      'team_task_create', 'team_task_update', 'interrupt_agent',
+      'office_render', 'office_convert', 'office_recalculate',
+      'terminal_read', 'terminal_close', 'terminal_signal', 'terminal_list',
+    ]) {
+      assert.ok(dangerous.has(added), `dangerous list includes ${added}`)
+    }
+    for (const name of denied) assert.ok(dangerous.has(name), `dangerous list includes policy-denied ${name}`)
+    assert.deepEqual([...dangerous].sort(), [...denied].sort(), 'dangerous list and PLANNER_DENIED_GROUPS cannot drift apart')
   })
 
   it('bounds every number to the loop clamps', () => {
@@ -3659,6 +3743,37 @@ describe('per-workspace layer', () => {
     assert.deepEqual(ops, [{ op: 'set', path: ['executorStepCap'], value: 5 }])
   })
 
+  it('plannerExtraTools resolves workspace → global, omitted workspace key inherits, explicit [] clears global', () => {
+    const base = draft({ plannerExtraTools: ['webfetch', 'compress'] })
+    assert.deepEqual(__test.applied(base, {}).plannerExtraTools, ['webfetch', 'compress'])
+    assert.deepEqual(__test.applied(base, { plannerExtraTools: ['search_context'] }).plannerExtraTools, ['search_context'])
+    assert.deepEqual(__test.applied(base, { plannerExtraTools: [] }).plannerExtraTools, [])
+  })
+
+  it('workspaceOps sets plannerExtraTools, persists explicit [] over non-empty global, unsets when reverted to global, and preserves sibling overrides', () => {
+    const base = draft({ plannerExtraTools: ['webfetch'] })
+    assert.deepEqual(
+      __test.workspaceOps(base, '/w', draft({ plannerExtraTools: ['search_context'] }), {}),
+      [{ op: 'set', path: ['workspaces', '/w', 'plannerExtraTools'], value: ['search_context'] }],
+    )
+    assert.deepEqual(
+      __test.workspaceOps(base, '/w', draft({ plannerExtraTools: [] }), {}),
+      [{ op: 'set', path: ['workspaces', '/w', 'plannerExtraTools'], value: [] }],
+    )
+    assert.deepEqual(
+      __test.workspaceOps(base, '/w', draft({ plannerExtraTools: ['webfetch'] }), { plannerExtraTools: ['search_context'] }),
+      [
+        { op: 'unset', path: ['workspaces', '/w', 'plannerExtraTools'] },
+        { op: 'unset', path: ['workspaces', '/w'] },
+      ],
+    )
+    assert.deepEqual(
+      __test.workspaceOps(base, '/w', draft({ enabled: false, plannerExtraTools: ['webfetch'] }), { enabled: false, plannerExtraTools: ['search_context'] }),
+      [{ op: 'unset', path: ['workspaces', '/w', 'plannerExtraTools'] }],
+      'sibling overrides stay when only plannerExtraTools is reverted',
+    )
+  })
+
 
   it('rejects an out-of-range decision timeout and an out-of-range ratio', () => {
     assert.deepEqual(__test.validate(draft({ decisionTimeoutMs: 50 }), t), [
@@ -3731,12 +3846,16 @@ describe('settings autosave', () => {
   type Call = { ops: Array<{ op: string, path: string[], value?: unknown }>, revision: unknown }
   const base = { enabled: true, workspaceScoped: false, planner: route('p', 'strong'), executor: route('p', 'cheap', 'low') }
   /** Render FormBody with a recording mutate; same hook slots across renders. */
-  const mount = (value: Record<string, unknown>, answer: (call: Call, n: number) => Promise<boolean> = async () => true) => {
+  const mount = (
+    value: Record<string, unknown>,
+    answer: (call: Call, n: number) => Promise<boolean> = async () => true,
+    translate: Translate = t,
+  ) => {
     resetFakeState()
     const calls: Call[] = []
     const state = { status: 'ready', writable: true, revision: 7, value: { ...base, ...value } }
     const render = () => renderWithState(() => __test.FormBody?.({
-      t, state,
+      t: translate, state,
       mutate: async (ops, revision) => { const call = { ops: ops as Call['ops'], revision }; calls.push(call); return answer(call, calls.length) },
     }))
     const byProp = (node: unknown, key: string): Record<string, unknown>[] => {
@@ -3929,6 +4048,153 @@ describe('settings autosave', () => {
     assert.equal(calls.length, 2, 'the queued change commits once the first settles')
     assert.ok(calls[1].ops.some(op => op.path.join('.') === 'quotaEnabled' && op.value === true))
     assert.equal(calls[1].ops.some(op => op.path.join('.') === 'enabled'), false, 'the queued write builds on the settled value')
+  })
+
+  it('plannerExtraTools: renders input, parsed chips, and a non-blocking warning for dangerous tools', () => {
+    const { render, byProp } = mount({ plannerExtraTools: ['webfetch', 'bash', 'compress'] })
+    const page = render()
+    assert.ok(byProp(page, 'data-role').some(p => p['data-role'] === 'planner-extra-tools'), 'the section renders')
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.ok(input, 'the text input renders')
+    assert.equal(input!['value'], 'webfetch, bash, compress')
+    assert.deepEqual(
+      byProp(page, 'data-chip').map(p => p['data-chip']),
+      ['webfetch', 'bash', 'compress'],
+      'each parsed tool renders as a read-only chip',
+    )
+    assert.ok(
+      byProp(page, 'data-role').some(p => p['data-role'] === 'planner-extra-tools-warn'),
+      'dangerous tools raise the warning banner',
+    )
+    const safe = mount({ plannerExtraTools: ['webfetch', 'compress'] })
+    const safePage = safe.render()
+    assert.equal(
+      safe.byProp(safePage, 'data-role').some(p => p['data-role'] === 'planner-extra-tools-warn'),
+      false,
+      'safe-only configuration raises no warning',
+    )
+  })
+
+  it('plannerExtraTools: keeps the raw draft text while typing and writes parsed tokens after debounce', async () => {
+    const { render, byProp, calls } = mount({ plannerExtraTools: [] })
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'webfetch, ' } })
+    const typed = render()
+    const input2 = byProp(typed, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input2!['value'], 'webfetch, ', 'the trailing comma survives the controlled round-trip')
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0].ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['webfetch'] }])
+  })
+
+  it('plannerExtraTools: a dangerous tool still saves and the warning names the concrete tool', async () => {
+    const tWithParams: Translate = (key, params) => key + JSON.stringify(params ?? {})
+    const { render, byProp, calls } = mount({ plannerExtraTools: [] }, async () => true, tWithParams)
+    const input = byProp(render(), 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'bash, webfetch' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 1, 'the warning is non-blocking: the write still fires')
+    assert.deepEqual(calls[0].ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['bash', 'webfetch'] }])
+    const walk = (node: unknown): unknown => {
+      if (node === null || node === undefined || typeof node !== 'object') return null
+      if (Array.isArray(node)) {
+        for (const child of node) {
+          const found = walk(child)
+          if (found !== null) return found
+        }
+        return null
+      }
+      const el = node as { props?: Record<string, unknown>, children?: unknown[] }
+      if (el.props?.['data-role'] === 'planner-extra-tools-warn') return el
+      if (Array.isArray(el.children)) {
+        for (const child of el.children) {
+          const found = walk(child)
+          if (found !== null) return found
+        }
+      }
+      return null
+    }
+    const warn = walk(render())
+    assert.ok(warn, 'the dangerous name raises the warning')
+    assert.match(textsOf(warn).join(''), /"tools":"bash"/, 'the warning copy carries the concrete tool name')
+  })
+
+  it('plannerExtraTools: an invalid tool name is flagged beside the field and never written', async () => {
+    const { render, byProp, calls } = mount({ plannerExtraTools: [] })
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'webfetch, bad!' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 0, 'an invalid name must never reach mutate')
+    const flagged = byProp(render(), 'data-error').find(p => p['data-error'] === 'plannerExtraTools')
+    assert.ok(flagged, 'the invalid field shows an inline error')
+  })
+
+  it('plannerExtraTools: a workspace override shows the reset-to-global action and unsets the leaf', async () => {
+    const { render, byProp, calls } = mount({
+      workspaceScoped: true,
+      workspaces: { '/w': { plannerExtraTools: ['webfetch'] } },
+      plannerExtraTools: ['compress'],
+    })
+    const page = render()
+    const scope = byProp(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w')
+    assert.ok(scope)
+    ;(scope!['onClick'] as () => void)()
+    const scoped = render()
+    const input = byProp(scoped, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input!['value'], 'webfetch')
+    const reset = byProp(scoped, 'data-action').find(p => p['data-action'] === 'plannerExtraToolsReset')
+    assert.ok(reset, 'an overridden workspace offers Inherit global')
+    ;(reset!['onClick'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls[0].ops, [
+      { op: 'unset', path: ['workspaces', '/w', 'plannerExtraTools'] },
+      { op: 'unset', path: ['workspaces', '/w'] },
+    ])
+  })
+
+  it('plannerExtraTools: reset emits an unset even when the stored override equals the global value', async () => {
+    const { render, byProp, calls } = mount({
+      workspaceScoped: true,
+      workspaces: { '/w': { plannerExtraTools: ['webfetch'] } },
+      plannerExtraTools: ['webfetch'],
+    })
+    const page = render()
+    ;(byProp(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w')!['onClick'] as () => void)()
+    const scoped = render()
+    const reset = byProp(scoped, 'data-action').find(p => p['data-action'] === 'plannerExtraToolsReset')
+    assert.ok(reset, 'a redundant equal override still offers Inherit global')
+    ;(reset!['onClick'] as () => void)()
+    const afterClick = render()
+    assert.equal(
+      byProp(afterClick, 'data-action').some(p => p['data-action'] === 'plannerExtraToolsReset'),
+      false,
+      'the override badge clears before the Host snapshot confirms the write',
+    )
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(calls[0].ops, [
+      { op: 'unset', path: ['workspaces', '/w', 'plannerExtraTools'] },
+      { op: 'unset', path: ['workspaces', '/w'] },
+    ])
+  })
+
+  it('plannerExtraTools: an inherited workspace shows the global list and no reset action', () => {
+    const { render, byProp } = mount({
+      workspaceScoped: true,
+      workspaces: { '/w': {} },
+      plannerExtraTools: ['compress'],
+    })
+    const page = render()
+    ;(byProp(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w')!['onClick'] as () => void)()
+    const scoped = render()
+    const input = byProp(scoped, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input!['value'], 'compress', 'inherits the global list')
+    assert.equal(
+      byProp(scoped, 'data-action').some(p => p['data-action'] === 'plannerExtraToolsReset'),
+      false,
+      'no reset action when nothing is overridden',
+    )
   })
 })
 

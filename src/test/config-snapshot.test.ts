@@ -38,6 +38,7 @@ const GOOD_SNAPSHOT: ConfigSnapshot = {
   workspaceScoped: true,
   workspaces: {},
   plannerSkills: ['grilling'],
+  plannerExtraTools: ['webfetch'],
   parallelEnabled: true,
   maxParallelTasks: 3,
   taskTimeoutMs: 300000,
@@ -91,6 +92,7 @@ test('snapshotFromConfig captures only model fields', () => {
     workspaceScoped: true,
     workspaces: {},
     plannerSkills: ['grilling'],
+    plannerExtraTools: ['webfetch'],
     enabled: true,
     quotaEnabled: true,
   })
@@ -107,7 +109,7 @@ test('opsFromSnapshot addresses every model field', () => {
     'planner.provider', 'planner.model', 'planner.effort',
     'executor.provider', 'executor.model', 'executor.effort',
     'combos', 'executorStepCap', 'toolFailThreshold', 'maxReviewRounds',
-    'workspaceScoped', 'workspaces', 'plannerSkills',
+    'workspaceScoped', 'workspaces', 'plannerSkills', 'plannerExtraTools',
     'parallelEnabled', 'maxParallelTasks', 'taskTimeoutMs', 'parallelFailurePolicy',
   ]) assert.ok(paths.includes(field), `missing op for ${field}`)
   assert.equal(ops.length, paths.length)
@@ -130,6 +132,45 @@ test('opsFromSnapshot omits parallel fields when restoring a legacy snapshot wit
   assert.equal(paths.includes('parallelEnabled'), false)
   assert.equal(paths.includes('maxParallelTasks'), false)
 })
+
+test('opsFromSnapshot omits plannerExtraTools when restoring a legacy snapshot without it', () => {
+  const legacy: ConfigSnapshot = {
+    planner: GOOD_SNAPSHOT.planner,
+    executor: GOOD_SNAPSHOT.executor,
+    combos: GOOD_SNAPSHOT.combos,
+    executorStepCap: GOOD_SNAPSHOT.executorStepCap,
+    toolFailThreshold: GOOD_SNAPSHOT.toolFailThreshold,
+    maxReviewRounds: GOOD_SNAPSHOT.maxReviewRounds,
+    workspaceScoped: GOOD_SNAPSHOT.workspaceScoped,
+    workspaces: GOOD_SNAPSHOT.workspaces,
+    plannerSkills: GOOD_SNAPSHOT.plannerSkills,
+    parallelEnabled: GOOD_SNAPSHOT.parallelEnabled,
+    maxParallelTasks: GOOD_SNAPSHOT.maxParallelTasks,
+    taskTimeoutMs: GOOD_SNAPSHOT.taskTimeoutMs,
+    parallelFailurePolicy: GOOD_SNAPSHOT.parallelFailurePolicy,
+  }
+  const ops = opsFromSnapshot(legacy, Config({}))
+  const paths = ops.map(op => op.path.join('.'))
+  assert.equal(paths.includes('plannerExtraTools'), false)
+})
+
+test('restoreConfigSnapshot round-trips global and workspace plannerExtraTools', withProfile(async (dir, ctx, calls) => {
+  const snapshot: ConfigSnapshot = {
+    ...GOOD_SNAPSHOT,
+    plannerExtraTools: ['webfetch', 'compress'],
+    workspaces: {
+      '/work/a': { plannerExtraTools: [] },
+      '/work/b': { plannerExtraTools: ['search_context'] },
+    },
+  }
+  writeSnapshot(snapshotPathOf(dir), snapshot)
+  const result = await restoreConfigSnapshot(ctx, Config({}))
+  assert.equal(result.path, snapshotPathOf(dir))
+  assert.equal(calls.length, 1)
+  const ops = calls[0][1] as Array<{ op: string, path: string[], value: unknown }>
+  assert.deepEqual(ops.find(o => o.path.join('.') === 'plannerExtraTools')?.value, ['webfetch', 'compress'])
+  assert.deepEqual(ops.find(o => o.path.join('.') === 'workspaces')?.value, snapshot.workspaces)
+}))
 
 test('opsFromSnapshot skips workspaces when the live config already has overrides', () => {
   const configured = Config({ workspaces: { '/some/cwd': { planner: { provider: 'keep', model: 'm', effort: '' }, executor: { provider: '', model: '', effort: '' } } } })

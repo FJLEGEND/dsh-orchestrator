@@ -23,7 +23,7 @@ export const SNAPSHOT_FILENAME = 'dsh-orchestrator.config.json'
 /** Namespace of this plugin's config entry (matches `name` in index.ts). */
 export const CONFIG_NAMESPACE = 'dsh-orchestrator'
 
-/** Only model-related fields are snapshotted; behavior switches are not. */
+/** Only model-related fields are snapshotted; behavior switches (`enabled`, `quotaEnabled`) are not. */
 export interface ConfigSnapshot {
   planner: { provider: string; model: string; effort: string }
   executor: { provider: string; model: string; effort: string }
@@ -38,6 +38,7 @@ export interface ConfigSnapshot {
   maxParallelTasks?: number
   taskTimeoutMs?: number
   parallelFailurePolicy?: ParallelFailurePolicy
+  plannerExtraTools?: readonly string[]
 }
 
 export interface SettingsMutate {
@@ -116,6 +117,7 @@ export function snapshotFromConfig(config: OrchestratorConfig): ConfigSnapshot {
     workspaceScoped: config.workspaceScoped.get(),
     workspaces: config.workspaces.get() as Record<string, unknown>,
     plannerSkills: config.plannerSkills.get(),
+    plannerExtraTools: config.plannerExtraTools.get(),
     parallelEnabled: config.parallelEnabled.get(),
     maxParallelTasks: config.maxParallelTasks.get(),
     taskTimeoutMs: config.taskTimeoutMs.get(),
@@ -155,6 +157,7 @@ export function opsFromSnapshot(snapshot: ConfigSnapshot, config: OrchestratorCo
   for (const field of parallelFields) {
     if (snapshot[field] !== undefined) set([field], snapshot[field])
   }
+  if (snapshot.plannerExtraTools !== undefined) set(['plannerExtraTools'], snapshot.plannerExtraTools)
   const currentWorkspaces = config.workspaces.get()
   if (isRecord(currentWorkspaces) && Object.keys(currentWorkspaces).length > 0) {
     // Leave non-empty workspace overrides untouched.

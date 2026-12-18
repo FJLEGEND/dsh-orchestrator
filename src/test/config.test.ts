@@ -146,6 +146,75 @@ test('the planner owns the session goal: create / read / update allowed, never d
   }
 })
 
+test('Config(...) defaults plannerExtraTools to [] and accepts string arrays', () => {
+  const defaults = Config({})
+  assert.deepEqual(defaults.plannerExtraTools.get(), [])
+  const custom = Config({ plannerExtraTools: ['webfetch', 'compress'] })
+  assert.deepEqual(custom.plannerExtraTools.get(), ['webfetch', 'compress'])
+})
+
+test('normalizePlannerExtraTools trims, preserves case, deduplicates, and rejects invalid or injection-like names', async () => {
+  const { normalizePlannerExtraTools } = await import('../policy.js')
+  assert.deepEqual(
+    normalizePlannerExtraTools([
+      ' webfetch ', 'WebFetch', 'webfetch', 'billion-context:compress', 'mcp__jev__check',
+      'my.plugin/read', 'a', '', '<bad>', 'bad name', 'bad,name', 'bad"quote', 'bad\nline',
+      'x'.repeat(129), 'x'.repeat(128), 42, null, undefined, '-starts-with-dash',
+    ]),
+    ['webfetch', 'WebFetch', 'billion-context:compress', 'mcp__jev__check', 'my.plugin/read', 'a', 'x'.repeat(128)],
+  )
+  assert.deepEqual(normalizePlannerExtraTools(undefined), [])
+  assert.deepEqual(normalizePlannerExtraTools(['<script>']), [])
+})
+
+test('effectivePlannerExtraTools excludes built-in PLANNER_ALLOWED_TOOLS names', async () => {
+  const { effectivePlannerExtraTools, PLANNER_ALLOWED_TOOLS } = await import('../policy.js')
+  assert.ok(PLANNER_ALLOWED_TOOLS.has('read'))
+  assert.ok(PLANNER_ALLOWED_TOOLS.has('working_directory'))
+  assert.deepEqual(effectivePlannerExtraTools(['read', 'webfetch', 'working_directory', 'compress', 'webfetch']), ['webfetch', 'compress'])
+  assert.deepEqual(effectivePlannerExtraTools(['read', 'grep']), [])
+  assert.deepEqual(effectivePlannerExtraTools([]), [])
+  assert.deepEqual(effectivePlannerExtraTools(undefined), [])
+})
+
+test('plannerDenialReason allows names in context.extraTools and keeps unlisted tools denied', async () => {
+  const { plannerDenialReason } = await import('../policy.js')
+  const context = { extraTools: new Set(['webfetch', 'compress']) }
+  assert.equal(plannerDenialReason('webfetch', undefined, context), undefined)
+  assert.equal(plannerDenialReason('compress', {}, context), undefined)
+  const denied = plannerDenialReason('bash', undefined, context)
+  assert.ok(denied !== undefined)
+  assert.match(denied, /does not run the work/)
+  // Case-sensitive: extra tool names match exactly.
+  assert.ok(plannerDenialReason('WebFetch', undefined, context) !== undefined)
+  // Historical two-argument call keeps the conservative path.
+  assert.ok(plannerDenialReason('webfetch') !== undefined)
+})
+
+test('plannerDenialReason enforces built-in per-call checks even when name is also listed in extraTools', async () => {
+  const { plannerDenialReason } = await import('../policy.js')
+  const context = {
+    extraTools: new Set(['working_directory', 'topic_observe', 'topic_save']),
+    sandboxMode: 'read-only' as const,
+  }
+  // working_directory: cd guard still applies despite being in extraTools.
+  assert.ok(plannerDenialReason('working_directory', { cd: '/tmp' }, context) !== undefined)
+  assert.equal(plannerDenialReason('working_directory', {}, context), undefined)
+  // topic_observe / topic_save: payload checks still apply.
+  assert.ok(plannerDenialReason('topic_observe', { kind: 'note', text: 'x' }, context) !== undefined)
+  assert.ok(plannerDenialReason('topic_save', { status: 'weird' }, context) !== undefined)
+  assert.equal(plannerDenialReason('topic_save', { status: 'draft' }, context), undefined)
+})
+
+test('plannerDenialReason allows explicitly configured names from PLANNER_DENIED_GROUPS (pure passthrough)', async () => {
+  const { PLANNER_DENIED_GROUPS, plannerDenialReason } = await import('../policy.js')
+  const names = PLANNER_DENIED_GROUPS.flatMap(group => group.tools)
+  const context = { extraTools: new Set(names) }
+  for (const name of names) {
+    assert.equal(plannerDenialReason(name, undefined, context), undefined, `${name} must pass through as configured`)
+  }
+})
+
 test('Config(...) defaults parallelEnabled to true and reads parallel options', () => {
   const defaults = Config({})
   assert.equal(defaults.parallelEnabled.get(), true)

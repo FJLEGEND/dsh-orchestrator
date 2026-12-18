@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ROUTE } from '../index.js'
+import { plannerStateNotice } from '../prompts.js'
 import { makeFakeAgent, mountRealSessionOrchestrator, createSession } from './harness.js'
 
 function userMsg(text: string, kind: 'user' | 'steering' | 'goal' = 'user') {
@@ -43,6 +44,114 @@ async function runPreExecute(
     async () => ({ kind: 'allow' }),
   ) as { kind: string, reason?: string }
 }
+
+/**
+ * Hot-config seam: `Volatile` leaves have no public setter; replace the live
+ * reference's getter to model a `settings/document-updated` swap in place.
+ */
+function setExtraTools(
+  env: Awaited<ReturnType<typeof mountRealSessionOrchestrator>>,
+  tools: readonly string[],
+) {
+  const config = (env.orchestrator as unknown as { config: Record<string, unknown> }).config
+  config.plannerExtraTools = { get: () => tools }
+}
+
+test('cache-invariance: plannerExtraTools keeps system prompt byte-identical and injects tail notice once on activation and hot config change', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch', 'compress'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-activate')
+    const agent = makeFakeAgent(session, { provider: ROUTE, model: 'orchestrator' })
+    env.agents.set(session.header.id, agent)
+    const baseline = env.roleSectionText(agent)
+
+    const msg = userMsg('implement feature x')
+    const decision = await runPreStep(env, agent, [msg])
+    const notices = noticeTexts(decision.messages)
+    assert.equal(notices.length, 1, 'cold activation with extra tools injects one tail notice')
+    assert.equal(notices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): webfetch / compress.\n</orchestrator-state>')
+    assert.equal(env.roleSectionText(agent), baseline, 'notice never touches the static system prompt')
+
+    session.append([['user/message', msg, { surfaceOp: 'append' }]] as never)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(env.roleSectionText(agent), baseline)
+
+    // The step after the flush must not repeat the notice (tracking survives flushPendingUserRole).
+    const step2 = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(step2.messages).length, 0, 'no duplicate extra-tools notice after user message flush')
+
+    // Hot config change → one fresh tail notice on the next planner step, prompt still byte-identical.
+    setExtraTools(env, ['webfetch', 'compress', 'acp_status'])
+    const hot = await runPreStep(env, agent, [])
+    const hotNotices = noticeTexts(hot.messages)
+    assert.equal(hotNotices.length, 1, 'hot config change emits one update notice')
+    assert.match(hotNotices[0]!, /Extra allowed tools \(configured\): webfetch \/ compress \/ acp_status\./)
+    assert.equal(env.roleSectionText(agent), baseline)
+    const steady = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steady.messages).length, 0, 'steady step after the update stays silent')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('cache-invariance: clearing plannerExtraTools mid-session emits one clear notice and zero notices on subsequent steady steps', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-clear')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const first = await runPreStep(env, agent, [])
+    assert.match(noticeTexts(first.messages)[0] ?? '', /Extra allowed tools \(configured\): webfetch\./)
+    const steadyBefore = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steadyBefore.messages).length, 0)
+
+    setExtraTools(env, [])
+    const cleared = await runPreStep(env, agent, [])
+    const clearedNotices = noticeTexts(cleared.messages)
+    assert.equal(clearedNotices.length, 1, 'clearing emits one notice')
+    assert.equal(clearedNotices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): none (built-in allowlist only).\n</orchestrator-state>')
+    for (let i = 0; i < 2; i += 1) {
+      const steady = await runPreStep(env, agent, [])
+      assert.equal(noticeTexts(steady.messages).length, 0, `steady step ${i} after clear stays silent`)
+    }
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('cache-invariance: built-in tool names in plannerExtraTools emit no redundant extra-tools notice', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['read', 'web_fetch', 'working_directory'] })
+  try {
+    const session = await createSession(env, 's-cache-extra-builtin')
+    const agent = makeFakeAgent(session, { provider: ROUTE, model: 'orchestrator' })
+    env.agents.set(session.header.id, agent)
+    const baseline = env.roleSectionText(agent)
+
+    const msg = userMsg('implement feature x')
+    const decision = await runPreStep(env, agent, [msg])
+    assert.equal(noticeTexts(decision.messages).length, 0, 'built-in names alone emit no extra-tools notice')
+    session.append([['user/message', msg, { surfaceOp: 'append' }]] as never)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(noticeTexts((await runPreStep(env, agent, [])).messages).length, 0)
+
+    // Adding another built-in name changes nothing effective.
+    setExtraTools(env, ['read', 'web_fetch', 'working_directory', 'glob'])
+    assert.equal(noticeTexts((await runPreStep(env, agent, [])).messages).length, 0)
+
+    // A mix renders only the non-built-in name, never the built-in ones.
+    setExtraTools(env, ['read', 'webfetch'])
+    const mixed = await runPreStep(env, agent, [])
+    const mixedNotices = noticeTexts(mixed.messages)
+    assert.equal(mixedNotices.length, 1)
+    assert.equal(mixedNotices[0], '<orchestrator-state role="planner">\nExtra allowed tools (configured): webfetch.\n</orchestrator-state>')
+    assert.equal(env.roleSectionText(agent), baseline)
+  } finally {
+    await env.dispose()
+  }
+})
 
 test('cache-invariance: step 1 pre-activation and step 2 post-activation share byte-identical system prompt', async () => {
   const env = await mountRealSessionOrchestrator()
@@ -345,6 +454,154 @@ test('cache-invariance: parallel DAG handoff and TASK_RECORD updates preserve by
       task: { id: 't1', status: 'running', toolCalls: 2 },
     })
     assert.equal(env.roleSectionText(agent), sys0)
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('plannerStateNotice: extra-tools line covers first-pass and review across non-empty, cleared, and unconfigured', () => {
+  const modes = [
+    {
+      label: 'first-pass',
+      view: { plan: null, reviewRound: 0, maxReviewRounds: 2, interrupted: false, planTruncated: false },
+    },
+    {
+      label: 'review',
+      view: { plan: '# Plan\n## Steps\n1. x', reviewRound: 1, maxReviewRounds: 2, interrupted: false, planTruncated: false },
+    },
+  ]
+  for (const { label, view } of modes) {
+    const configured = plannerStateNotice({ ...view, extraTools: ['webfetch', 'compress'] })
+    assert.match(configured, /Extra allowed tools \(configured\): webfetch \/ compress\./, `${label}: configured tools listed`)
+    const cleared = plannerStateNotice({ ...view, extraTools: [], extraToolsCleared: true })
+    assert.match(cleared, /Extra allowed tools \(configured\): none \(built-in allowlist only\)\./, `${label}: cleared state noted`)
+    const unconfigured = plannerStateNotice({ ...view, extraTools: [] })
+    assert.doesNotMatch(unconfigured, /Extra allowed tools/, `${label}: never-configured stays silent`)
+  }
+})
+
+test('cache-invariance: executor handback via review/progress/tool-failures carries the extra-tools line once and steady steps repeat nothing', async () => {
+  for (const mode of ['review', 'progress', 'tool-failures'] as const) {
+    const env = await mountRealSessionOrchestrator({
+      plannerExtraTools: ['webfetch', 'compress'],
+      executorStepCap: 2,
+      toolFailThreshold: 2,
+    })
+    try {
+      const session = await createSession(env, `s-extra-handback-${mode}`)
+      const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+      env.agents.set(session.header.id, agent)
+      agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+      await new Promise(resolve => setImmediate(resolve))
+
+      const handoff = env.tools.get('orchestrator_handoff')!
+      await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Run check' }, { agent })
+      assert.equal(env.orchestrator.state(session).role, 'executor')
+      const steeredBefore = agent.steered.length
+
+      let noticeText = ''
+      if (mode === 'review') {
+        const stopHook = env.listeners.get('agent/turn-stopping')?.[0]
+        assert.ok(stopHook)
+        await stopHook({ agent, signal: new AbortController().signal })
+        assert.equal(env.orchestrator.state(session).role, 'planner')
+        assert.equal(env.orchestrator.state(session).reason, 'review')
+        const steered = noticeTexts(agent.steered.slice(steeredBefore))
+        assert.equal(steered.length, 1, 'review steer carries one notice')
+        noticeText = steered[0]!
+      } else if (mode === 'progress') {
+        for (let i = 0; i < 2; i += 1) {
+          session.append([['step/start', { turn: 1, step: i + 1 }]] as never)
+        }
+        const decision = await runPreStep(env, agent, [])
+        assert.equal(env.orchestrator.state(session).reason, 'progress')
+        const notices = noticeTexts(decision.messages)
+        assert.equal(notices.length, 1, 'progress handback carries one notice')
+        noticeText = notices[0]!
+      } else {
+        for (let i = 0; i < 2; i += 1) {
+          session.append([['tool/call', { turn: 1, step: i + 1, name: 'bash', callId: `f-${i}` }]] as never)
+          session.append([['tool/result', {
+            turn: 1,
+            step: i + 1,
+            message: { role: 'tool', source: { kind: 'tool', callId: `f-${i}`, toolName: 'bash' }, isError: true, content: [{ type: 'text', text: 'fail' }] },
+          }, { surfaceOp: 'append' }]] as never)
+        }
+        const decision = await runPreStep(env, agent, [])
+        assert.equal(env.orchestrator.state(session).reason, 'tool-failures')
+        const notices = noticeTexts(decision.messages)
+        assert.equal(notices.length, 1, 'tool-failures handback carries one notice')
+        noticeText = notices[0]!
+      }
+      assert.match(noticeText, /Extra allowed tools \(configured\): webfetch \/ compress\./, `${mode}: handback notice lists the configured extra tools`)
+      for (let i = 0; i < 2; i += 1) {
+        const steady = await runPreStep(env, agent, [])
+        assert.equal(noticeTexts(steady.messages).length, 0, `${mode}: steady step ${i} repeats nothing`)
+      }
+    } finally {
+      await env.dispose()
+    }
+  }
+})
+
+test('cache-invariance: clearing extra tools shows the built-in-allowlist-only line on the executor handback notice', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch'] })
+  try {
+    const session = await createSession(env, 's-extra-handback-clear')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const activated = await runPreStep(env, agent, [])
+    assert.match(noticeTexts(activated.messages)[0] ?? '', /Extra allowed tools \(configured\): webfetch\./)
+    const handoff = env.tools.get('orchestrator_handoff')!
+    await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Check' }, { agent })
+
+    const steeredBefore = agent.steered.length
+    setExtraTools(env, [])
+    const stopHook = env.listeners.get('agent/turn-stopping')?.[0]
+    assert.ok(stopHook)
+    await stopHook({ agent, signal: new AbortController().signal })
+    const steered = noticeTexts(agent.steered.slice(steeredBefore))
+    assert.equal(steered.length, 1, 'a cleared list emits one handback notice')
+    assert.match(steered[0]!, /Extra allowed tools \(configured\): none \(built-in allowlist only\)\./)
+
+    const steady = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steady.messages).length, 0, 'steady step after the clear notice repeats nothing')
+  } finally {
+    await env.dispose()
+  }
+})
+
+test('cache-invariance: Stop recovery restores the planner notice with extra tools and steady steps repeat nothing', async () => {
+  const env = await mountRealSessionOrchestrator({ plannerExtraTools: ['webfetch'] })
+  try {
+    const session = await createSession(env, 's-extra-stop-resume')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    await runPreStep(env, agent, [])
+    const handoff = env.tools.get('orchestrator_handoff')!
+    await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Work' }, { agent })
+    const stopHook = env.listeners.get('agent/turn-stopping')?.[0]
+    assert.ok(stopHook)
+    await stopHook({ agent, signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    assert.equal(env.orchestrator.state(session).reason, 'review')
+
+    session.append([['turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } }]] as never)
+    const decision = await runPreStep(env, agent, [userMsg('continue', 'goal')])
+    assert.equal(env.orchestrator.state(session).role, 'planner', 'Stop recovery restores the planner role')
+    const notices = noticeTexts(decision.messages)
+    assert.equal(notices.length, 1, 'Stop recovery injects one planner notice')
+    assert.match(notices[0]!, /Extra allowed tools \(configured\): webfetch\./, 'the restored notice re-announces extra tools')
+    assert.match(notices[0]!, /Resume notice:/)
+
+    const steady = await runPreStep(env, agent, [])
+    assert.equal(noticeTexts(steady.messages).length, 0, 'steady step after Stop recovery repeats nothing')
   } finally {
     await env.dispose()
   }

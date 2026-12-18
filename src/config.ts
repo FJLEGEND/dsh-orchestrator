@@ -64,6 +64,11 @@ export interface WorkspaceOverride {
   maxParallelTasks?: number
   taskTimeoutMs?: number
   parallelFailurePolicy?: ParallelFailurePolicy
+  /**
+   * This workspace's extra planner tool names. `undefined` inherits the global
+   * list; an explicit `[]` clears the global extras for this workspace.
+   */
+  plannerExtraTools?: readonly string[]
 }
 
 /**
@@ -99,6 +104,8 @@ export interface Config {
   workspaces: Volatile<Record<string, WorkspaceOverride>>
   /** Skill names (including `disable-model-invocation: true` user-only skills) preloaded for the planner when absent from the visible session surface. */
   plannerSkills: Volatile<string[]>
+  /** Extra tool names allowed for the planner beyond the built-in allowlist (no per-call argument check). */
+  plannerExtraTools: Volatile<string[]>
   /** Dock quota chip master switch; off = the chip never renders and the host never queries usage endpoints. */
   quotaEnabled: Volatile<boolean>
   /**
@@ -196,6 +203,9 @@ const WorkspaceOverrideConfig = z.object({
   maxParallelTasks: z.number(),
   taskTimeoutMs: z.number(),
   parallelFailurePolicy: z.union([z.const('continue'), z.const('fail-fast')]),
+  // Override schemastery's implicit `[]` default for `z.array`: an omitted key
+  // must stay `undefined` so sparse workspace overrides inherit the global list.
+  plannerExtraTools: z.array(z.string()).default(undefined as never),
 })
 
 export const Config = z.object({
@@ -209,6 +219,7 @@ export const Config = z.object({
   workspaceScoped: z.boolean().default(true).volatile(),
   workspaces: z.dict(WorkspaceOverrideConfig).default({}).volatile(),
   plannerSkills: z.array(z.string()).default([]).volatile(),
+  plannerExtraTools: z.array(z.string()).default([]).volatile(),
   quotaEnabled: z.boolean().default(false).volatile(),
   decisionEnabled: z.boolean().default(false).volatile(),
   decisionClassify: z.boolean().default(false).volatile(),

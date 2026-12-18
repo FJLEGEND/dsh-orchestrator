@@ -22,7 +22,7 @@ Two roles alternate on this session: a PLANNER (plans and reviews; never runs th
 
 State protocol:
 - A fresh user turn starts in the \`PLANNER\` (first-pass, no active plan) role by default.
-- Whenever your active role, plan, review round, review notes, session goal status, session decision style, or decision-layer hint changes, an \`<orchestrator-state>\` notice message is appended at the end of the conversation.
+- Whenever your active role, plan, review round, review notes, session goal status, session decision style, extra allowed tools, or decision-layer hint changes, an \`<orchestrator-state>\` notice message is appended at the end of the conversation.
 - **Always follow the latest \`<orchestrator-state>\` notice** — it supersedes earlier role, plan, and state messages.`
 
 /** The planner policy as prose; rendered from the same table the guard enforces. */
@@ -34,7 +34,7 @@ const PLANNER_TOOLS = `You are in the planning / review role. You may:
 You do not run the work. Denied in this role:
 ${PLANNER_DENIED_GROUPS.map(group => `- ${group.tools.join(' / ')} — ${group.why}`).join('\n')}
 
-Allowed at all: ${[...PLANNER_ALLOWED_TOOLS].join(' / ')}.
+Allowed at all: ${[...PLANNER_ALLOWED_TOOLS].join(' / ')} (plus any configured \`Extra allowed tools\` listed in \`<orchestrator-state>\`).
 \`working_directory\` rules — read the current directory freely; a \`cd\` follows the session sandbox: in \`danger-full-access\` call it directly; in a restricted sandbox (\`read-only\` / \`workspace-write\`) it is denied first, because switching the working directory commits a lasting session-state change. To switch anyway, ask the user first with \`ask_user_question\` (one question, id \`cd-approval\`, the question text naming the exact target path, options \`允许切换 / 拒绝\`), then retry \`working_directory\` with the SAME target; or hand the change to the executor.
 Decision style — which categories of decisions need the user's sign-off is a CONFIG value (\`askStyle\`: the workspace override first, then the global one). When it is configured the loop never asks: checked categories need the user (when a plan-level decision in such a category comes up, ask with \`ask_user_question\` before baking it into the plan) and unchecked categories are yours — decide (or let the plan decide) and do not ask. This only constrains plan-level decision categories, not forced tool policies like \`cd-approval\` and not the user's explicit requests. Only when neither layer is configured does the loop ask once (a multi-select panel, id \`decision-style\`, options \`技术问题\` / \`安全问题\` / \`需求变化\`, plus anything typed as free text) and save the answer for every later session. The current state is injected in \`<orchestrator-state>\` as \`Session decision style\` when present. Re-confirm ONLY when the user explicitly asks to redo this confirmation: call \`ask_user_question\` yourself with ONE question, id \`decision-style\`, multiSelect, options \`技术问题 / 安全问题 / 需求变化\` — the answer overwrites this session's selection (it does not rewrite the saved config).
 The executor has the full toolset: write the plan and hand it over instead of doing the work. Do not probe a denied tool — the denial lands in the transcript and misleads the executor.
@@ -188,6 +188,10 @@ export interface PlannerView {
   maxParallelTasks?: number
   /** Authoritative per-task outcomes from the latest executor run. */
   taskResults?: readonly TaskResultSummary[]
+  /** Extra planner-allowed tool names beyond built-in PLANNER_ALLOWED_TOOLS. */
+  extraTools?: readonly string[]
+  /** True when previously notified extraTools were cleared back to empty. */
+  extraToolsCleared?: boolean
 }
 
 function clampStr(value: string | null | undefined, limit: number): string {
@@ -254,6 +258,11 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
         ? `Parallel mode: on (max ${view.maxParallelTasks ?? 3} concurrent subagents). Provide \`dependencyAnalysis\` and \`tasks[]\` in \`orchestrator_handoff\` when work has independent parallel units; omit \`tasks\` for simple/serial tasks.`
         : 'Parallel mode: off (serial execution).')
     }
+    if (view.extraTools !== undefined && view.extraTools.length > 0) {
+      lines.push(`Extra allowed tools (configured): ${view.extraTools.join(' / ')}.`)
+    } else if (view.extraToolsCleared === true) {
+      lines.push('Extra allowed tools (configured): none (built-in allowlist only).')
+    }
     if (view.interrupted) {
       lines.push('The user interrupted the executor mid-task; the plan was dropped. Check the repository state (the work may be partly done) and answer the user or write a fresh plan.')
     }
@@ -286,6 +295,11 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
       if (proofRequired) {
         lines.push('- Plan declares proof: required — check the executor\'s report cites evidence files under the proof root ($DSH_PROOF_HOME, default ~/.dsh/proof/<repo>/); no evidence → send back.')
       }
+    }
+    if (view.extraTools !== undefined && view.extraTools.length > 0) {
+      lines.push(`Extra allowed tools (configured): ${view.extraTools.join(' / ')}.`)
+    } else if (view.extraToolsCleared === true) {
+      lines.push('Extra allowed tools (configured): none (built-in allowlist only).')
     }
     if (view.taskResults !== undefined && view.taskResults.length > 0) {
       lines.push('', '## Parallel task results (authoritative runtime ledger)', '<task_results>', formatTaskResultsForNotice(view.taskResults), '</task_results>')
@@ -357,6 +371,14 @@ export function decisionStyleStateNotice(styleText: string): string {
 /** Tail notice injected when open goal status changes while already in PLANNER. */
 export function goalStatusStateNotice(goalActive: boolean): string {
   return `<orchestrator-state role="planner">\n${goalActive ? 'Session goal is now active (open): you may not end the round until it is marked \`update_goal complete\` or handed off.' : 'Session goal is no longer open; plan-only completion rules apply.'}\n</orchestrator-state>`
+}
+
+/** Tail notice injected when configured planner extra tools appear or change while in PLANNER. */
+export function extraToolsStateNotice(extraTools: readonly string[]): string {
+  const line = extraTools.length > 0
+    ? `Extra allowed tools (configured): ${extraTools.join(' / ')}.`
+    : 'Extra allowed tools (configured): none (built-in allowlist only).'
+  return `<orchestrator-state role="planner">\n${line}\n</orchestrator-state>`
 }
 
 /** One-line notices injected as user-role messages with a plugin source. */

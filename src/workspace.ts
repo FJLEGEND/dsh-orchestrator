@@ -16,6 +16,7 @@
  */
 import { COMBO_PREFIX, DEFAULT_COMBO } from './config.js'
 import type { ComboConfig, Config as OrchestratorConfig, ParallelFailurePolicy, WorkspaceOverride } from './config.js'
+import { normalizePlannerExtraTools } from './policy.js'
 
 /** The three strings of a route, detached from the volatile refs. */
 export interface RouteValues {
@@ -38,6 +39,8 @@ export interface ConfigValues {
   maxParallelTasks: number
   taskTimeoutMs: number
   parallelFailurePolicy: ParallelFailurePolicy
+  /** Normalized extra planner tool names (workspace list replaces the global one). */
+  plannerExtraTools: readonly string[]
 }
 
 /** Trim trailing separators so `/a/b/` and `/a/b` address the same workspace. */
@@ -72,6 +75,7 @@ export function baseValues(config: OrchestratorConfig): ConfigValues {
     maxParallelTasks: config.maxParallelTasks.get(),
     taskTimeoutMs: config.taskTimeoutMs.get(),
     parallelFailurePolicy: config.parallelFailurePolicy.get(),
+    plannerExtraTools: normalizePlannerExtraTools(config.plannerExtraTools.get()),
   }
   return {
     ...globals,
@@ -135,6 +139,9 @@ export function applyOverride(base: ConfigValues, override: WorkspaceOverride | 
     maxParallelTasks: override.maxParallelTasks ?? base.maxParallelTasks,
     taskTimeoutMs: override.taskTimeoutMs ?? base.taskTimeoutMs,
     parallelFailurePolicy: override.parallelFailurePolicy ?? base.parallelFailurePolicy,
+    plannerExtraTools: override.plannerExtraTools !== undefined
+      ? normalizePlannerExtraTools(override.plannerExtraTools)
+      : base.plannerExtraTools,
   }
 }
 

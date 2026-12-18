@@ -46,11 +46,11 @@ import type { ConfigValues, RouteValues } from './workspace.js'
 import { ASK_RECORD, PHASE_RECORD, PLAN_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS, TASK_RECORD } from './types.js'
 import type { AskRecordPayload, PhaseTaskItem, PlanTaskSpec, Role, RoleEvent, RoleSelection, RoleUnitState, TaskRecordPayload, TaskResultSummary } from './types.js'
 import { BUILTIN_SKILLS } from './builtin-skills.js'
-import { NOTICES, decisionStyleStateNotice, executorStateNotice, goalStatusStateNotice, plannerStateNotice, staticOrchestratorPrompt } from './prompts.js'
+import { NOTICES, decisionStyleStateNotice, executorStateNotice, extraToolsStateNotice, goalStatusStateNotice, plannerStateNotice, staticOrchestratorPrompt } from './prompts.js'
 import { allTodosCompleted, hasInlineQuestions, looksDelivered } from './guards.js'
 import type {} from '@deepseek-ai/dsh-goal'
 import type { GoalActivation, GoalPhase } from '@deepseek-ai/dsh-goal'
-import { executorDenialReason, plannerDenialReason } from './policy.js'
+import { effectivePlannerExtraTools, executorDenialReason, plannerDenialReason } from './policy.js'
 import type { PlannerToolContext } from './policy.js'
 import { openPlannerPlanDir, planFileName, resultsFileName, reviewFileName, tasksFileName, writePlannerArtifact } from './planner-store.js'
 import { validatePlanTasks } from './plan-validator.js'
@@ -790,6 +790,8 @@ export default class Orchestrator extends Service {
   private readonly dirtyDecisionStyle = new WeakSet<Session>()
   /** Last `goalActive` boolean communicated to the planner via a tail notice. */
   private readonly lastNotifiedGoalActive = new WeakMap<Session, boolean>()
+  /** Canonical fingerprint (`extra.join('\0')`) of extra tools last notified to the planner. */
+  private readonly lastNotifiedExtraTools = new WeakMap<Session, string>()
   /**
    * A user Stop (`agent.cancel({kind:'user'})`) aborts the turn without ever
    * reaching `agent/turn-stopping`, so the role state stays frozen. Capture the
@@ -936,6 +938,30 @@ export default class Orchestrator extends Service {
       this.recordFailure(session, 'ask-style', error)
       return ''
     }
+  }
+
+  /**
+   * The session's effective `plannerExtraTools`: workspace override → global,
+   * already folded by `resolveValues`. Read with `DEFAULT_COMBO` like
+   * `askStyleOf` so workspace overrides still apply under named combinations.
+   */
+  private plannerExtraToolsOf(session: Session): readonly string[] {
+    try {
+      return this.values(session, DEFAULT_COMBO).plannerExtraTools
+    } catch (error: unknown) {
+      this.recordFailure(session, 'planner-extra-tools', error)
+      return []
+    }
+  }
+
+  /** Compare the current effective extra tools against what the planner was last told. */
+  private extraToolsSnapshot(session: Session): { tools: string[], fp: string, changed: boolean, cleared: boolean } {
+    const tools = effectivePlannerExtraTools(this.plannerExtraToolsOf(session))
+    const fp = tools.join('\0')
+    const prev = this.lastNotifiedExtraTools.get(session)
+    const changed = (prev !== undefined && prev !== fp) || (prev === undefined && fp !== '')
+    const cleared = prev !== undefined && prev !== '' && fp === ''
+    return { tools, fp, changed, cleared }
   }
 
   /**
@@ -1813,7 +1839,9 @@ export default class Orchestrator extends Service {
         }
         return reason
       }
-      return plannerDenialReason(exec.name, exec.arguments)
+      const extra = this.plannerExtraToolsOf(agent.session)
+      const context = extra.length > 0 ? { extraTools: new Set(extra) } : undefined
+      return plannerDenialReason(exec.name, exec.arguments, context)
     }
     ctx.on('tools/pre-execute', async (exec, next) => {
       // Telemetry: remember which tools the planner actually called this step,
@@ -2981,6 +3009,8 @@ export default class Orchestrator extends Service {
     if (styleText !== '') this.dirtyDecisionStyle.delete(session)
     const goalActive = this.goalViewOf(agent)?.phase === 'active'
     this.lastNotifiedGoalActive.set(session, goalActive)
+    const extra = this.extraToolsSnapshot(session)
+    this.lastNotifiedExtraTools.set(session, extra.fp)
     return plannerStateNotice({
       plan: nextState.plan,
       reviewRound: nextState.reviewRound,
@@ -2993,6 +3023,8 @@ export default class Orchestrator extends Service {
       ...(nextState.lastTaskResults.length > 0 ? { taskResults: nextState.lastTaskResults } : {}),
       ...(reviewHint === undefined ? {} : { reviewHint }),
       ...(styleText === '' ? {} : { decisionStyleText: styleText }),
+      extraTools: extra.tools,
+      extraToolsCleared: extra.cleared,
     }, lead)
   }
 
@@ -3042,8 +3074,9 @@ export default class Orchestrator extends Service {
       this.adapter.setRole(session, aborted.role, this.routesOf(valuesForResume))
       this.stepRole.set(session, aborted.role)
       const resumedState = this.state(session)
-      const lead = aborted.role === 'executor'
-        ? executorStateNotice(
+      let lead: string
+      if (aborted.role === 'executor') {
+        lead = executorStateNotice(
           NOTICES.resume,
           event.plan ?? aborted.plan ?? '',
           event.notes,
@@ -3057,7 +3090,10 @@ export default class Orchestrator extends Service {
             }
             : undefined,
         )
-        : plannerStateNotice({
+      } else {
+        const extra = this.extraToolsSnapshot(session)
+        this.lastNotifiedExtraTools.set(session, extra.fp)
+        lead = plannerStateNotice({
           plan: event.plan,
           reviewRound: event.reviewRound,
           maxReviewRounds: limit(valuesForResume.maxReviewRounds, 1, 20),
@@ -3066,7 +3102,10 @@ export default class Orchestrator extends Service {
           parallelEnabled: valuesForResume.parallelEnabled,
           maxParallelTasks: limit(valuesForResume.maxParallelTasks, 1, 8),
           ...(resumedState.lastTaskResults.length > 0 ? { taskResults: resumedState.lastTaskResults } : {}),
+          extraTools: extra.tools,
+          extraToolsCleared: extra.cleared,
         }, NOTICES.resume)
+      }
       return withNotice(decision, lead, 'Orchestrator → resume after Stop')
     }
     if (state.role === null) {
@@ -3083,8 +3122,14 @@ export default class Orchestrator extends Service {
         // write in the same assistant message would be judged as the executor).
         // `activate` can decline (unconfigured, same model): only claim the
         // planner when it really took.
-        if (this.state(session).role === 'planner' || this.pendingUserRole.get(session)?.role === 'planner') {
+        const activated = this.state(session).role === 'planner' || this.pendingUserRole.get(session)?.role === 'planner'
+        if (activated) {
           this.stepRole.set(session, 'planner')
+          const extra = this.extraToolsSnapshot(session)
+          if (extra.tools.length > 0) {
+            this.lastNotifiedExtraTools.set(session, extra.fp)
+            return withNotice(next, extraToolsStateNotice(extra.tools), 'Orchestrator: extra planner tools')
+          }
         }
         return next
       }
@@ -3181,15 +3226,18 @@ export default class Orchestrator extends Service {
       this.ensureVirtual(agent)
       const goalActive = this.goalViewOf(agent)?.phase === 'active'
       const isGoalTurn = messages.some(message => message.source.kind === 'goal')
+      const extra = this.extraToolsSnapshot(session)
       const needsNotice = state.role === 'executor'
         || state.plan !== null
         || isGoalTurn
         || this.dirtyDecisionStyle.has(session)
         || goalActive
+        || extra.changed
       if (!needsNotice) return decision
       const styleText = decisionStyleText(this.decisionStyle.get(session))
       if (styleText !== '') this.dirtyDecisionStyle.delete(session)
       this.lastNotifiedGoalActive.set(session, goalActive)
+      this.lastNotifiedExtraTools.set(session, extra.fp)
       return withNotice(decision, plannerStateNotice({
         plan: null,
         reviewRound: 0,
@@ -3200,6 +3248,8 @@ export default class Orchestrator extends Service {
         parallelEnabled: values.parallelEnabled,
         maxParallelTasks: limit(values.maxParallelTasks, 1, 8),
         ...(styleText === '' ? {} : { decisionStyleText: styleText }),
+        extraTools: extra.tools,
+        extraToolsCleared: extra.cleared,
       }), 'Orchestrator → PLANNER')
     }
     if (state.role === 'executor') {
@@ -3248,6 +3298,11 @@ export default class Orchestrator extends Service {
       if ((prevGoalActive !== undefined && prevGoalActive !== goalActive) || (prevGoalActive === undefined && goalActive)) {
         this.lastNotifiedGoalActive.set(session, goalActive)
         nextDecision = withNotice(nextDecision, goalStatusStateNotice(goalActive), 'Orchestrator: goal status updated')
+      }
+      const extra = this.extraToolsSnapshot(session)
+      if (extra.changed) {
+        this.lastNotifiedExtraTools.set(session, extra.fp)
+        nextDecision = withNotice(nextDecision, extraToolsStateNotice(extra.tools), 'Orchestrator: extra planner tools updated')
       }
       return nextDecision
     }
@@ -3479,6 +3534,7 @@ export default class Orchestrator extends Service {
     this.pendingAbortResume.delete(session)
     this.dirtyDecisionStyle.delete(session)
     this.lastNotifiedGoalActive.delete(session)
+    this.lastNotifiedExtraTools.delete(session)
     this.plannerTools.delete(session)
     this.telemetryPending.delete(session)
     this.pendingOff.delete(session)
