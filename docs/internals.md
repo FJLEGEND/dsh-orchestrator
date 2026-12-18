@@ -29,6 +29,14 @@ Planner and executor on the same provider + model + effort means nothing to orch
 
 Every change in the settings page is written immediately (number fields after a 400 ms debounce); there is no Save button. Invalid numbers are flagged in place and are not written. If a write is refused, the page keeps the value and offers **Retry**.
 
+## Tool catalog RPC
+
+`POST /api/dsh-orchestrator/tool-catalog` (envelope `dsh-orchestrator/tool-catalog`, payload must be `{}`) returns `{ source, reason?, tools[], sessions }` for the `plannerExtraTools` input suggestions. Each entry is `{ name, description, builtin, denied, used }`: descriptions have whitespace collapsed, control characters stripped and are truncated to 160 code points, and no other `ToolDefinition` fields are returned. The tool list is read fresh on every request from `ctx.tools.getAll()` — there is no host cache and no `tools/change` subscription; filtering and matching happen in the client.
+
+Degradation chain: `live` → a non-empty filtered list that is not PTC-shaped; `ptc-degraded` (only `run_code`, `reason: 'ptc'`) → `static`; `[]` → `static` (`reason: 'empty'`); `TOOL_REGISTRY_UNAVAILABLE` or a missing `getAll` → `static` (`reason: 'unavailable'`); any other error → `static` (`reason: 'composition'`). The static fallback is `PLANNER_ALLOWED_TOOLS` ∪ `PLANNER_DENIED_GROUPS`, imported from `src/policy.ts` so the policy tables stay the single source of truth. Degradation is still an `ok: true` reply, so the client shows a caption instead of treating it as a failure.
+
+`used` is the sum of `sessionActivity.byTool` across live agent sessions (`ctx.agents.list()`), so it means "called at least once in a currently open session" — the projection has no timestamps for tool counts, so this is not a time window. The client only tests `used >= 1` and uses the count for ordering; it never renders the number.
+
 ## Local snapshot / restore
 
 Model-related settings (routes, combos, limits, workspace overrides, `plannerSkills`, `plannerExtraTools`) are mirrored to `dsh-orchestrator.config.json` in the active profile directory (`~/.dsh/profiles/<profile>/`). If the plugin is uninstalled and reinstalled, the next start restores that snapshot **only when the config is completely unconfigured** (both routes empty and no combos) — an existing configuration is never overwritten. Behavior switches (`enabled`, `quotaEnabled`) are not snapshotted; they keep their own defaults on a fresh install.
