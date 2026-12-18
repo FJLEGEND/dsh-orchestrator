@@ -49,14 +49,22 @@ export interface ToolsCatalogReply {
   sessions: number
 }
 
+/** Per-request usage overlay: tool call counts and the number of sessions read. */
+export interface ToolCatalogUsage {
+  counts: Record<string, number>
+  sessions: number
+}
+
 /** What the route needs from the host: a lazy live list and the used overlay. */
 export interface ToolCatalogSource {
   /** May throw; the handler classifies the failure into the degradation chain. */
   listTools(): readonly { name: string; description?: string }[]
-  /** Contract: does not throw; the handler still guards the call. */
-  usedCounts(): Record<string, number>
-  /** Successfully read live sessions (diagnostic); optional. */
-  sessionCount?(): number
+  /**
+   * Contract: does not throw; the handler still guards the call. One call
+   * returns both the used counts and the session count so the host walks its
+   * live sessions once per request.
+   */
+  usage(): ToolCatalogUsage
   /** Overrides the hidden set; index.ts passes one containing RUN_TASKS. */
   hiddenNames?: ReadonlySet<string>
 }
@@ -161,23 +169,30 @@ export function toolCatalogOf(
   if (list.length === 0) {
     return { source: 'static', reason: 'empty', tools: staticCatalog(safeUsed), sessions }
   }
-  const first = list[0]
-  if (list.length === 1 && isRecord(first) && first.name === 'run_code') {
-    return { source: 'ptc-degraded', reason: 'ptc', tools: staticCatalog(safeUsed), sessions }
-  }
-  const seen = new Set<string>()
-  const entries: ToolCatalogEntry[] = []
+  // Filter invalid and hidden entries first so the PTC shape is decided on
+  // the list the user would actually see: a hidden/invalid companion cannot
+  // mask a lone `run_code`, and duplicates do not hide it either.
+  const candidates: Array<{ name: string; description?: string }> = []
   for (const item of list) {
     if (!isRecord(item)) continue
     const name = item.name
     if (typeof name !== 'string' || !PLANNER_EXTRA_TOOL_RE.test(name)) continue
     if (hidden.has(name)) continue
-    if (seen.has(name)) continue
-    seen.add(name)
-    entries.push(entryOf(name, cleanDescription(item.description), safeUsed))
+    candidates.push(item as { name: string; description?: string })
   }
-  if (entries.length === 0) {
+  if (candidates.length === 0) {
     return { source: 'static', reason: 'empty', tools: staticCatalog(safeUsed), sessions }
+  }
+  const visibleNames = new Set(candidates.map(item => item.name))
+  if (visibleNames.size === 1 && visibleNames.has('run_code')) {
+    return { source: 'ptc-degraded', reason: 'ptc', tools: staticCatalog(safeUsed), sessions }
+  }
+  const seen = new Set<string>()
+  const entries: ToolCatalogEntry[] = []
+  for (const item of candidates) {
+    if (seen.has(item.name)) continue
+    seen.add(item.name)
+    entries.push(entryOf(item.name, cleanDescription(item.description), safeUsed))
   }
   entries.sort((a, b) => compareCodePoints(a.name, b.name))
   return { source: 'live', tools: entries, sessions }
@@ -231,17 +246,16 @@ export function registerToolCatalogRpc(ctx: Context, source: ToolCatalogSource):
           failure = classifyToolFailure(error)
         }
         let used: Record<string, number> = {}
-        try {
-          const counts = source.usedCounts()
-          if (isRecord(counts)) used = counts as Record<string, number>
-        } catch {
-          used = {}
-        }
         let sessions = 0
         try {
-          sessions = typeof source.sessionCount === 'function' ? source.sessionCount() : 0
-          if (typeof sessions !== 'number' || !Number.isFinite(sessions) || sessions < 0) sessions = 0
+          const snapshot = source.usage()
+          if (isRecord(snapshot)) {
+            if (isRecord(snapshot.counts)) used = snapshot.counts as Record<string, number>
+            const count = snapshot.sessions
+            if (typeof count === 'number' && Number.isFinite(count) && count > 0) sessions = count
+          }
         } catch {
+          used = {}
           sessions = 0
         }
         const value = toolCatalogOf(list, failure, used, sessions, source.hiddenNames ?? HIDDEN_TOOL_NAMES)

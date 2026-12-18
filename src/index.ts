@@ -2334,18 +2334,8 @@ export default class Orchestrator extends Service {
       }
       try {
         registerToolCatalogRpc(connectionCtx, {
-          listTools: () => {
-            const tools = this.ctx.tools as { getAll?: () => readonly { name: string; description?: string }[] } | undefined
-            if (typeof tools?.getAll !== 'function') {
-              const error = new Error('tool registry is unavailable') as Error & { code: string }
-              error.name = 'ToolRegistryUnavailableError'
-              error.code = 'TOOL_REGISTRY_UNAVAILABLE'
-              throw error
-            }
-            return tools.getAll()
-          },
-          usedCounts: () => this.usedToolCounts(),
-          sessionCount: () => this.usedSessionCount(),
+          listTools: () => this.liveToolList(),
+          usage: () => this.toolUsageSnapshot(),
           hiddenNames: new Set([...HIDDEN_TOOL_NAMES, RUN_TASKS]),
         })
       } catch (error: unknown) {
@@ -2529,6 +2519,46 @@ export default class Orchestrator extends Service {
     return this.toolUsageSnapshot().sessions
   }
 
+  /**
+   * Live tool list for the catalog route.
+   *
+   * `ctx.tools.getAll()` without a scope reads only the global layer, while
+   * Web/Desktop profiles register their host tools (web_fetch, bash, fs, …)
+   * in preset subtrees that a scoped read (an Agent) sees through its scope
+   * chain. Read each live agent's view and merge by name; a PTC-preset agent
+   * therefore reports its lone `run_code` entry, which the route maps to
+   * `ptc-degraded`. With no live agents, fall back to the unscoped view.
+   * One failing scope never hides the tools other scopes report; only when
+   * every scoped read fails (or there are no agents and the unscoped read
+   * fails) does the failure reach the route's degradation chain.
+   */
+  private liveToolList(): readonly { name: string; description?: string }[] {
+    const tools = this.ctx.tools as { getAll?: (scope?: object) => readonly { name: string; description?: string }[] } | undefined
+    if (typeof tools?.getAll !== 'function') {
+      const error = new Error('tool registry is unavailable') as Error & { code: string }
+      error.name = 'ToolRegistryUnavailableError'
+      error.code = 'TOOL_REGISTRY_UNAVAILABLE'
+      throw error
+    }
+    const agents = this.ctx.agents.list()
+    if (agents.length === 0) return tools.getAll()
+    const byName = new Map<string, { name: string; description?: string }>()
+    let succeeded = false
+    let lastError: unknown
+    for (const agent of agents) {
+      try {
+        for (const tool of tools.getAll(agent)) {
+          if (!byName.has(tool.name)) byName.set(tool.name, tool)
+        }
+        succeeded = true
+      } catch (error: unknown) {
+        lastError = error
+      }
+    }
+    if (!succeeded) throw lastError
+    return [...byName.values()]
+  }
+
   private toolUsageSnapshot(): { counts: Record<string, number>; sessions: number } {
     const counts: Record<string, number> = {}
     if (this.handle === undefined) return { counts, sessions: 0 }
@@ -2543,7 +2573,12 @@ export default class Orchestrator extends Service {
           counts[name] = (counts[name] ?? 0) + count
         }
       } catch (error: unknown) {
-        this.ctx.logger.warn('dsh-orchestrator: reading session activity failed: %o', error)
+        // A broken projection fold fails on every refresh; warn once per
+        // session instead of flooding the log on each catalog request.
+        if (!this.activityWarned.has(agent.session)) {
+          this.activityWarned.add(agent.session)
+          this.ctx.logger.warn('dsh-orchestrator: reading session activity failed: %o', error)
+        }
       }
     }
     return { counts, sessions }
@@ -2747,6 +2782,8 @@ export default class Orchestrator extends Service {
    */
   private readonly plannerPlanDirs = new WeakMap<Session, string>()
   private readonly plannerStoreWarned = new WeakSet<Session>()
+  /** Sessions whose activity-fold failure was already reported (one warn each). */
+  private readonly activityWarned = new WeakSet<Session>()
 
   /**
    * A read-only sandbox cannot persist anything: skip the store write and warn

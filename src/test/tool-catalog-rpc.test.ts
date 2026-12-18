@@ -97,6 +97,19 @@ test('toolCatalogOf: a lone run_code entry is detected as ptc-degraded', () => {
   // run_code with a companion is a normal live list (not the PTC root shape).
   const live = toolCatalogOf([{ name: 'run_code', description: '' }, { name: 'read', description: '' }], undefined, {}, 0)
   assert.equal(live.source, 'live')
+  // The shape is decided after invalid and hidden names are filtered out.
+  const withHidden = toolCatalogOf([
+    { name: 'run_code', description: '' },
+    { name: 'orchestrator_run_tasks', description: '' },
+    { name: 'bad name', description: '' },
+  ], undefined, {}, 0)
+  assert.equal(withHidden.source, 'ptc-degraded')
+  assert.equal(withHidden.reason, 'ptc')
+  const duplicated = toolCatalogOf([
+    { name: 'run_code', description: 'a' },
+    { name: 'run_code', description: 'b' },
+  ], undefined, {}, 0)
+  assert.equal(duplicated.source, 'ptc-degraded')
 })
 
 test('toolCatalogOf: the static catalog equals PLANNER_ALLOWED_TOOLS plus PLANNER_DENIED_GROUPS (74 names, single source of truth)', () => {
@@ -197,8 +210,7 @@ const sourceOf = (overrides: Partial<ToolCatalogSource> = {}): ToolCatalogSource
     { name: 'web_fetch', description: 'Fetch the web' },
     { name: 'bash', description: 'Run a command' },
   ],
-  usedCounts: () => ({ web_fetch: 2 }),
-  sessionCount: () => 1,
+  usage: () => ({ counts: { web_fetch: 2 }, sessions: 1 }),
   ...overrides,
 })
 
@@ -290,17 +302,42 @@ test('the route answers a live envelope when listTools succeeds, degrades when i
   }
 
   const throwingUsed = registeredHandler(sourceOf({
-    usedCounts: () => { throw new Error('projection broke') },
-    sessionCount: () => { throw new Error('count broke') },
+    usage: () => { throw new Error('projection broke') },
   }))
   const usedResponse = await post(throwingUsed.handler, envelope({}))
   assert.equal(usedResponse.status, 200)
   const usedJson = await usedResponse.json() as RpcJson
-  assert.equal(usedJson.result.ok, true, 'a throwing usedCounts must not turn the catalog into an error')
+  assert.equal(usedJson.result.ok, true, 'a throwing usage must not turn the catalog into an error')
   if (usedJson.result.ok) {
     assert.equal(usedJson.result.value.source, 'live')
     assert.equal(usedJson.result.value.sessions, 0)
     assert.equal(usedJson.result.value.tools.every(tool => tool.used === 0), true)
+  }
+})
+
+test('the route degrades to unavailable when listTools returns undefined or a non-array', async () => {
+  for (const bad of [undefined, null, 'tools', { name: 'web_fetch' }, 42]) {
+    const { handler } = registeredHandler(sourceOf({ listTools: () => bad as never }))
+    const json = await (await post(handler, envelope({}))).json() as RpcJson
+    assert.equal(json.result.ok, true, 'a non-array list still answers ok:true at the RPC layer')
+    if (json.result.ok) {
+      assert.equal(json.result.value.source, 'static')
+      assert.equal(json.result.value.reason, 'unavailable')
+      assert.equal(json.result.value.tools.length, 74)
+    }
+  }
+})
+
+test('the route walks the host usage source exactly once per request', async () => {
+  let usageCalls = 0
+  const { handler } = registeredHandler(sourceOf({
+    usage: () => { usageCalls += 1; return { counts: { web_fetch: 3 }, sessions: 2 } },
+  }))
+  const json = await (await post(handler, envelope({}))).json() as RpcJson
+  assert.equal(usageCalls, 1)
+  if (json.result.ok) {
+    assert.equal(json.result.value.sessions, 2)
+    assert.equal(json.result.value.tools.find(tool => tool.name === 'web_fetch')?.used, 3)
   }
 })
 

@@ -34,6 +34,9 @@ async function mountOrchestrator(options: {
   }) as typeof ctx.on
 
   const tools = new Map<string, { execute: (args: unknown, exec: unknown) => Promise<unknown> }>()
+  /** Per-scope tool views (keyed by Agent): models preset-scoped tools a scoped read sees and the unscoped view does not. */
+  const scopeTools = new Map<object, Array<{ name?: string, description?: string, execute: (args: unknown, exec: unknown) => Promise<unknown> }> | Error>()
+  const toolsGetAllScopes: unknown[] = []
   let toolsGetAllCalls = 0
   const guards: Array<(exec: unknown) => unknown> = []
   const commands = new Map<string, (inv: { agent: unknown, rawInput: string, signal?: AbortSignal }) => Promise<unknown>>()
@@ -62,8 +65,14 @@ async function mountOrchestrator(options: {
       return () => {}
     },
     guard: (fn: (exec: unknown) => unknown) => { guards.push(fn) },
-    getAll: () => {
+    getAll: (scope?: object) => {
       toolsGetAllCalls += 1
+      toolsGetAllScopes.push(scope)
+      if (scope !== undefined && scopeTools.has(scope)) {
+        const view = scopeTools.get(scope)!
+        if (view instanceof Error) throw view
+        return view
+      }
       return [...tools.values()]
     },
   } as never)
@@ -113,12 +122,14 @@ async function mountOrchestrator(options: {
     fiber,
     listeners,
     tools,
+    scopeTools,
     guards,
     commands,
     warnings,
     streamCalls,
     agents,
     toolsGetAllCalls: () => toolsGetAllCalls,
+    toolsGetAllScopes: () => toolsGetAllScopes,
     setState: (next: typeof activeState) => { activeState = next },
   }
 }
@@ -2897,8 +2908,100 @@ test('the tool-catalog source reads ctx.tools.getAll lazily: zero calls during i
     assert.equal(env.toolsGetAllCalls(), 1, 'one getAll per request')
     assert.equal(first.result.value?.source, 'live')
     assert.equal(first.result.value?.tools.some(tool => tool.name === 'orchestrator_handoff'), true)
+    assert.equal(env.tools.has('orchestrator_run_tasks'), true, 'the executor-only tool is registered')
+    assert.equal(first.result.value?.tools.some(tool => tool.name === 'orchestrator_run_tasks'), false, 'index hiddenNames hides orchestrator_run_tasks')
     await post()
     assert.equal(env.toolsGetAllCalls(), 2, 'no cache between requests')
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+/** Capture the registered tool-catalog handler on a minimal connection stub. */
+function captureToolCatalogConnection(): {
+  connection: { fetch: { register: (route: { path: string, fetch: (request: Request) => Promise<Response> }) => void } }
+  post: () => Promise<{ result: { ok: boolean, value?: { source: string, reason?: string, tools: Array<{ name: string, used: number }>, sessions: number } } }>
+} {
+  let handler: ((request: Request) => Promise<Response>) | undefined
+  const connection = {
+    fetch: {
+      register: (route: { path: string, fetch: (request: Request) => Promise<Response> }) => { handler = route.fetch },
+    },
+  }
+  return {
+    connection,
+    post: async () => (await handler!(new Request('http://x/api/dsh-orchestrator/tool-catalog', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'client-request', rpcId: 'r1', method: 'dsh-orchestrator/tool-catalog', payload: {} }),
+      headers: { 'content-type': 'application/json' },
+    }))).json(),
+  }
+}
+
+test('the tool-catalog source reads tools per live agent so preset-scoped tools are listed', async () => {
+  const { connection, post } = captureToolCatalogConnection()
+  const env = await mountOrchestrator({ connection })
+  try {
+    const agent = { session: { header: { id: 'scope-agent' } } }
+    env.agents.set('scope-agent', agent)
+    const scopedTool = { name: 'web_fetch', description: 'Fetch a web page', execute: async () => null }
+    // Unscoped (global) view lacks web_fetch; the agent's scope chain carries it.
+    assert.equal(env.tools.has('web_fetch'), false)
+    env.scopeTools.set(agent, [...env.tools.values(), scopedTool])
+    const res = await post()
+    assert.equal(res.result.ok, true)
+    assert.equal(res.result.value?.source, 'live')
+    const names = res.result.value?.tools.map(tool => tool.name) ?? []
+    assert.equal(names.includes('web_fetch'), true, 'a preset-scoped tool is in the catalog response')
+    assert.equal(names.includes('orchestrator_handoff'), true, 'global tools are still merged in')
+    assert.equal(names.includes('orchestrator_run_tasks'), false, 'hiddenNames still hides orchestrator_run_tasks')
+    assert.equal(env.toolsGetAllScopes().includes(agent), true, 'getAll was called with the agent scope')
+    assert.equal(env.toolsGetAllScopes().includes(undefined), false, 'no unscoped read while agents are live')
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('the tool-catalog source turns a scoped PTC view ([run_code]) into ptc-degraded', async () => {
+  const { connection, post } = captureToolCatalogConnection()
+  const env = await mountOrchestrator({ connection })
+  try {
+    const agent = { session: { header: { id: 'ptc-agent' } } }
+    env.agents.set('ptc-agent', agent)
+    env.scopeTools.set(agent, [{ name: 'run_code', description: 'PTC entry', execute: async () => null }])
+    const res = await post()
+    assert.equal(res.result.ok, true)
+    assert.equal(res.result.value?.source, 'ptc-degraded')
+    assert.equal(res.result.value?.reason, 'ptc')
+    assert.equal(res.result.value?.tools.length, 74)
+  } finally {
+    await env.fiber.dispose()
+  }
+})
+
+test('a failing agent scope does not hide tools another scope reports', async () => {
+  const { connection, post } = captureToolCatalogConnection()
+  const env = await mountOrchestrator({ connection })
+  try {
+    const bad = { session: { header: { id: 'bad-agent' } } }
+    const good = { session: { header: { id: 'good-agent' } } }
+    env.agents.set('bad-agent', bad)
+    env.agents.set('good-agent', good)
+    env.scopeTools.set(bad, new Error('composition cycle in bad scope'))
+    env.scopeTools.set(good, [
+      ...env.tools.values(),
+      { name: 'web_fetch', description: 'Fetch a web page', execute: async () => null },
+    ])
+    const res = await post()
+    assert.equal(res.result.ok, true)
+    assert.equal(res.result.value?.source, 'live')
+    assert.equal(res.result.value?.tools.some(tool => tool.name === 'web_fetch'), true, 'the working scope still contributes')
+    // Every scope failing surfaces the failure to the degradation chain.
+    env.scopeTools.set(good, new Error('scope root unloaded'))
+    const failed = await post()
+    assert.equal(failed.result.ok, true)
+    assert.equal(failed.result.value?.source, 'static')
+    assert.equal(failed.result.value?.reason, 'composition')
   } finally {
     await env.fiber.dispose()
   }
