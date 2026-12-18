@@ -145,6 +145,15 @@ window.__ModuleLoader__.load({
         askStyleScope: '需求变化',
         askStyleCustomLabel: '自定义类别',
         askStyleCustomPlaceholder: '例如：发布节奏、数据迁移',
+        plannerExtraToolsTitle: 'Planner 额外允许的工具',
+        plannerExtraToolsHint: '在内置只读白名单之外，额外放行给 planner 调用的工具名（逗号、空格或换行分隔，大小写敏感）。仅建议添加只读或上下文管理工具（如 webfetch、compress、decompress、search_context、acp_status）；安全责任由配置者承担，请勿随意添加执行命令或写文件类工具。',
+        plannerExtraToolsLabel: '额外工具名列表',
+        plannerExtraToolsPlaceholder: '例如：webfetch, compress, decompress, search_context, acp_status',
+        plannerExtraToolsInherited: '当前继承全局配置（修改后仅覆盖此工作区；留空可显式清空此工作区的额外工具）。',
+        plannerExtraToolsOverridden: '当前工作区已覆盖全局配置。',
+        plannerExtraToolsReset: '恢复继承全局',
+        plannerExtraToolsWarnDangerous: '注意：{tools} 属于高风险执行/写入/调度类工具，放行后 planner 可绕过规划/执行角色边界，请确认这是你的预期。',
+        errExtraToolName: '工具名 "{name}" 格式无效（仅允许字母/数字开头，包含字母、数字、_ . : / -，长度 1–128）。',
         autosaveInvalid: '有字段无效，未写入。',
         retry: '重试',
         refused: 'Host 拒绝了这次写入（配置可能已在别处修改），请重试。',
@@ -423,6 +432,15 @@ window.__ModuleLoader__.load({
         askStyleScope: 'Scope changes',
         askStyleCustomLabel: 'Custom categories',
         askStyleCustomPlaceholder: 'e.g. release cadence, data migration',
+        plannerExtraToolsTitle: 'Extra planner-allowed tools',
+        plannerExtraToolsHint: 'Additional tool names allowed for the planner beyond the built-in allowlist (comma-, space-, or newline-separated, case-sensitive). Intended for read-only or context-management tools (e.g. webfetch, compress, decompress, search_context, acp_status). Security is your responsibility — avoid shell, file-write, or agent-dispatch tools.',
+        plannerExtraToolsLabel: 'Extra tool names',
+        plannerExtraToolsPlaceholder: 'e.g. webfetch, compress, decompress, search_context, acp_status',
+        plannerExtraToolsInherited: 'Inheriting the global list (editing overrides this workspace only; clearing to empty explicitly disables global extras here).',
+        plannerExtraToolsOverridden: 'Overridden for this workspace.',
+        plannerExtraToolsReset: 'Inherit global',
+        plannerExtraToolsWarnDangerous: 'Warning: {tools} are high-risk execution, write, or dispatch tools. Allowing them lets the planner bypass the planner/executor boundary.',
+        errExtraToolName: 'Invalid tool name "{name}" (must start with a letter or digit and use only letters, digits, _, ., :, /, -; 1–128 chars).',
         autosaveInvalid: 'Some fields are invalid; not saved.',
         retry: 'Retry',
         refused: 'The Host refused the write (the configuration may have changed elsewhere). Retry.',
@@ -767,6 +785,7 @@ window.__ModuleLoader__.load({
         // the saved answer. Never defaulted to a value: an empty draft must
         // still write back "not configured".
         askStyle: typeof values?.askStyle === 'string' ? values.askStyle : '',
+        plannerExtraTools: extraToolsOf(values),
       }
     }
 
@@ -829,6 +848,14 @@ window.__ModuleLoader__.load({
       if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
         errors.push(`${t('decisionThresholdLabel')}: ${t('errThreshold')}`)
       }
+      const extraTools = Array.isArray(values.plannerExtraTools) ? values.plannerExtraTools : []
+      for (const tool of extraTools) {
+        const name = typeof tool === 'string' ? tool.trim() : String(tool)
+        if (typeof tool !== 'string' || !EXTRA_TOOL_NAME_RE.test(name)) {
+          errors.push(`${t('plannerExtraToolsLabel')}: ${t('errExtraToolName', { name })}`)
+          break
+        }
+      }
       return errors
     }
 
@@ -841,6 +868,9 @@ window.__ModuleLoader__.load({
         }
         if (error.startsWith(`${t('decisionThresholdLabel')}:`)) {
           out.decisionReviewThreshold = error.split(': ').slice(1).join(': ')
+        }
+        if (error.startsWith(`${t('plannerExtraToolsLabel')}:`)) {
+          out.plannerExtraTools = error.split(': ').slice(1).join(': ')
         }
         // Route errors: `planner: msg`, `combos.glm: executor: msg`; a
         // planner/executor collision (`combos.glm: msg`) lands on the executor.
@@ -894,6 +924,7 @@ window.__ModuleLoader__.load({
       // A free string, not an enum: '' is a meaningful value ("not configured",
       // so the loop asks once) and must be written back like any other.
       put(['askStyle'], next.askStyle, accepted.askStyle)
+      put(['plannerExtraTools'], next.plannerExtraTools, accepted.plannerExtraTools)
       return ops
     }
 
@@ -932,6 +963,47 @@ window.__ModuleLoader__.load({
       return parts.length === 0 ? 'none' : parts.join('、')
     }
 
+    // --- plannerExtraTools (extra planner allowlist) -----------------------
+    // Case-sensitive tool names matching the server-side validation regex.
+    const EXTRA_TOOL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/
+    const EXTRA_TOOL_SPLIT = /[\s,，、;；\n]+/
+    const DANGEROUS_PLANNER_TOOLS = new Set([
+      'bash', 'pwsh', 'terminal_open', 'terminal_send', 'codemode', 'run_code', 'ralph',
+      'write', 'edit', 'apply_patch', 'str_replace_editor',
+      'subagent', 'subagent_fork', 'use_agent', 'ask_agent', 'send_message',
+      'plugin_manager', 'mcp_call',
+    ])
+
+    /** Split free-form tool-name text, trim, drop empties, and dedupe in order (case preserved). */
+    function parseExtraToolsText(text) {
+      if (typeof text !== 'string' || text === '') return []
+      const seen = new Set()
+      const out = []
+      for (const raw of text.split(EXTRA_TOOL_SPLIT)) {
+        const trimmed = raw.trim()
+        if (trimmed === '' || seen.has(trimmed)) continue
+        seen.add(trimmed)
+        out.push(trimmed)
+      }
+      return out
+    }
+
+    /** Read a draft's plannerExtraTools, keeping trimmed, non-empty, unique strings in order. */
+    function extraToolsOf(values) {
+      const raw = values !== null && typeof values === 'object' ? values.plannerExtraTools : undefined
+      if (!Array.isArray(raw)) return []
+      const seen = new Set()
+      const out = []
+      for (const item of raw) {
+        if (typeof item !== 'string') continue
+        const trimmed = item.trim()
+        if (trimmed === '' || seen.has(trimmed)) continue
+        seen.add(trimmed)
+        out.push(trimmed)
+      }
+      return out
+    }
+
     /** Every leaf a draft carries, in the order the form lays them out. */
     const LEAF_PATHS = [
       ['enabled'],
@@ -949,6 +1021,7 @@ window.__ModuleLoader__.load({
       ['taskTimeoutMs'],
       ['parallelFailurePolicy'],
       ['askStyle'],
+      ['plannerExtraTools'],
     ]
 
     /** One leaf of a (possibly partial) nested object. */
@@ -1004,6 +1077,9 @@ window.__ModuleLoader__.load({
         // Mirrors the host's resolution: an empty override inherits the global
         // value, so the workspace layer can only ADD an answer, never clear it.
         askStyle: typeof source.askStyle === 'string' && source.askStyle !== '' ? source.askStyle : base.askStyle,
+        plannerExtraTools: Array.isArray(source.plannerExtraTools)
+          ? extraToolsOf(source)
+          : base.plannerExtraTools,
         ...decision,
       }
     }
@@ -1671,6 +1747,10 @@ window.__ModuleLoader__.load({
       // while the encoded value is still 'none' (empty selection). Without
       // this, selecting custom mode would immediately hide its own checkboxes.
       const [askMode, setAskMode] = useState('auto')
+      // Raw text for the plannerExtraTools input: while non-null it holds the
+      // user's exact keystrokes (so a trailing comma isn't swallowed by the
+      // controlled round-trip); blur / scope change resets it to null.
+      const [extraToolsText, setExtraToolsText] = useState(null)
       // The last successfully written values (keyed by effective scope), the
       // pending write, and a change parked behind an in-flight write.
       const baseRef = useRef(null)
@@ -1882,6 +1962,7 @@ window.__ModuleLoader__.load({
         setNotice(null)
         setComboTab('orchestrator')
         setAskMode('auto')
+        setExtraToolsText(null)
         setScope(next)
         writeScopeChoice(next)
       }
@@ -2461,6 +2542,68 @@ window.__ModuleLoader__.load({
             return h('div', {}, modeRow, mode === 'custom'
               ? h('div', { style: S.grid }, ...fixedRows, customRow)
               : null)
+          })(),
+        ),
+        h('section', { style: S.section, 'data-role': 'planner-extra-tools' },
+          h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('plannerExtraToolsTitle'))),
+          h('p', { style: S.hint }, t('plannerExtraToolsHint')),
+          (() => {
+            const tools = extraToolsOf(values)
+            const fieldError = fieldErrors.plannerExtraTools ?? null
+            const risky = tools.filter(name => DANGEROUS_PLANNER_TOOLS.has(name))
+            // The merged draft carries the global list even when the workspace
+            // inherits it, so read the RAW override to tell the two apart.
+            const hasOverride = scopedPath !== null && Object.hasOwn(previousOverride, 'plannerExtraTools')
+            const onTextChange = (raw) => {
+              setExtraToolsText(raw)
+              change(current => ({
+                ...current,
+                plannerExtraTools: parseExtraToolsText(raw),
+              }), { debounce: true })
+            }
+            const resetToGlobal = () => {
+              setExtraToolsText(null)
+              change(current => ({ ...current, plannerExtraTools: globalDraft.plannerExtraTools }))
+            }
+            return h('div', { style: S.field, 'data-field-row': 'plannerExtraTools' },
+              h('label', { style: S.label }, t('plannerExtraToolsLabel')),
+              h('input', {
+                style: S.control,
+                type: 'text',
+                value: extraToolsText !== null ? extraToolsText : tools.join(', '),
+                disabled,
+                placeholder: t('plannerExtraToolsPlaceholder'),
+                'aria-label': t('plannerExtraToolsLabel'),
+                'data-field': 'plannerExtraTools',
+                onChange: event => { onTextChange(event.target.value) },
+                onBlur: () => { if (fieldErrors.plannerExtraTools === undefined) setExtraToolsText(null) },
+              }),
+              fieldError !== null
+                ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
+                : null,
+              scopedPath !== null
+                ? h('div', { style: S.scopeGroup },
+                  h('span', { style: S.hint }, t(hasOverride ? 'plannerExtraToolsOverridden' : 'plannerExtraToolsInherited')),
+                  hasOverride
+                    ? h('button', {
+                      type: 'button',
+                      style: S.button,
+                      disabled,
+                      'data-action': 'plannerExtraToolsReset',
+                      onClick: () => { resetToGlobal() },
+                    }, t('plannerExtraToolsReset'))
+                    : null,
+                )
+                : null,
+              tools.length > 0 && fieldError === null
+                ? h('div', { style: S.scopeGroup, 'data-role': 'planner-extra-tools-chips' },
+                  ...tools.map(name => h('span', { key: name, style: S.chipIdle, 'data-chip': name }, name)))
+                : null,
+              risky.length > 0
+                ? h('p', { style: S.warn, 'data-role': 'planner-extra-tools-warn' },
+                  t('plannerExtraToolsWarnDangerous', { tools: risky.join(', ') }))
+                : null,
+            )
           })(),
         ),
       )
@@ -5025,6 +5168,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
         effortIds, modelOf, displayNameOf, modelLabelOf, createCatalog, scopedOf, overridesOf, applied, workspaceOps, leafAt, LEAF_PATHS, GLOBAL_SCOPE,
         ASK_STYLE_FIXED, askStyleParts, encodeAskStyle,
+        EXTRA_TOOL_NAME_RE, EXTRA_TOOL_SPLIT, DANGEROUS_PLANNER_TOOLS, extraToolsOf, parseExtraToolsText,
         selectionProviderOf, catalogStoreOf: () => catalogStore,
         OrchestratorToggle, toggleTargetOf, comboOptionsOf, COMBO_NAME_RE, FormBody, RoleSection,
         DECISION_BACKENDS, DECISION_KEYS, isNewerVersion, upgradeChipOf, UPGRADE_RPC_METHOD,
