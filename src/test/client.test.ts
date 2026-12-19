@@ -1696,6 +1696,97 @@ describe('named combination editing in the config page and model-menu select', (
         assert.equal(noticeEl!.props.role, 'alert', 'the notice announces through role=alert (03 §6.6)')
         assert.ok(textsOf(noticeEl).includes('refused'), 'the refusal copy owns the failure, not the ask')
         assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+        // The host still holds the combo, so the optimistic row must roll back
+        // into the draft (09-delete-failure-decision §3) with its entry.
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the refused combo row renders again')
+        assert.ok(byProp(refused, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+      })
+
+      it('delete combo: a refused write restores the row and Retry re-sends the same unset without a revision', async () => {
+        const calls: { ops: unknown[], revision: unknown }[] = []
+        let answer = false
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async (ops: unknown[], revision?: unknown) => {
+          calls.push({ ops, revision })
+          return answer
+        })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the refused row renders again')
+        assert.ok(byProp(refused, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+        assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice keeps its Retry')
+        answer = true
+        ;((byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'))!['onClick'] as () => void)()
+        await flush()
+        assert.equal(calls.length, 2, 'Retry re-sends the deletion exactly once')
+        assert.deepEqual(calls[0]!.ops, [{ op: 'unset', path: ['combos', 'glm'] }], 'the first write unsets exactly the combo')
+        assert.deepEqual(calls[1]!.ops, calls[0]!.ops, 'Retry carries the same unset')
+        assert.equal(calls[1]!.revision, undefined, 'Retry must not re-send a stale revision')
+        const settled = render()
+        assert.equal(byProp(settled, 'data-combo').find(p => p['data-combo'] === 'glm'), undefined, 'a successful Retry removes the row again')
+        assert.equal(byProp(settled, 'data-action').find(p => p['data-action'] === 'retry'), undefined, 'the notice bar clears after the successful Retry')
+      })
+
+      it('delete combo: a thrown write restores the row too and reports through the failed notice', async () => {
+        const { render, byProp, byType } = renderPage({ combos: comboValue }, tZh, async () => { throw new Error('boom') })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const failed = render()
+        assert.equal(
+          byProp(failed, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses on a thrown write too',
+        )
+        assert.ok(byProp(failed, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the thrown-write row renders again')
+        assert.ok(byProp(failed, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+        const noticeEls: FakeElement[] = []
+        const walkNotice = (node: unknown): void => {
+          if (node === null || node === undefined || typeof node !== 'object') return
+          if (Array.isArray(node)) { node.forEach(walkNotice); return }
+          const el = node as FakeElement
+          if (el.props?.['data-role'] === 'notice') noticeEls.push(el)
+          if (Array.isArray(el.children)) el.children.forEach(walkNotice)
+        }
+        walkNotice(failed)
+        const noticeEl = noticeEls[0]
+        assert.ok(noticeEl, 'the notice bar renders for a thrown write')
+        assert.ok(textsOf(noticeEl).some(text => text.includes('boom')), 'the failure copy names the error')
+        assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+      })
+
+      it('delete combo: after a failed deletion the next unrelated edit never carries the unset', async () => {
+        const calls: unknown[][] = []
+        // Only the deletion is refused; the unrelated edit goes through, so the
+        // notice `change()` cleared stays gone instead of being re-raised.
+        const { render, byProp } = renderPage({ combos: comboValue, enabled: true }, t, async (ops: unknown[]) => { calls.push(ops); return calls.length > 1 })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the row is restored before the next edit')
+        assert.equal(calls.length, 1, 'only the deletion was sent so far')
+        // Edit an unrelated field on top of the restored draft.
+        const checkbox = byProp(refused, 'data-field').find(p => p['data-field'] === 'enabled')
+        assert.ok(checkbox, 'the enabled field renders')
+        ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+        await flush()
+        assert.equal(calls.length, 2, 'the unrelated edit writes exactly once')
+        assert.deepEqual(calls[1], [{ op: 'set', path: ['enabled'], value: false }], 'the deletion unset never rides along with an unrelated edit')
+        const afterEdit = render()
+        assert.ok(byProp(afterEdit, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination survives the unrelated edit')
+        assert.ok(byProp(afterEdit, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'its entry survives too')
+        assert.equal(byProp(afterEdit, 'data-action').find(p => p['data-action'] === 'retry'), undefined, 'a new edit clears the notice bar')
       })
 
       it('move focus into the ask on expand and back to the entry on cancel', () => {

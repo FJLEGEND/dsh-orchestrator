@@ -2394,6 +2394,30 @@ window.__ModuleLoader__.load({
       const saving = pendingRef.current !== null
       const disabled = !writable
 
+      // Targeted rollback for a failed combo deletion (09-delete-failure-decision
+      // §3): the host still holds the combo (refusal keeps the accepted doc;
+      // a thrown write never applied), so the optimistic draft must show the
+      // row again. Merge only the deleted combo from `base` back into the
+      // current draft — never `setDraft(null)`, which would drop every other
+      // field's concurrent edits. `pendingRef.values` stays deletion-shaped so
+      // Retry still re-sends exactly the same unset.
+      const restoreFailedComboDelete = (draftValue, baseValues, ops) => {
+        const deleted = ops.find(op =>
+          op !== null && typeof op === 'object'
+          && op.op === 'unset' && Array.isArray(op.path)
+          && op.path.length === 2 && op.path[0] === 'combos')
+        if (deleted === undefined || draftValue === null) return draftValue
+        const name = deleted.path[1]
+        const draftCombos = draftValue.values.combos
+        const baseCombos = baseValues.combos
+        if (baseCombos === undefined || !Object.hasOwn(baseCombos, name)) return draftValue
+        if (draftCombos !== undefined && Object.hasOwn(draftCombos, name)) return draftValue
+        return {
+          ...draftValue,
+          values: { ...draftValue.values, combos: { ...draftCombos, [name]: baseCombos[name] } },
+        }
+      }
+
       // One write of `next`; called by every autosave. `revision` is left to
       // the Host's fence chain (`expectedRevision ?? pendingRevision ??
       // snapshot.revision`) so a Retry after a conflict never re-sends a stale
@@ -2451,12 +2475,16 @@ window.__ModuleLoader__.load({
             // Retry re-commits them; the revision is resolved by the Host.
             if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
             if (field !== null) setFieldFeedbackKind(field, null)
+            // A refused combo deletion un-hides the row again (batched with
+            // the notice, so the settle effect refocuses the restored entry).
+            if (field === 'combos') setDraft(prev => restoreFailedComboDelete(prev, base, ops))
             pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
             setNotice({ text: t('refused') })
           }
         } catch (error) {
           if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
           if (field !== null) setFieldFeedbackKind(field, null)
+          if (field === 'combos') setDraft(prev => restoreFailedComboDelete(prev, base, ops))
           pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
           setNotice({ text: t('failed', { error: String(error && error.message ? error.message : error) }) })
         } finally {
