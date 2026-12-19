@@ -1791,13 +1791,18 @@ window.__ModuleLoader__.load({
         opacity: 0.7,
         whiteSpace: 'nowrap',
       },
+      // `fontFamily` longhand, NOT the `font` shorthand: the selected tab
+      // merges `S.scopeActive` (fontWeight 600) over this object, and a
+      // shorthand here reset the weight to 400 (10-host-render-verification
+      // defect 5). Font inheritance itself stays covered by the PANEL_CSS
+      // `:where(button,input,select,textarea){font:inherit}` reset.
       button: {
         padding: '5px 12px',
         borderRadius: '6px',
         border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         background: 'transparent',
         color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
-        font: 'inherit',
+        fontFamily: 'inherit',
         fontSize: '12px',
         cursor: 'pointer',
       },
@@ -1907,17 +1912,27 @@ window.__ModuleLoader__.load({
      * lives entirely in the `dsh-orc-cfg__row` classes so the container
      * queries can reflow it (2 columns < 680px, 1 column < 480px); colors may
      * stay inline on the cells.
+     *
+     * The extra `dsh-orc-cfg__cell` wrapper is the row's own inline-size
+     * container: when the Field lands inside an `S.grid` cell (routing,
+     * decision backend, loop limits, …) the row measures its cell, not the
+     * whole body, and the `dsh-orc-cfg__cell` container query stacks it
+     * vertically instead of crushing the three-column grid into ~170px
+     * (10-host-render-verification defect 1). A row cannot query itself, so
+     * the wrapper is what makes the stacking measurable.
      */
     function Field({ label, hint, children, field, feedback = null }) {
-      return h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': field },
-        h('div', { className: 'dsh-orc-cfg__info' },
-          h('label', { className: 'dsh-orc-cfg__label', style: S.label }, label),
-          hint ? h('p', { className: 'dsh-orc-cfg__hint', style: S.hint }, hint) : null,
+      return h('div', { className: 'dsh-orc-cfg__cell' },
+        h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': field },
+          h('div', { className: 'dsh-orc-cfg__info' },
+            h('label', { className: 'dsh-orc-cfg__label', style: S.label }, label),
+            hint ? h('p', { className: 'dsh-orc-cfg__hint', style: S.hint }, hint) : null,
+          ),
+          h('div', { className: 'dsh-orc-cfg__control' },
+            children,
+          ),
+          feedback,
         ),
-        h('div', { className: 'dsh-orc-cfg__control' },
-          children,
-        ),
-        feedback,
       )
     }
 
@@ -3380,6 +3395,12 @@ window.__ModuleLoader__.load({
               'data-catalog-state': catalogState,
             }
             if (catalogReply && typeof catalogReply.reason === 'string') catalogProps['data-catalog-reason'] = catalogReply.reason
+            // Persistent, copy-free state marker (10-host-render-verification
+            // defect 6): an empty span carrying the live/static/ptc-degraded/
+            // loading/failed/idle state so tests and verification can query it
+            // without opening the suggest dropdown (whose caption node only
+            // exists while focused). No text, so no copy changes.
+            const catalogStateMarker = h('span', { ...catalogProps, 'data-role': 'tool-catalog-state' })
             const catalogNode = suggestOpen && catalogState !== 'idle'
               ? h('div', catalogProps, catalogStatusKey !== null ? h('p', { style: S.hint }, t(catalogStatusKey)) : null)
               : null
@@ -3508,6 +3529,7 @@ window.__ModuleLoader__.load({
                   }
                 },
               }),
+              catalogStateMarker,
               catalogNode,
               suggestNode,
               fieldError !== null
@@ -5496,6 +5518,20 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
 }
 @container dsh-orc-cfg (width < 480px){
   .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)}
+}
+/* ---- field rows inside S.grid cells (10-host-render-verification defect 1):
+   the Field wrapper .dsh-orc-cfg__cell is the row's own inline-size
+   container, so a nested row measures its cell instead of the whole body and
+   stacks below 560px -- label + hint on top, control full-width, inline
+   feedback below. Every existing cell is at most ~515px wide (S.grid is
+   repeat(auto-fit,minmax(170px,1fr)) inside a max-1040px body), so cell rows
+   always stack and the three-column layout stays reserved for full-width
+   rows. Declared after the body rules so the stack wins the cascade when the
+   <680px/<480px body queries match the same row. Container queries only, no
+   viewport media queries. ---- */
+.dsh-orc-cfg__cell{container-type:inline-size;container-name:dsh-orc-cell;min-width:0}
+@container dsh-orc-cell (width < 560px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr);gap:6px 0}
 }
 /* reduced motion: scoped to the panel so host-owned DOM is untouched */
 @media (prefers-reduced-motion: reduce){

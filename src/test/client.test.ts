@@ -5352,6 +5352,23 @@ describe('settings autosave', () => {
     assert.match(textsOf(failed).join(''), /toolsCatalogFailed/)
   })
 
+  it('FormBody always carries a persistent copy-free tool-catalog-state marker in every catalog state', async () => {
+    const markerStateOf = async (result: unknown) => {
+      const mounted = mountToolCatalog(result)
+      let page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      const marker = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'tool-catalog-state')
+      assert.ok(marker, 'the persistent state marker renders without focusing the input')
+      assert.equal(textsOf(marker).join(''), '', 'the marker is copy-free')
+      return marker!.props['data-catalog-state']
+    }
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } }), 'live')
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'static', reason: 'empty', tools: catalogTools, sessions: 0 } }), 'static')
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'ptc-degraded', reason: 'ptc', tools: catalogTools, sessions: 0 } }), 'ptc-degraded')
+    assert.equal(await markerStateOf(new Error('tool-catalog route missing')), 'failed')
+  })
+
   it('FormBody keeps accepting free text when the catalog RPC fails or returns unknown names (no strong validation)', async () => {
     const failed = mountToolCatalog(new Error('tool-catalog route missing'))
     let page = failed.render()
@@ -6532,6 +6549,46 @@ describe('panel stylesheet and the two layout paths', () => {
     // Feedback spans mount on first edit (fbSpan returns null until then), so
     // the cell shape is asserted on the stylesheet, not the idle tree.
     assert.match(PANEL_CSS, /\.dsh-orc-cfg__feedback\{[^}]*min-height:20px/)
+  })
+
+  it('grid-cell fields stack: Field wraps its row in a dsh-orc-cfg__cell container and the cell query collapses nested rows', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const rows = propsOf(el, 'dsh-orc-cfg__row')
+    assert.ok(rows.length >= 8)
+    // Every Field row sits inside its own inline-size measurement container,
+    // so a row inside an S.grid cell measures the cell, not the whole body.
+    // The two hand-built full-width rows (askStyle mode, plannerExtraTools)
+    // are never grid cells and stay unwrapped on purpose.
+    const cells = propsOf(el, 'dsh-orc-cfg__cell')
+    assert.ok(cells.length >= rows.length - 2, 'every Field row is wrapped in a dsh-orc-cfg__cell container')
+    // PANEL_CSS: the cell is a named container; nested rows stack below 560px
+    // (label + hint on top, full-width control, feedback below) instead of
+    // crushing the three-column grid into ~170px cells.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__cell\{container-type:inline-size;container-name:dsh-orc-cell;min-width:0\}/)
+    const cellAt = PANEL_CSS.indexOf('@container dsh-orc-cell (width < 560px){')
+    assert.notEqual(cellAt, -1, 'the cell container query exists')
+    const cellBlock = PANEL_CSS.slice(cellAt, PANEL_CSS.indexOf('}', cellAt))
+    assert.ok(
+      cellBlock.includes('.dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)'),
+      'cell rows collapse to one full-width column',
+    )
+    // Cascade: declared after the body narrow rules, so a row inside a narrow
+    // cell stacks even when the <680px/<480px body queries match it too.
+    const narrow480At = PANEL_CSS.indexOf('@container dsh-orc-cfg (width < 480px){')
+    assert.ok(cellAt > narrow480At, 'the cell stack rule wins the cascade after the body narrow rules')
+  })
+
+  it('the selected tab keeps font-weight 600: button styles carry no font shorthand that could reset it', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const styled = elementsWithProp(el, 'style')
+    const selected = styled.filter(node => (node.props.style as Record<string, unknown>)?.['fontWeight'] === 600)
+    assert.ok(selected.length >= 1, 'a selected tab (fontWeight 600) renders')
+    for (const node of selected) {
+      const style = node.props.style as Record<string, unknown>
+      assert.equal('font' in style, false, 'no font shorthand may sit next to fontWeight 600 (it resets the weight to 400)')
+    }
   })
 
   it('ensurePanelCss injects <style data-dsh-orchestrator-panel> exactly once with PANEL_CSS', async () => {
