@@ -1330,11 +1330,11 @@ describe('named combination editing in the config page and model-menu select', (
     },
   })
   /** Render the settings page body and keep the same fake hook slots across re-renders. */
-  const renderPage = (value: Record<string, unknown>, translate: Translate = t) => {
+  const renderPage = (value: Record<string, unknown>, translate: Translate = t, mutate: (ops: unknown[], revision?: unknown) => Promise<boolean> = async () => true) => {
     resetFakeState()
     // FormBody is exported for tests: the row-page Component only wraps it in
     // h(FormBody, …), which a fake createElement never expands into RoleSections.
-    const render = () => renderWithState(() => __test.FormBody?.({ t: translate, state: formState(value), mutate: async () => true }))
+    const render = () => renderWithState(() => __test.FormBody?.({ t: translate, state: formState(value), mutate }))
     const byType = (node: unknown, type: unknown): unknown[] => {
       if (node === null || node === undefined || typeof node !== 'object') return []
       if (Array.isArray(node)) return node.flatMap(child => byType(child, type))
@@ -1515,8 +1515,16 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(chip, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button, 'the upgrade button renders')
       ;(button['onClick'] as () => void)()
+      // Step 6 inline confirmation (03 §6.5, 05 §2.6): the first click only
+      // opens the ask — no run may leave before the confirm control is clicked.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'the entry click must not fire a run before confirmation')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton, 'the ask expands with an upgrade-confirm control')
+      assert.ok(byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-run'), 'the ask never replaces the chip entry button')
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
-      assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' }, 'clicking upgrade runs toward the latest version')
+      assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' }, 'confirming upgrade runs toward the latest version')
     })
 
     it('shows the upgraded message after a successful run toward the latest version', async () => {
@@ -1532,6 +1540,13 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button)
       ;(button['onClick'] as () => void)()
+      // Same confirmation step as above: open the ask, then confirm, then the
+      // original run + result assertions hold unchanged.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'no run before the confirmation click')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton)
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
       assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' })
       const done = render()
@@ -1543,7 +1558,7 @@ describe('named combination editing in the config page and model-menu select', (
     })
 
     it('shows a failed chip with retry when the run errors', async () => {
-      const { ctx } = fakeContext({
+      const { ctx, upgradeCalls } = fakeContext({
         upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } },
         upgradeRunResult: { ok: false },
       })
@@ -1555,11 +1570,21 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button)
       ;(button['onClick'] as () => void)()
+      // Confirmation first (03 §6.5): open the ask, confirm, then the run
+      // fails and the chip's failed state owns the error.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'no run before the confirmation click')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton)
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
+      // One render arms the settle effect (collapse), the next shows it.
+      render()
       const failed = render()
       const chip = byProp(failed, 'data-role').find(p => p['data-role'] === 'version-chip')
       assert.ok(chip, 'the failed state still shows a chip')
       assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-retry'), 'the retry button renders')
+      assert.equal(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'the ask collapses on settle — the ask never carries the failure')
     })
 
     it('hides the chip entirely when the check fails (old host without the route)', async () => {
@@ -1570,6 +1595,188 @@ describe('named combination editing in the config page and model-menu select', (
       await flush()
       const page = render()
       assert.equal(byProp(page, 'data-role').find(p => p['data-role'] === 'version-chip'), undefined, 'a failed check stays silent')
+    })
+
+    // --- step 6: inline second confirmations (03-ia-design-spec-v2 §6.5) ---
+    describe('inline confirmations for combo deletion and upgrade', () => {
+      /** The real zh copy with {placeholders} interpolated, so the question/answer wording is checked against the spec text. */
+      const tZh: Translate = (key, params) => {
+        let text = String(__test.dictionaries.zh?.[key] ?? key)
+        for (const [k, v] of Object.entries(params ?? {})) text = text.replaceAll(`{${k}}`, String(v))
+        return text
+      }
+
+      it('ships the five confirmation keys in both locales', () => {
+        for (const key of ['cancel', 'comboDeleteAria', 'comboDeleteConfirm', 'comboDeleteYes', 'upgradeConfirm']) {
+          assert.ok(__test.dictionaries.zh?.[key], `missing zh key ${key}`)
+          assert.ok(__test.dictionaries.en?.[key], `missing en key ${key}`)
+        }
+      })
+
+      it('delete combo: the entry click writes nothing; confirming unsets the combo exactly once and collapses the ask', async () => {
+        const mutateCalls: unknown[][] = []
+        const { render, byProp, byType } = renderPage(
+          { combos: comboValue },
+          tZh,
+          async (ops: unknown[]) => { mutateCalls.push(ops); return true },
+        )
+        const initial = render()
+        const entry = byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm')
+        assert.ok(entry, 'the entry keeps its data-combo-delete marker')
+        assert.equal(entry['aria-label'], '删除组合 glm', 'the entry exposes the comboDeleteAria label')
+        ;(entry['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        assert.equal(mutateCalls.length, 0, 'opening the ask writes nothing')
+        const askBlock = (byType(asked, 'div') as FakeElement[]).find(el => el.props['data-role'] === 'combo-delete-ask')
+        assert.ok(askBlock, 'the ask expands inline')
+        assert.ok(textsOf(askBlock).some(text => text.includes('orchestrator-glm')), 'the question names the combination')
+        const yesEl = (byType(askBlock, 'button') as FakeElement[]).find(el => el.props['data-action'] === 'combo-delete-confirm')
+        const noEl = (byType(askBlock, 'button') as FakeElement[]).find(el => el.props['data-action'] === 'combo-delete-cancel')
+        assert.ok(yesEl && noEl, 'the ask offers the answer buttons')
+        assert.deepEqual(textsOf(yesEl!), ['删除'], 'the answer button uses the comboDeleteYes copy')
+        assert.deepEqual(textsOf(noEl!), ['取消'], 'the answer button uses the cancel copy')
+        assert.ok(byProp(asked, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination stays before confirmation')
+        const yes = byProp(askBlock, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm')
+        assert.ok(yes)
+        ;(yes['onClick'] as () => void)()
+        await flush()
+        // The settle effect fires during the next render and only the render
+        // after that reflects the collapsed ask (fake React mutates slots, no
+        // automatic re-render).
+        render()
+        const settled = render()
+        assert.equal(mutateCalls.length, 1, 'confirming writes exactly once')
+        assert.deepEqual(mutateCalls[0], [{ op: 'unset', path: ['combos', 'glm'] }])
+        assert.equal(
+          byProp(settled, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses once the write settles',
+        )
+      })
+
+      it('delete combo: cancel collapses the ask, never writes and keeps the combination', () => {
+        const mutateCalls: unknown[][] = []
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async (ops: unknown[]) => { mutateCalls.push(ops); return true })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-cancel'))!['onClick'] as () => void)()
+        const closed = render()
+        assert.equal(mutateCalls.length, 0, 'cancel never writes')
+        assert.equal(byProp(closed, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'), undefined, 'cancel collapses the ask')
+        assert.ok(byProp(closed, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination stays')
+        assert.ok(byProp(closed, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the entry stays')
+      })
+
+      it('delete combo: a refused write reports through the notice bar while the ask collapses', async () => {
+        const { render, byProp, byType } = renderPage({ combos: comboValue }, t, async () => false)
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.equal(
+          byProp(refused, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses on a refused write too',
+        )
+        const noticeEl = (byType(refused, 'p') as FakeElement[]).find(el => el.props.role === 'status')
+        assert.ok(noticeEl, 'the notice line renders')
+        assert.ok(textsOf(noticeEl).includes('refused'), 'the refusal copy owns the failure, not the ask')
+        assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+      })
+
+      it('move focus into the ask on expand and back to the entry on cancel', () => {
+        const focusLog: string[] = []
+        const fakeDoc = {
+          querySelector: (selector: string) => ({ focus: () => { focusLog.push(selector) } }),
+        }
+        const globals = globalThis as { document?: unknown }
+        const previous = globals.document
+        globals.document = fakeDoc
+        try {
+          const { render, byProp } = renderPage({ combos: comboValue })
+          const initial = render()
+          ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+          render()
+          assert.deepEqual(focusLog, ['[data-action="combo-delete-confirm"]'], 'expanding the ask focuses its confirm control')
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'combo-delete-cancel'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-combo-delete="glm"]'), 'cancelling returns focus to the entry button')
+        } finally {
+          if (previous === undefined) delete globals.document
+          else globals.document = previous
+        }
+      })
+
+      it('upgrade: cancel never issues a run, collapses the ask and keeps the entry', async () => {
+        const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+        mod.apply(ctx)
+        const { render, byProp } = renderPage({}, tVersion)
+        render()
+        await flush()
+        const page = render()
+        ;((byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+        const asked = render()
+        assert.ok(byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'))
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-cancel'))!['onClick'] as () => void)()
+        const closed = render()
+        assert.equal(upgradeCalls.length, 1, 'cancel issues no run — only the mount check remains')
+        assert.equal(byProp(closed, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'cancel collapses the ask')
+        assert.ok(byProp(closed, 'data-action').find(p => p['data-action'] === 'upgrade-run'), 'the entry button stays')
+      })
+
+      it('upgrade: confirming twice in a row issues exactly one run; the ask collapses on settle', async () => {
+        const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+        mod.apply(ctx)
+        const { render, byProp } = renderPage({}, tVersion)
+        render()
+        await flush()
+        render()
+        ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+        const asked = render()
+        const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+        assert.ok(confirmButton)
+        ;(confirmButton['onClick'] as () => void)()
+        ;(confirmButton['onClick'] as () => void)()
+        const running = render()
+        const confirmProps = byProp(running, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+        assert.equal(confirmProps?.['aria-disabled'], 'true', 'the confirm button is aria-disabled while the run is in flight')
+        await flush()
+        render()
+        const settled = render()
+        assert.equal(upgradeCalls.filter(call => call.action === 'run').length, 1, 'a double confirm still runs once')
+        assert.equal(byProp(settled, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'the ask collapses once the run settles')
+      })
+
+      it('upgrade: focus moves into the ask on expand and back to the entry on cancel', async () => {
+        const focusLog: string[] = []
+        const fakeDoc = {
+          querySelector: (selector: string) => ({ focus: () => { focusLog.push(selector) } }),
+        }
+        const globals = globalThis as { document?: unknown }
+        const previous = globals.document
+        globals.document = fakeDoc
+        try {
+          const { ctx } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+          mod.apply(ctx)
+          const { render, byProp } = renderPage({}, tVersion)
+          render()
+          await flush()
+          render()
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-action="upgrade-confirm"]'), 'expanding the ask focuses its confirm control')
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-cancel'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-action="upgrade-run"]'), 'cancelling returns focus to the entry button')
+        } finally {
+          if (previous === undefined) delete globals.document
+          else globals.document = previous
+        }
+      })
     })
   })
 

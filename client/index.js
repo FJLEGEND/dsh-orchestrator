@@ -100,6 +100,10 @@ window.__ModuleLoader__.load({
         comboNew: '新建组合',
         comboNewPlaceholder: '组合名（如 glm）',
         comboDelete: '删除组合',
+        comboDeleteAria: '删除组合 {name}',
+        comboDeleteConfirm: '删除组合 orchestrator-{name}？该组合的 planner / executor 设置会一并删除。',
+        comboDeleteYes: '删除',
+        cancel: '取消',
         comboScopeHint: '组合只在全局作用域编辑；工作区覆盖仅作用于默认组合。',
         comboCurrent: '当前组合',
         errComboName: '组合名需用小写字母、数字或连字符（1–32 位），且不能是 orchestrator。',
@@ -197,6 +201,7 @@ window.__ModuleLoader__.load({
         versionUpdate: '有新版本 {latest}',
         upgrade: '升级',
         upgrading: '升级中…',
+        upgradeConfirm: '升级到 {version}？升级后需重启应用才能生效。',
         versionUpgraded: '已升级到 {version}，重启应用后生效',
         upgradeFailed: '升级失败',
         dockTitle: 'Orchestrator',
@@ -426,6 +431,10 @@ window.__ModuleLoader__.load({
         comboNew: 'New combination',
         comboNewPlaceholder: 'Name (e.g. glm)',
         comboDelete: 'Delete combination',
+        comboDeleteAria: 'Delete combination {name}',
+        comboDeleteConfirm: 'Delete the combination orchestrator-{name}? Its planner / executor settings are removed too.',
+        comboDeleteYes: 'Delete',
+        cancel: 'Cancel',
         comboScopeHint: 'Combinations are edited in the global scope only; workspace overrides affect the default combination.',
         comboCurrent: 'Combo',
         errComboName: 'Use 1–32 lowercase letters, digits or hyphens; "orchestrator" is reserved.',
@@ -523,6 +532,7 @@ window.__ModuleLoader__.load({
         versionUpdate: 'new version {latest}',
         upgrade: 'Upgrade',
         upgrading: 'Upgrading…',
+        upgradeConfirm: 'Upgrade to {version}? The app must be restarted after the upgrade to load it.',
         versionUpgraded: 'Upgraded to {version}; restart the app to load it',
         upgradeFailed: 'Upgrade failed',
         dockTitle: 'Orchestrator',
@@ -1803,6 +1813,39 @@ window.__ModuleLoader__.load({
         fontSize: '12px',
         cursor: 'pointer',
       },
+      // Destructive answer button of the delete-combo ask (prototype's
+      // btn--danger); colors only, layout keys stay out of inline styles.
+      buttonDanger: {
+        padding: '5px 12px',
+        borderRadius: '6px',
+        border: '1px solid var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        background: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        color: 'var(--orc-cfg-bg, #fff)',
+        font: 'inherit',
+        fontSize: '12px',
+        cursor: 'pointer',
+      },
+      // Inline second-confirmation rows (delete combo, upgrade): question text
+      // left, answer buttons right, wrapping under narrow containers.
+      confirmRow: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
+        flexWrap: 'wrap',
+        margin: 0,
+        padding: '8px 12px',
+        borderRadius: '6px',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))',
+      },
+      confirmText: {
+        margin: 0,
+        fontSize: '12px',
+        lineHeight: 1.5,
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
+        flex: '1 1 260px',
+        minWidth: 0,
+      },
       // Scroll / padding / column width live in PANEL_CSS `.dsh-orc-cfg--panel`
       // now; inline layout keys here would override those class rules.
       panel: { boxSizing: 'border-box' },
@@ -2119,6 +2162,20 @@ window.__ModuleLoader__.load({
       // (route not registered yet) shows nothing.
       const [upgrade, setUpgrade] = useState({ phase: 'idle', reply: null })
       const [checkEpoch, setCheckEpoch] = useState(0)
+      // Inline second-confirmation asks (03-ia-design-spec-v2 §6.5): the combo
+      // ask holds the name awaiting confirmation, the upgrade ask is open/closed.
+      // Both collapse on cancel or once the issued request settles — success and
+      // failure alike; failures are owned by the chip failed state (upgrade) or
+      // the notice bar (writes), never by the ask block itself.
+      const [deleteAsk, setDeleteAsk] = useState(null)
+      const [upgradeAsk, setUpgradeAsk] = useState(false)
+      // Set between the confirm click and the delete write's settle: guards
+      // re-entry, keeps the ask block open with aria-disabled buttons, and arms
+      // the settle-and-collapse effect below.
+      const deleteSettleRef = useRef(null)
+      // Same tick double-click guard for upgrade-confirm (a ref read is the only
+      // synchronous guard; state lags one render).
+      const upgradeLockRef = useRef(false)
       const [newComboName, setNewComboName] = useState('')
       const [workspaceRows, setWorkspaceRows] = useState(() => (workspaceStore !== null ? workspaceStore.snapshot() : []))
       // Sticky editor mode for askStyle: 'auto' follows the stored value, but
@@ -2573,6 +2630,88 @@ window.__ModuleLoader__.load({
         if (comboTab === name) setComboTab('orchestrator')
       }
 
+      // Move DOM focus to the first candidate that exists; no-op without a
+      // document (fake-DOM tests, hostile hosts). Cosmetic, like focusTabId.
+      const focusFirst = (selectors) => {
+        for (const selector of selectors) {
+          try {
+            const el = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+              ? document.querySelector(selector)
+              : null
+            if (el && typeof el.focus === 'function') { el.focus(); return }
+          } catch { /* cosmetic only; never break rendering over focus */ }
+        }
+      }
+
+      // --- inline second confirmations (03-ia-design-spec-v2 §6.5) -----------
+      // Collapse rule (uniform): cancel, or the issued request settles — the
+      // ask block never renders the outcome itself (chip failed state / notice
+      // bar own failures).
+      const askDeleteCombo = (name) => {
+        if (deleteSettleRef.current !== null) return
+        setDeleteAsk(name)
+      }
+      const cancelDeleteCombo = () => {
+        if (deleteSettleRef.current !== null) return
+        const name = deleteAsk
+        setDeleteAsk(null)
+        if (name !== null) focusFirst([`[data-combo-delete="${name}"]`])
+      }
+      const confirmDeleteCombo = () => {
+        const name = deleteAsk
+        if (name === null || deleteSettleRef.current !== null) return
+        if (!Object.hasOwn(values.combos, name)) { setDeleteAsk(null); return }
+        deleteSettleRef.current = name
+        deleteCombo(name)
+      }
+      // The delete write settles when its outcome lands in state: success
+      // feedback on `combos`, or a refusal/failure notice. That render
+      // collapses the ask and restores focus (entry → the combo's tab → the
+      // default tab; absent candidates are skipped, never stolen from body).
+      useEffect(() => {
+        const name = deleteSettleRef.current
+        if (name === null) return
+        if (notice === null && fieldFeedback.combos === undefined) return
+        deleteSettleRef.current = null
+        setDeleteAsk(null)
+        focusFirst([`[data-combo-delete="${name}"]`, `[data-combo="${name}"]`, '[data-combo="orchestrator"]'])
+      }, [notice, fieldFeedback])
+      // Focus lands inside the ask when it expands (user action only).
+      useEffect(() => {
+        if (deleteAsk !== null) focusFirst(['[data-action="combo-delete-confirm"]'])
+      }, [deleteAsk])
+
+      const openUpgradeAsk = () => {
+        if (upgrade.phase === 'running' || upgrade.phase === 'checking' || upgradeLockRef.current) return
+        // Clicking the entry again collapses the ask without issuing a run.
+        setUpgradeAsk(!upgradeAsk)
+      }
+      const cancelUpgradeAsk = () => {
+        // Once the run is out the ask is not cancellable any more.
+        if (upgrade.phase === 'running' || upgrade.phase === 'checking' || upgradeLockRef.current) return
+        setUpgradeAsk(false)
+        focusFirst(['[data-action="upgrade-run"]'])
+      }
+      const confirmUpgrade = () => {
+        if (upgradeLockRef.current || upgrade.phase === 'running' || upgrade.phase === 'checking') return
+        const chip = upgradeChipOf(upgrade.reply)
+        if (chip === null || !chip.button) { setUpgradeAsk(false); return }
+        upgradeLockRef.current = true
+        runUpgrade()
+      }
+      // The run settles (done or failed) → collapse the ask and restore focus:
+      // the entry first, else the retry control; when neither exists (upgraded
+      // chip) focus is not stolen.
+      useEffect(() => {
+        if (upgrade.phase !== 'done' && upgrade.phase !== 'failed') return
+        upgradeLockRef.current = false
+        setUpgradeAsk(false)
+        focusFirst(['[data-action="upgrade-run"]', '[data-action="upgrade-retry"]'])
+      }, [upgrade.phase])
+      useEffect(() => {
+        if (upgradeAsk) focusFirst(['[data-action="upgrade-confirm"]'])
+      }, [upgradeAsk])
+
       const onCount = (key, text) => {
         // Invalid numbers are kept in the draft and flagged but NOT written.
         const value = text === '' ? '' : Number(text)
@@ -2861,7 +3000,8 @@ window.__ModuleLoader__.load({
                   disabled,
                   'data-combo-delete': name,
                   title: t('comboDelete'),
-                  onClick: (event) => { event.stopPropagation(); deleteCombo(name) },
+                  'aria-label': t('comboDeleteAria', { name }),
+                  onClick: (event) => { event.stopPropagation(); askDeleteCombo(name) },
                 }, '×'))),
             ),
             h('div', { style: S.scopeGroup },
@@ -2887,7 +3027,29 @@ window.__ModuleLoader__.load({
               fieldErrors.comboNew !== undefined
                 ? h('p', { style: S.error, id: 'dsh-orc-cfg-combo-new-error', 'data-error': 'comboNew' }, fieldErrors.comboNew)
                 : null,
-              fbSpan('comboNew')),
+              fbSpan('comboNew'),
+              // Inline delete confirmation: question + answer buttons expanded
+              // under the combo rows (03-ia-design-spec-v2 §6.5). It collapses
+              // on cancel or once the delete write settles; a failed write is
+              // reported by the notice bar, never here.
+              deleteAsk !== null
+                ? h('div', { style: S.confirmRow, 'data-role': 'combo-delete-ask' },
+                  h('span', { style: S.confirmText }, t('comboDeleteConfirm', { name: deleteAsk })),
+                  h('button', {
+                    type: 'button',
+                    style: S.buttonDanger,
+                    'data-action': 'combo-delete-confirm',
+                    'aria-disabled': deleteSettleRef.current !== null ? 'true' : undefined,
+                    onClick: confirmDeleteCombo,
+                  }, t('comboDeleteYes')),
+                  h('button', {
+                    type: 'button',
+                    style: S.button,
+                    'data-action': 'combo-delete-cancel',
+                    'aria-disabled': deleteSettleRef.current !== null ? 'true' : undefined,
+                    onClick: cancelDeleteCombo,
+                  }, t('cancel')))
+                : null),
         catalog.status === 'loading' ? h('p', { style: S.hint }, t('catalogLoading')) : null,
         catalog.status === 'error' ? h('p', { style: S.hint }, t('catalogError')) : null,
         h(RoleSection, {
@@ -3459,12 +3621,34 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         style: S.primary,
                         'data-action': 'upgrade-run',
-                        onClick: runUpgrade,
+                        onClick: openUpgradeAsk,
                       }, t('upgrade'))
                       : null,
                   )
                   : null,
         ),
+        // Inline upgrade confirmation on its own full row under the tab bar;
+        // it never replaces the chip's entry button. Collapses on cancel or
+        // once the run settles; a failed run is owned by the chip's failed
+        // state (retry included), not by this block (03 §6.5).
+        upgradeAsk
+          ? h('div', { style: S.confirmRow, 'data-role': 'upgrade-ask' },
+            h('span', { style: S.confirmText }, t('upgradeConfirm', { version: upgradeChip !== null && typeof upgradeChip.latest === 'string' ? upgradeChip.latest : '' })),
+            h('button', {
+              type: 'button',
+              style: S.primary,
+              'data-action': 'upgrade-confirm',
+              'aria-disabled': upgrade.phase === 'running' ? 'true' : undefined,
+              onClick: confirmUpgrade,
+            }, t('upgrade')),
+            h('button', {
+              type: 'button',
+              style: S.button,
+              'data-action': 'upgrade-cancel',
+              'aria-disabled': upgrade.phase === 'running' ? 'true' : undefined,
+              onClick: cancelUpgradeAsk,
+            }, t('cancel')))
+          : null,
         tabPanel('models', modelsBody),
         tabPanel('loop', loopBody),
         tabPanel('decision', decisionBody),
