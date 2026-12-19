@@ -16,6 +16,7 @@ interface Mod {
     ROW_KEY: string
     VIRTUAL: string
     DOCK_CSS: string
+    PANEL_CSS: string
     normalize: (value: unknown) => Draft
     combosOf?: (value: unknown) => Record<string, { planner: Route, executor: Route }>
     comboOptionsOf?: (values: unknown, catalog: unknown) => { name: string, model: string }[]
@@ -5652,5 +5653,186 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     const actEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'activity', onTab: () => {}, onClose: () => {} }))
     assert.equal(propsOf(actEl, 'dsh-orc-tlRow').length, 2)
     __test.inspectorStore.reset()
+  })
+})
+
+describe('panel stylesheet and the two layout paths', () => {
+  const PANEL_CSS: string = __test.PANEL_CSS ?? ''
+  const bodyState = {
+    status: 'ready', writable: true, revision: 1,
+    value: {
+      enabled: true, workspaceScoped: false,
+      planner: route('p', 'strong'), executor: route('p', 'cheap', 'low'),
+      combos: {},
+    },
+  }
+
+  /** Elements whose own className carries the token-scope root class token. */
+  const rootScoped = (node: unknown): FakeElement[] => {
+    if (node === null || node === undefined || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(rootScoped)
+    const el = expandNode(node) as FakeElement
+    if (!el || !Array.isArray(el.children)) return []
+    const own = typeof el.props?.className === 'string' && (el.props.className as string).split(' ').includes('dsh-orc-cfg')
+      ? [el]
+      : []
+    return [...own, ...el.children.flatMap(rootScoped)]
+  }
+
+  it('PANEL_CSS ships the light and dark token sets; dark is keyed off the host body attribute only', () => {
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg\{[^}]*--orc-cfg-bg:#F4F6F8/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg\{[^}]*--orc-cfg-ink:#14212B/)
+    assert.match(PANEL_CSS, /body\[data-ds-dark-theme\] \.dsh-orc-cfg\{[^}]*--orc-cfg-bg:#121417/)
+    assert.match(PANEL_CSS, /body\[data-ds-dark-theme\] \.dsh-orc-cfg\{[^}]*--orc-cfg-ink:#E8EEF2/)
+    // No self-made theme mechanism, no OS sniffing: only the host key.
+    assert.equal(PANEL_CSS.includes('data-theme'), false)
+    assert.equal(PANEL_CSS.includes('prefers-color-scheme'), false)
+  })
+
+  it('PANEL_CSS breaks by container width, not viewport: no @media except reduced motion', () => {
+    // Split-based so a comment can never pass for an at-rule.
+    const mediaTails = PANEL_CSS.split('@media').slice(1)
+    assert.ok(mediaTails.length >= 1, 'the reduced-motion block must exist')
+    for (const tail of mediaTails) {
+      assert.ok(tail.startsWith(' (prefers-reduced-motion'), `viewport @media is forbidden, found: @media${tail.slice(0, 40)}`)
+    }
+    assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 680px\)/)
+    assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 480px\)/)
+  })
+
+  it('PANEL_CSS keeps the host clearance, the measured bar-height variable, the :where reset and the [hidden] guard', () => {
+    assert.match(PANEL_CSS, /--dsh-frame-top-clearance/)
+    assert.match(PANEL_CSS, /--orc-cfg-bar-h/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg :where\(button,input,select,textarea\)\{font:inherit;color:inherit\}/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg \[hidden\]\{display:none!important\}/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__panel\[hidden\]\{display:none!important\}/)
+    // Host alias names forbidden by the DOCK_CSS locks are not re-used here.
+    assert.equal(PANEL_CSS.includes('--dsw-alias-state-info-primary'), false)
+    assert.equal(PANEL_CSS.includes('--dsw-alias-state-warning-primary'), false)
+  })
+
+  it('the panel root scrolls itself (bounded flex) and the sticky bar shares the clearance variable', () => {
+    const panelRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel\{[^}]*\}/)?.[0] ?? ''
+    assert.match(panelRule, /flex:1 1 0%/)
+    assert.match(panelRule, /min-height:0/)
+    assert.match(panelRule, /overflow-y:auto/)
+    assert.match(panelRule, /overscroll-behavior:contain/)
+    assert.match(panelRule, /scroll-padding-top:calc\(var\(--dsh-frame-top-clearance,0px\) \+ var\(--orc-cfg-bar-h\) \+ 8px\)/)
+    const stickyRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel \.dsh-orc-cfg__bar\{[^}]*\}/)?.[0] ?? ''
+    assert.match(stickyRule, /position:sticky/)
+    assert.match(stickyRule, /top:var\(--dsh-frame-top-clearance,0px\)/)
+    assert.match(stickyRule, /padding-top:var\(--dsh-frame-top-clearance,0px\)/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg--row \.dsh-orc-cfg__bar\{position:static\}/)
+  })
+
+  it('the row root never scrolls itself: no overflow and no height on .dsh-orc-cfg--row', () => {
+    const rowRule = PANEL_CSS.match(/\.dsh-orc-cfg--row\{[^}]*\}/)?.[0] ?? ''
+    assert.ok(rowRule.length > 0, 'the row root rule must exist')
+    assert.equal(rowRule.includes('overflow'), false)
+    assert.equal(rowRule.includes('height'), false)
+    assert.match(rowRule, /max-width:960px/)
+    assert.match(rowRule, /margin-inline:auto/)
+  })
+
+  it('the panel path mounts exactly one token-scope root (the outer shell), a neutral body and its title block', () => {
+    const { ctx, registrations } = fakeContext()
+    mod.apply(ctx)
+    const entry = registrations.find(item => item.options.name === 'main')
+    const form = { getSnapshot: () => bodyState, subscribe: () => () => {}, mutate: async () => true }
+    resetFakeState()
+    const el = renderWithState(() => (entry?.Component as (p: unknown) => unknown)({ t, orchestratorForm: form }))
+    const roots = rootScoped(el)
+    assert.equal(roots.length, 1, 'exactly one .dsh-orc-cfg root per path')
+    assert.equal(roots[0].props['data-orchestrator-panel'], '')
+    assert.equal(roots[0].props.className, 'dsh-orc-cfg dsh-orc-cfg--panel')
+    assert.equal(propsOf(el, 'dsh-orc-cfg__head').length, 1, 'the title block renders on the panel path')
+    // The inner config body stays neutral: no root class, no row modifier.
+    const bodies = propsOf(el, 'dsh-orc-cfg__body')
+    assert.equal(bodies.length, 1)
+    assert.equal(bodies[0]['data-orchestrator-config'], '')
+    assert.ok(!String(bodies[0].className).includes('dsh-orc-cfg--row'))
+    assert.ok(!(String(bodies[0].className).split(' ').includes('dsh-orc-cfg')))
+    // The sticky bar rides the version row.
+    assert.equal(propsOf(el, 'dsh-orc-cfg__bar').length, 1)
+  })
+
+  it('the row path mounts exactly one token-scope root carrying the row modifier and never a title block', () => {
+    const { ctx, registrations } = fakeContext()
+    mod.apply(ctx)
+    const rowPage = registrations.find(entry => entry.options.name === 'plugins.row.config')
+    resetFakeState()
+    const el = renderWithState(() => (rowPage?.Component as (p: unknown) => unknown)({
+      t, view: 'page',
+      form: { state: bodyState, mutate: async () => true },
+    }))
+    const roots = rootScoped(el)
+    assert.equal(roots.length, 1, 'exactly one .dsh-orc-cfg root per path')
+    assert.equal(roots[0].props['data-orchestrator-config'], '')
+    assert.equal(roots[0].props.className, 'dsh-orc-cfg dsh-orc-cfg--row dsh-orc-cfg__body')
+    assert.equal(propsOf(el, 'dsh-orc-cfg__head').length, 0, 'the row path has no own title block')
+    // It is the query container itself (container-type lives on dsh-orc-cfg__body).
+    assert.equal(propsOf(el, 'dsh-orc-cfg__bar').length, 1)
+  })
+
+  it('the field row renders as the three-column grid (info / control / feedback) with class-carried layout', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const rows = propsOf(el, 'dsh-orc-cfg__row')
+    assert.ok(rows.length >= 8, 'every writable Field renders as a dsh-orc-cfg__row')
+    const infos = propsOf(el, 'dsh-orc-cfg__info')
+    assert.ok(infos.length >= rows.length, 'each row has its info cell')
+    const controls = propsOf(el, 'dsh-orc-cfg__control')
+    assert.ok(controls.length >= rows.length, 'each row has its control cell')
+    // Feedback spans mount on first edit (fbSpan returns null until then), so
+    // the cell shape is asserted on the stylesheet, not the idle tree.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__feedback\{[^}]*min-height:20px/)
+  })
+
+  it('ensurePanelCss injects <style data-dsh-orchestrator-panel> exactly once with PANEL_CSS', async () => {
+    const injected: { attr: string, text: string }[] = []
+    const fakeDocument = {
+      // mutePhaseReplies(document.body) runs on a scheduled microtask; give it
+      // an inert body so the flush below cannot throw.
+      body: { querySelectorAll: () => [] },
+      querySelector: (selector: string) => {
+        const match = /data-dsh-orchestrator-(panel|dock|toggle)/.exec(selector)
+        if (!match) return null
+        return injected.find(tag => tag.attr === match[1]) ?? null
+      },
+      createElement: () => {
+        const record = { attr: '', text: '' }
+        return {
+          __record: record,
+          setAttribute: (name: string) => { record.attr = name.replace('data-dsh-orchestrator-', '') },
+          set textContent(value: string) { record.text = value },
+        }
+      },
+      head: {
+        appendChild: (tag: { __record?: { attr: string, text: string } }) => {
+          if (tag.__record) injected.push(tag.__record)
+        },
+      },
+    }
+    // No addEventListener on the fake document keeps the quota poller out;
+    // mutePhaseReplies tolerates a missing body on the scheduled microtask.
+    const globals = globalThis as { document?: unknown }
+    const previous = globals.document
+    globals.document = fakeDocument
+    try {
+      const { ctx } = fakeContext()
+      mod.apply(ctx)
+      const { ctx: second } = fakeContext()
+      mod.apply(second)
+      // Flush the microtask scheduled by apply() while the fake document is
+      // still installed, so restoring the global cannot strand it.
+      await new Promise(resolve => setImmediate(resolve))
+    } finally {
+      if (previous === undefined) delete globals.document
+      else globals.document = previous
+    }
+    const panelTags = injected.filter(tag => tag.attr === 'panel')
+    assert.equal(panelTags.length, 1, 'the panel stylesheet must be injected once across applies')
+    assert.equal(panelTags[0].text, PANEL_CSS)
+    assert.equal(injected.some(tag => tag.attr === 'dock'), true)
   })
 })

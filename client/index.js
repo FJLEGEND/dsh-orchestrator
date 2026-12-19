@@ -1667,42 +1667,41 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- styles
 
     const S = {
-      page: { display: 'grid', gap: '18px', color: 'var(--dsw-alias-label-primary)', fontSize: '13px', lineHeight: '1.55' },
-      intro: { margin: 0, maxWidth: '72ch', color: 'var(--dsw-alias-label-secondary)' },
+      intro: { margin: 0, maxWidth: '72ch', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
       section: {
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         borderRadius: '10px',
         padding: '14px 16px',
         display: 'grid',
         gap: '12px',
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--orc-cfg-surface-2, var(--dsw-alias-bg-layer-1))',
       },
       sectionHead: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' },
       sectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600 },
-      sectionDesc: { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
+      sectionDesc: { margin: 0, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', fontSize: '12px' },
       grid: { display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' },
       field: { display: 'grid', gap: '4px', minWidth: 0 },
-      label: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
-      hint: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', margin: 0 },
+      label: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
+      hint: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', margin: 0 },
       control: {
         width: '100%',
         boxSizing: 'border-box',
         padding: '6px 8px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        background: 'var(--orc-cfg-surface, var(--dsw-alias-bg-base))',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
         font: 'inherit',
         fontSize: '13px',
       },
       switchRow: { display: 'flex', alignItems: 'flex-start', gap: '8px' },
-      switch: { marginTop: '2px', accentColor: 'var(--dsw-alias-state-business-primary)' },
+      switch: { marginTop: '2px', accentColor: 'var(--orc-cfg-accent, var(--dsw-alias-state-business-primary))' },
       footer: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
-      status: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', flex: '1 1 220px' },
-      error: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)' },
-      feedback: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', minWidth: 0 },
-      feedbackOk: { margin: 0, fontSize: '12px', fontWeight: 550, color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))', minWidth: 0 },
-      feedbackWarn: { margin: 0, fontSize: '12px', color: 'var(--orc-warn, var(--dsw-alias-state-warn-primary))', minWidth: 0 },
+      status: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', flex: '1 1 220px' },
+      error: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))' },
+      feedback: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', minWidth: 0 },
+      feedbackOk: { margin: 0, fontSize: '12px', fontWeight: 550, color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))', minWidth: 0 },
+      feedbackWarn: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary))', minWidth: 0 },
       warn: {
         display: 'flex',
         alignItems: 'center',
@@ -1712,9 +1711,9 @@ window.__ModuleLoader__.load({
         padding: '8px 12px',
         borderRadius: '6px',
         fontSize: '12px',
-        color: 'var(--dsw-alias-state-error-primary)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent)',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
+        color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        background: 'color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 10%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 30%, transparent)',
       },
       warnText: { margin: 0, flex: '1 1 240px' },
       suggest: {
@@ -1723,9 +1722,9 @@ window.__ModuleLoader__.load({
         margin: 0,
         padding: '4px',
         listStyle: 'none',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         borderRadius: '8px',
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--orc-cfg-surface-2, var(--dsw-alias-bg-layer-1))',
       },
       suggestRow: {
         display: 'flex',
@@ -1735,11 +1734,11 @@ window.__ModuleLoader__.load({
         borderRadius: '6px',
         cursor: 'pointer',
         fontSize: '12px',
-        color: 'var(--dsw-alias-label-primary)',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
       },
-      suggestRowActive: { background: 'var(--dsw-alias-bg-module-platform)' },
+      suggestRowActive: { background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))' },
       suggestName: {
-        fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+        fontFamily: 'var(--orc-cfg-font-mono, var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))',
         whiteSpace: 'nowrap',
       },
       suggestDesc: {
@@ -1748,30 +1747,30 @@ window.__ModuleLoader__.load({
         overflow: 'hidden',
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
       },
       badge: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         whiteSpace: 'nowrap',
       },
       badgeUsed: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        color: 'var(--dsw-alias-state-success-primary)',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, transparent)',
+        color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 30%, transparent)',
         whiteSpace: 'nowrap',
       },
       badgeMuted: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         opacity: 0.7,
         whiteSpace: 'nowrap',
       },
@@ -1779,9 +1778,9 @@ window.__ModuleLoader__.load({
       button: {
         padding: '5px 12px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         background: 'transparent',
-        color: 'var(--dsw-alias-label-primary)',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
         font: 'inherit',
         fontSize: '12px',
         cursor: 'pointer',
@@ -1789,41 +1788,33 @@ window.__ModuleLoader__.load({
       primary: {
         padding: '5px 12px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-brand-primary)',
-        background: 'var(--dsw-alias-brand-primary)',
-        color: 'var(--dsw-alias-label-primary-foreground)',
+        border: '1px solid var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        background: 'var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        color: 'var(--orc-cfg-accent-ink, var(--orc-cfg-ink, var(--dsw-alias-label-primary)-foreground))',
         font: 'inherit',
         fontSize: '12px',
         cursor: 'pointer',
       },
-      panel: {
-        height: '100%',
-        boxSizing: 'border-box',
-        overflowY: 'auto',
-        padding: '28px 32px 48px',
-        display: 'grid',
-        gap: '16px',
-        alignContent: 'start',
-        maxWidth: '980px',
-        color: 'var(--dsw-alias-label-primary)',
-      },
+      // Scroll / padding / column width live in PANEL_CSS `.dsh-orc-cfg--panel`
+      // now; inline layout keys here would override those class rules.
+      panel: { boxSizing: 'border-box' },
       panelHead: { display: 'grid', gap: '6px', maxWidth: '72ch', marginBottom: '2px' },
       panelTitle: { margin: 0, fontSize: '20px', fontWeight: 600, lineHeight: 1.3 },
-      panelDesc: { margin: 0, fontSize: '13px', lineHeight: 1.55, color: 'var(--dsw-alias-label-secondary)' },
+      panelDesc: { margin: 0, fontSize: '13px', lineHeight: 1.55, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
       scopeGroup: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
-      scopeLabel: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginRight: '2px' },
+      scopeLabel: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', marginRight: '2px' },
       scopeActive: {
-        borderColor: 'var(--dsw-alias-brand-primary)',
-        background: 'var(--dsw-alias-bg-module-platform)',
+        borderColor: 'var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))',
         fontWeight: 600,
       },
       tabRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' },
       chipIdle: {
         fontSize: '12px',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         whiteSpace: 'nowrap',
         fontVariantNumeric: 'tabular-nums',
       },
@@ -1832,36 +1823,36 @@ window.__ModuleLoader__.load({
         alignItems: 'center',
         gap: '8px',
         fontSize: '12px',
-        color: 'var(--orc-warn, var(--dsw-alias-state-warn-primary))',
+        color: 'var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary)) 35%, transparent)',
+        background: 'color-mix(in srgb, var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary)) 10%, transparent)',
         whiteSpace: 'nowrap',
         fontVariantNumeric: 'tabular-nums',
       },
       chipUpgraded: {
         fontSize: '12px',
-        color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))',
+        color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, transparent)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 30%, transparent)',
+        background: 'color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 8%, transparent)',
         whiteSpace: 'nowrap',
       },
       chipFailed: {
         fontSize: '12px',
-        color: 'var(--dsw-alias-state-error-primary)',
+        color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 30%, transparent)',
         whiteSpace: 'nowrap',
       },
       table: {
         width: '100%',
         borderCollapse: 'separate',
         borderSpacing: 0,
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         borderRadius: '8px',
         overflow: 'hidden',
         fontSize: '12.5px',
@@ -1870,13 +1861,13 @@ window.__ModuleLoader__.load({
         textAlign: 'left',
         fontWeight: 600,
         padding: '6px 10px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
+        borderBottom: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         whiteSpace: 'nowrap',
       },
       td: {
         padding: '6px 10px',
-        borderBottom: '1px solid var(--orc-border-soft, var(--dsw-alias-border-l2))',
+        borderBottom: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         fontVariantNumeric: 'tabular-nums',
       },
       thNum: { textAlign: 'right' },
@@ -1885,11 +1876,22 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- components
 
+    /**
+     * One writable field row as the three-column grid of PANEL_CSS
+     * (info / control / feedback; 03-ia-design-spec-v2 §6.2, §9.2). Layout
+     * lives entirely in the `dsh-orc-cfg__row` classes so the container
+     * queries can reflow it (2 columns < 680px, 1 column < 480px); colors may
+     * stay inline on the cells.
+     */
     function Field({ label, hint, children, field, feedback = null }) {
-      return h('div', { style: S.field, 'data-field-row': field },
-        h('label', { style: S.label }, label),
-        children,
-        hint ? h('p', { style: S.hint }, hint) : null,
+      return h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': field },
+        h('div', { className: 'dsh-orc-cfg__info' },
+          h('label', { className: 'dsh-orc-cfg__label', style: S.label }, label),
+          hint ? h('p', { className: 'dsh-orc-cfg__hint', style: S.hint }, hint) : null,
+        ),
+        h('div', { className: 'dsh-orc-cfg__control' },
+          children,
+        ),
         feedback,
       )
     }
@@ -2003,7 +2005,15 @@ window.__ModuleLoader__.load({
     const SAVING_VISIBLE_AFTER_MS = 150
     const SAVED_VISIBLE_MS = 2500
 
-    function FormBody({ t, state, mutate }) {
+    /**
+     * The shared configuration body of both host slots. `layout` selects the
+     * path (03-ia-design-spec-v2 §9.1): `'panel'` (sidebar slot) or `'row'`
+     * (plugins row). Exactly one element per path carries the token-scope root
+     * class `.dsh-orc-cfg`; the panel path's root is OrchestratorPanel's outer
+     * shell, so this body stays neutral (`dsh-orc-cfg__body` only) and no row
+     * rule can ever hit it.
+     */
+    function FormBody({ t, state, mutate, layout }) {
       const snapshot = state
       const [catalog, setCatalog] = useState(() => (catalogStore !== null ? catalogStore.snapshot() : { status: 'idle', groups: [], error: null }))
       const [draft, setDraft] = useState(null)
@@ -2014,6 +2024,9 @@ window.__ModuleLoader__.load({
       // announcements would be noise (03-ia-design-spec-v2 §6.2).
       const [fieldFeedback, setFieldFeedback] = useState({})
       const savedTimersRef = useRef({})
+      // Sticky tab bar of the panel path; measured live so `--orc-cfg-bar-h`
+      // (scroll-padding-top) follows wrapped labels instead of a CSS constant.
+      const barRef = useRef(null)
       const [notice, setNotice] = useState(null)
       // Field errors merge per key: a whole-map replace would hide every error
       // but the last one when several fields are invalid at once. `comboNew`
@@ -2072,6 +2085,7 @@ window.__ModuleLoader__.load({
         const kind = fieldFeedback[key]
         if (kind === undefined) return null
         return h('span', {
+          className: 'dsh-orc-cfg__feedback',
           style: kind === 'saved' ? S.feedbackOk : kind === 'warn' ? S.feedbackWarn : S.feedback,
           'data-feedback': slotKey,
           'data-feedback-state': kind,
@@ -2207,6 +2221,44 @@ window.__ModuleLoader__.load({
           .catch(() => { if (live) setUpgrade({ phase: 'idle', reply: null }) })
         return () => { live = false }
       }, [checkEpoch])
+
+      // Panel path only: measure the sticky bar's real height into
+      // `--orc-cfg-bar-h` on the `.dsh-orc-cfg--panel` scroll root (used by its
+      // scroll-padding-top) and flag ≤480px containers via `data-narrow`. A CSS
+      // constant cannot track wrapped tabs (03-ia-design-spec-v2 §9.2/§9.4).
+      // Everything is guarded: fake-DOM tests and hostile hosts have neither
+      // the element nor ResizeObserver, and must not throw.
+      useEffect(() => {
+        if (layout !== 'panel') return undefined
+        const bar = barRef.current
+        if (!bar || typeof bar.closest !== 'function') return undefined
+        const rootEl = typeof bar.closest === 'function' ? bar.closest('.dsh-orc-cfg--panel') : null
+        const bodyEl = bar.parentElement
+        if (!rootEl || !bodyEl) return undefined
+        const measure = () => {
+          try {
+            const style = typeof rootEl.style === 'object' && rootEl.style !== null ? rootEl.style : null
+            if (style && typeof style.setProperty === 'function') {
+              style.setProperty('--orc-cfg-bar-h', `${bar.offsetHeight}px`)
+            }
+            const width = typeof bodyEl.getBoundingClientRect === 'function' ? bodyEl.getBoundingClientRect().width : 0
+            if (typeof rootEl.setAttribute === 'function') {
+              rootEl.setAttribute('data-narrow', width > 0 && width < 480 ? '1' : '0')
+            }
+          } catch {
+            // Cosmetic measurement only; never break rendering over it.
+          }
+        }
+        if (typeof ResizeObserver === 'undefined') return undefined
+        const observer = new ResizeObserver(() => { measure() })
+        try {
+          observer.observe(bodyEl)
+        } catch {
+          return undefined
+        }
+        measure()
+        return () => { observer.disconnect() }
+      }, [layout])
 
       /** Run the upgrade, then re-check so the chip reflects the new pin. */
       const runUpgrade = () => {
@@ -2484,6 +2536,7 @@ window.__ModuleLoader__.load({
         h('input', {
           id: `dsh-orchestrator-${key}`,
           type: 'checkbox',
+          className: 'dsh-orc-cfg__switch',
           style: S.switch,
           checked: values[key] === true,
           disabled: decisionDisabled,
@@ -2660,6 +2713,7 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'dsh-orchestrator-workspace-scoped',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
               checked: scoped,
               disabled,
@@ -2770,6 +2824,7 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'dsh-orchestrator-enabled',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
               checked: values.enabled,
               disabled,
@@ -2786,6 +2841,7 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'dsh-orchestrator-quota',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
               checked: values.quotaEnabled,
               disabled: disabled || scopedPath !== null,
@@ -2856,6 +2912,7 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'dsh-orchestrator-parallel',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
               checked: values.parallelEnabled,
               disabled,
@@ -2965,6 +3022,7 @@ window.__ModuleLoader__.load({
               h('input', {
                 id: `dsh-orchestrator-ask-${category}`,
                 type: 'checkbox',
+                className: 'dsh-orc-cfg__check',
                 style: S.switch,
                 checked: parts.fixed.includes(category),
                 disabled,
@@ -3218,7 +3276,15 @@ window.__ModuleLoader__.load({
         ),
       )
       const upgradeChip = upgradeChipOf(upgrade.reply)
-      return h('div', { style: S.page, 'data-orchestrator-config': '' },
+      // Panel path: the outer `data-orchestrator-panel` shell already carries
+      // `dsh-orc-cfg dsh-orc-cfg--panel`, so this inner body stays neutral and
+      // the row-path rules (no overflow, 960 cap) cannot reach it. Row path:
+      // this element IS the root (token scope + 960 cap, scrolling stays with
+      // the host's .pageBody).
+      return h('div', {
+        className: layout === 'panel' ? 'dsh-orc-cfg__body' : 'dsh-orc-cfg dsh-orc-cfg--row dsh-orc-cfg__body',
+        'data-orchestrator-config': '',
+      },
         // Global-only settings (quota switch, the whole Decision tab) grey out
         // under a workspace scope; the sticky localStorage scope makes that
         // look like a breakage, so the page opens with a visible warning and a
@@ -3235,7 +3301,7 @@ window.__ModuleLoader__.load({
             }, t('scopeBack')),
           )
           : null,
-        h('div', { style: S.tabRow, 'data-version-row': '' },
+        h('div', { className: 'dsh-orc-cfg__bar', style: S.tabRow, 'data-version-row': '', ref: barRef },
           h('div', { style: S.scopeGroup, 'data-tab-bar': '' },
             h('button', {
               type: 'button',
@@ -3319,7 +3385,9 @@ window.__ModuleLoader__.load({
         return `${routeText(accepted.planner, t)} → ${routeText(accepted.executor, t)}`
       }
       if (!form || !form.state) return h('p', { style: S.status }, t('unavailable'))
-      return h(FormBody, { t, state: form.state, mutate: form.mutate })
+      // Row path: the host's .pageBody scrolls, so this root never overflows
+      // itself (no nested scrollbar); PANEL_CSS `.dsh-orc-cfg--row`.
+      return h(FormBody, { t, state: form.state, mutate: form.mutate, layout: 'row' })
     }
 
     /** The sidebar entry's glyph: two cycling arrows, drawn in the sidebar's own color. */
@@ -3358,13 +3426,17 @@ window.__ModuleLoader__.load({
         return form.subscribe(() => { setState(form.getSnapshot()) })
       }, [form])
 
-      return h('div', { style: S.panel, 'data-orchestrator-panel': '' },
-        h('header', { style: S.panelHead },
+      // The panel root is the token-scope root AND the scroll root of the
+      // sidebar slot (bounded flex, PANEL_CSS `.dsh-orc-cfg--panel`); the
+      // inline height/overflow/padding of the old S.panel moved there.
+      return h('div', { className: 'dsh-orc-cfg dsh-orc-cfg--panel', style: S.panel, 'data-orchestrator-panel': '' },
+        // Title block renders here only; the row path never produces this DOM.
+        h('header', { className: 'dsh-orc-cfg__head', style: S.panelHead },
           h('h1', { style: S.panelTitle }, t('panelTitle')),
           h('p', { style: S.panelDesc }, t('panelDesc')),
         ),
         form && state
-          ? h(FormBody, { t, state, mutate: (ops, revision) => form.mutate(ops, revision) })
+          ? h(FormBody, { t, state, mutate: (ops, revision) => form.mutate(ops, revision), layout: 'panel' })
           : h('p', { style: S.status }, t('unavailable')),
       )
     }
@@ -4992,6 +5064,119 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       document.head.appendChild(tag)
     }
 
+    /**
+     * Stylesheet of the configuration panel (03-ia-design-spec-v2 §9).
+     *
+     * Own token namespace `--orc-cfg-*` scoped on the `.dsh-orc-cfg` root so
+     * the panel no longer leans on DOCK_CSS's body-level `--orc-*` variables.
+     * Light values follow the design digest §2.1 verbatim; dark follows §2.2
+     * and is keyed off the host's `body[data-ds-dark-theme]` only — no
+     * `prefers-color-scheme`, no self-made theme attribute, no host colors.
+     * Breakpoints are container queries on `.dsh-orc-cfg__body`, never viewport
+     * media queries (a 1440 viewport with a 480 center column is a normal host
+     * state); the only media query kept is `prefers-reduced-motion`, scoped to
+     * the panel so it cannot touch host-owned DOM.
+     */
+    const PANEL_CSS = `
+.dsh-orc-cfg{
+  --orc-cfg-bg:#F4F6F8; --orc-cfg-surface:#FFFFFF; --orc-cfg-surface-2:#EAEFF3;
+  --orc-cfg-ink:#14212B; --orc-cfg-ink-2:#3E4E5B; --orc-cfg-ink-3:#566673;
+  --orc-cfg-line:#D5DDE4; --orc-cfg-line-strong:#7F8F9C;
+  --orc-cfg-accent:#0C5B66; --orc-cfg-accent-hover:#094A53; --orc-cfg-accent-ink:#FFFFFF; --orc-cfg-accent-soft:#DDEEF0;
+  --orc-cfg-ok:#196A43; --orc-cfg-ok-bg:#E2F1E9; --orc-cfg-warn:#7E4A0D; --orc-cfg-warn-bg:#FBF0DC;
+  --orc-cfg-danger:#A1242E; --orc-cfg-danger-bg:#F8E5E7; --orc-cfg-focus:#0C5B66;
+  --orc-cfg-font-sans:"SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei","Segoe UI",sans-serif;
+  --orc-cfg-font-mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --orc-cfg-fs-xs:12px; --orc-cfg-fs-sm:13px; --orc-cfg-fs-md:14px; --orc-cfg-fs-lg:15px; --orc-cfg-fs-xl:18px;
+  --orc-cfg-r-sm:4px; --orc-cfg-r-md:6px; --orc-cfg-r-lg:8px;
+  --orc-cfg-motion:150ms; --orc-cfg-ease:cubic-bezier(0.2,0,0,1);
+  --orc-cfg-bar-h:56px; /* fallback; measured live by ResizeObserver, never a fixed constant */
+  font-family:var(--orc-cfg-font-sans); font-size:var(--orc-cfg-fs-md); line-height:1.6; letter-spacing:0.01em;
+  color:var(--orc-cfg-ink); background:var(--orc-cfg-bg); -webkit-font-smoothing:antialiased;
+}
+body[data-ds-dark-theme] .dsh-orc-cfg{
+  --orc-cfg-bg:#121417; --orc-cfg-surface:#181C20; --orc-cfg-surface-2:#1E2429;
+  --orc-cfg-ink:#E8EEF2; --orc-cfg-ink-2:#B7C3CB; --orc-cfg-ink-3:#93A2AD;
+  --orc-cfg-line:#2A3238; --orc-cfg-line-strong:#5F6E79;
+  --orc-cfg-accent:#74C7D0; --orc-cfg-accent-hover:#8ED4DB; --orc-cfg-accent-ink:#0A1B1E; --orc-cfg-accent-soft:#1B2E33;
+  --orc-cfg-ok:#6FCB95; --orc-cfg-ok-bg:#14261C; --orc-cfg-warn:#E3AD63; --orc-cfg-warn-bg:#2A2115;
+  --orc-cfg-danger:#F08A92; --orc-cfg-danger-bg:#2F1A1E; --orc-cfg-focus:#74C7D0;
+}
+/* Low-specificity reset (lessons: element selectors must stay inside :where()). */
+.dsh-orc-cfg :where(button,input,select,textarea){font:inherit;color:inherit}
+.dsh-orc-cfg :focus-visible{outline:2px solid var(--orc-cfg-focus);outline-offset:2px}
+/* ---- the two host paths (main slot vs plugins row) ---- */
+.dsh-orc-cfg--panel{display:flex;flex-direction:column;flex:1 1 0%;min-height:0;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  padding:20px 24px 40px;
+  scroll-padding-top:calc(var(--dsh-frame-top-clearance,0px) + var(--orc-cfg-bar-h) + 8px)}
+.dsh-orc-cfg--panel > *{flex-shrink:0}
+.dsh-orc-cfg--panel .dsh-orc-cfg__body{max-width:1040px;margin-inline:auto;width:100%}
+.dsh-orc-cfg--panel[data-narrow="1"]{padding:14px 16px 32px}
+.dsh-orc-cfg--row{max-width:960px;margin-inline:auto}
+/* Both paths query this box; the row root carries it directly. */
+.dsh-orc-cfg__body{container-type:inline-size;container-name:dsh-orc-cfg;display:grid;gap:12px;min-width:0}
+/* ---- sticky tab bar (panel path only; row path never sticks) ---- */
+.dsh-orc-cfg__bar{background:var(--orc-cfg-bg);padding-bottom:8px;z-index:20;min-width:0}
+.dsh-orc-cfg--panel .dsh-orc-cfg__bar{position:sticky;
+  top:var(--dsh-frame-top-clearance,0px);
+  padding-top:var(--dsh-frame-top-clearance,0px);
+  z-index:20}
+.dsh-orc-cfg--row .dsh-orc-cfg__bar{position:static}
+/* hidden must win over class-declared display */
+.dsh-orc-cfg [hidden]{display:none!important}
+.dsh-orc-cfg__panel[hidden]{display:none!important}
+/* ---- three-column field row (info / control / feedback) ---- */
+.dsh-orc-cfg__row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,250px) minmax(130px,170px);
+  gap:4px 16px;padding:12px 0;min-width:0;align-items:start}
+.dsh-orc-cfg__row + .dsh-orc-cfg__row{border-top:1px solid var(--orc-cfg-line)}
+.dsh-orc-cfg__row:first-of-type{padding-top:4px}
+.dsh-orc-cfg__info{min-width:0}
+.dsh-orc-cfg__label{font-size:var(--orc-cfg-fs-sm);font-weight:600;display:block}
+.dsh-orc-cfg__hint{font-size:var(--orc-cfg-fs-xs);color:var(--orc-cfg-ink-3);margin:2px 0 0}
+.dsh-orc-cfg__control{min-width:0;display:flex;flex-direction:column;gap:6px}
+.dsh-orc-cfg__feedback{font-size:var(--orc-cfg-fs-xs);min-height:20px;min-width:0;overflow-wrap:break-word}
+/* ---- checkbox switches redrawn (input[type=checkbox] stays; user decision) ---- */
+.dsh-orc-cfg__switch{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:24px;margin:0;
+  border-radius:999px;border:1px solid var(--orc-cfg-line-strong);background:var(--orc-cfg-surface-2);
+  position:relative;cursor:pointer;
+  transition:background-color var(--orc-cfg-motion) var(--orc-cfg-ease),border-color var(--orc-cfg-motion) var(--orc-cfg-ease)}
+.dsh-orc-cfg__switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:999px;
+  background:var(--orc-cfg-surface);border:1px solid var(--orc-cfg-line-strong);
+  transition:transform var(--orc-cfg-motion) var(--orc-cfg-ease)}
+.dsh-orc-cfg__switch:checked{background:var(--orc-cfg-accent);border-color:var(--orc-cfg-accent)}
+.dsh-orc-cfg__switch:checked::after{transform:translateX(20px);background:var(--orc-cfg-accent-ink);border-color:var(--orc-cfg-accent-ink)}
+.dsh-orc-cfg__switch:disabled{opacity:.45;cursor:not-allowed}
+/* native multi-select checkboxes (askStyle) are not switches */
+.dsh-orc-cfg__check{accent-color:var(--orc-cfg-accent);width:24px;height:24px;margin:0;flex:none}
+/* ---- container-query breakpoints (no viewport media queries) ---- */
+@container dsh-orc-cfg (width < 680px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr) minmax(120px,40%)}
+  .dsh-orc-cfg__info{grid-column:1 / -1}
+}
+@container dsh-orc-cfg (width < 480px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)}
+}
+/* reduced motion: scoped to the panel so host-owned DOM is untouched */
+@media (prefers-reduced-motion: reduce){
+  .dsh-orc-cfg,.dsh-orc-cfg *,.dsh-orc-cfg *::before,.dsh-orc-cfg *::after{transition-duration:0.01ms!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+}
+`
+
+    /** Inject the panel stylesheet once. */
+    function ensurePanelCss() {
+      if (typeof document === 'undefined') return
+      if (document.querySelector('style[data-dsh-orchestrator-panel]') !== null) return
+      const tag = document.createElement('style')
+      tag.setAttribute('data-dsh-orchestrator-panel', '')
+      tag.textContent = PANEL_CSS
+      try {
+        document.head.appendChild(tag)
+      } catch {
+        // Hostile embedding (no real head): rendering still works inline-only.
+      }
+    }
+
     /** `data-chat-flow-kind` of a row, or null. */
     function flowKindOf(row) {
       return typeof row.getAttribute === 'function' ? row.getAttribute('data-chat-flow-kind') : null
@@ -6109,6 +6294,9 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       // Inject the stylesheet even when the dock is inactive: old sessions can
       // still replay switch rows after `/orchestrator off`.
       ensureDockCss()
+      // Panel stylesheet lands before any slot renders, same idempotent-once
+      // contract as the dock/toggle sheets; not a ctx.effect (none asserted).
+      ensurePanelCss()
       if (typeof document !== 'undefined') {
         let scheduled = false
         const recompute = () => mutePhaseReplies(document.body)
@@ -6181,7 +6369,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       inject: ['slots', 'locale', 'remote', 'remote.models', 'remote.session', 'uiConversation'],
       apply,
       __test: {
-        NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
+        NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, PANEL_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
         flowKindOf, reasoningTextOf, liveThinkTextOf, responseTextOf, liveResponseTextOf, sameReplyPreview, THINK_SPAN_BOUNDARY_KINDS,
         inspectorStore, OrchestratorInspector, phaseLogOf, inspectorReplyCountOf,
         activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
