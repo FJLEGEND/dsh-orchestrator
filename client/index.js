@@ -105,6 +105,10 @@ window.__ModuleLoader__.load({
         comboNew: '新建组合',
         comboNewPlaceholder: '组合名（如 glm）',
         comboDelete: '删除组合',
+        comboDeleteAria: '删除组合 {name}',
+        comboDeleteConfirm: '删除组合 orchestrator-{name}？该组合的 planner / executor 设置会一并删除。',
+        comboDeleteYes: '删除',
+        cancel: '取消',
         comboScopeHint: '组合只在全局作用域编辑；工作区覆盖仅作用于默认组合。',
         comboCurrent: '当前组合',
         errComboName: '组合名需用小写字母、数字或连字符（1–32 位），且不能是 orchestrator。',
@@ -136,7 +140,7 @@ window.__ModuleLoader__.load({
         failHint: '1–20，默认 2',
         roundsLabel: 'plan 最多 send-back 轮数',
         roundsShort: '复核轮数',
-        roundsHint: '1–10，默认 2',
+        roundsHint: '1–20，默认 10',
         askStyleTitle: '决策风格（需要用户拍板的类别）',
         askStyleHint: '留空 = 未配置：首次会话询问一次并记录；none = 全部由 agent 自行决策；否则勾选类别或填写自定义类别（逗号/顿号分隔）。工作区留空表示继承全局。',
         askStyleMode: '模式',
@@ -173,6 +177,8 @@ window.__ModuleLoader__.load({
         toolsSuggestAriaLabel: '工具名候选',
         errExtraToolName: '工具名 "{name}" 格式无效（仅允许字母/数字开头，包含字母、数字、_ . : / -，长度 1–128）。',
         autosaveInvalid: '有字段无效，未写入。',
+        saveSaving: '保存中…',
+        saveSaved: '已保存',
         retry: '重试',
         refused: 'Host 拒绝了这次写入（配置可能已在别处修改），请重试。',
         failed: '写入失败：{error}',
@@ -200,6 +206,7 @@ window.__ModuleLoader__.load({
         versionUpdate: '有新版本 {latest}',
         upgrade: '升级',
         upgrading: '升级中…',
+        upgradeConfirm: '升级到 {version}？升级后需重启应用才能生效。',
         versionUpgraded: '已升级到 {version}，重启应用后生效',
         upgradeFailed: '升级失败',
         dockTitle: 'Orchestrator',
@@ -334,6 +341,9 @@ window.__ModuleLoader__.load({
         quotaWinMonth: '月',
         tabLoop: '循环',
         tabDecision: '决策层',
+        tabModels: '模型',
+        tabTools: '工具与偏好',
+        tabsLabel: '配置页签',
         decisionIntro: '决策模型（Jev / Gemini Decisions）在循环的关键点给出快速判断；每处独立开关，默认全关，失败时自动回退到原有路径。',
         decisionScopeOnly: '决策层是全局配置，工作区作用域下不可编辑。',
         decisionEnabledTitle: '启用决策层',
@@ -364,6 +374,7 @@ window.__ModuleLoader__.load({
         decisionStatsHint: '统计来自本机 decisions.jsonl；calls = 调用次数，p50/p95 = 单次耗时分位数，一致率只算已比对事件。',
         decisionStatsEmpty: '暂无数据',
         decisionStatsDisabled: '决策层未开启',
+        decisionStatsFailed: '决策统计读取失败。',
         decisionStatsSite: '调用点',
         decisionStatsCalls: '次数',
         decisionStatsP50: 'p50',
@@ -427,6 +438,10 @@ window.__ModuleLoader__.load({
         comboNew: 'New combination',
         comboNewPlaceholder: 'Name (e.g. glm)',
         comboDelete: 'Delete combination',
+        comboDeleteAria: 'Delete combination {name}',
+        comboDeleteConfirm: 'Delete the combination orchestrator-{name}? Its planner / executor settings are removed too.',
+        comboDeleteYes: 'Delete',
+        cancel: 'Cancel',
         comboScopeHint: 'Combinations are edited in the global scope only; workspace overrides affect the default combination.',
         comboCurrent: 'Combo',
         errComboName: 'Use 1–32 lowercase letters, digits or hyphens; "orchestrator" is reserved.',
@@ -458,7 +473,7 @@ window.__ModuleLoader__.load({
         failHint: '1–20, default 2',
         roundsLabel: 'Maximum plan send-backs',
         roundsShort: 'review rounds',
-        roundsHint: '1–10, default 2',
+        roundsHint: '1–20, default 10',
         askStyleTitle: 'Decision style (categories needing your sign-off)',
         askStyleHint: 'Empty = not configured: ask once on the first session and save it; none = decide everything without asking; otherwise tick categories or type custom ones (comma-separated). An empty workspace value inherits the global one.',
         askStyleMode: 'Mode',
@@ -495,6 +510,8 @@ window.__ModuleLoader__.load({
         toolsSuggestAriaLabel: 'Tool name suggestions',
         errExtraToolName: 'Invalid tool name "{name}" (must start with a letter or digit and use only letters, digits, _, ., :, /, -; 1–128 chars).',
         autosaveInvalid: 'Some fields are invalid; not saved.',
+        saveSaving: 'Saving…',
+        saveSaved: 'Saved',
         retry: 'Retry',
         refused: 'The Host refused the write (the configuration may have changed elsewhere). Retry.',
         failed: 'Write failed: {error}',
@@ -522,6 +539,7 @@ window.__ModuleLoader__.load({
         versionUpdate: 'new version {latest}',
         upgrade: 'Upgrade',
         upgrading: 'Upgrading…',
+        upgradeConfirm: 'Upgrade to {version}? The app must be restarted after the upgrade to load it.',
         versionUpgraded: 'Upgraded to {version}; restart the app to load it',
         upgradeFailed: 'Upgrade failed',
         dockTitle: 'Orchestrator',
@@ -656,6 +674,9 @@ window.__ModuleLoader__.load({
         quotaWinMonth: 'month',
         tabLoop: 'Loop',
         tabDecision: 'Decision',
+        tabModels: 'Models',
+        tabTools: 'Tools & prefs',
+        tabsLabel: 'Configuration sections',
         decisionIntro: 'A decision model (Jev / Gemini Decisions) answers fast, bounded questions at key points in the loop. Every call site has its own switch, all default off, and any failure falls back to the existing path.',
         decisionScopeOnly: 'The decision layer is global configuration; it cannot be edited under a workspace scope.',
         decisionEnabledTitle: 'Enable the decision layer',
@@ -686,6 +707,7 @@ window.__ModuleLoader__.load({
         decisionStatsHint: 'Read from the local decisions.jsonl. calls = invocations, p50/p95 = per-call latency percentiles, agreement counts compared events only.',
         decisionStatsEmpty: 'No data yet',
         decisionStatsDisabled: 'Decision layer is off',
+        decisionStatsFailed: 'Failed to read decision statistics.',
         decisionStatsSite: 'Site',
         decisionStatsCalls: 'Calls',
         decisionStatsP50: 'p50',
@@ -1672,40 +1694,40 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- styles
 
     const S = {
-      page: { display: 'grid', gap: '18px', color: 'var(--dsw-alias-label-primary)', fontSize: '13px', lineHeight: '1.55' },
-      intro: { margin: 0, maxWidth: '72ch', color: 'var(--dsw-alias-label-secondary)' },
+      intro: { margin: 0, maxWidth: '72ch', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
       section: {
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         borderRadius: '10px',
         padding: '14px 16px',
         display: 'grid',
         gap: '12px',
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--orc-cfg-surface-2, var(--dsw-alias-bg-layer-1))',
       },
       sectionHead: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' },
       sectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600 },
-      sectionDesc: { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '12px' },
+      sectionDesc: { margin: 0, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', fontSize: '12px' },
       grid: { display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' },
-      field: { display: 'grid', gap: '4px', minWidth: 0 },
-      label: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
-      hint: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', margin: 0 },
+      label: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
+      hint: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', margin: 0 },
       control: {
         width: '100%',
         boxSizing: 'border-box',
         padding: '6px 8px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        background: 'var(--orc-cfg-surface, var(--dsw-alias-bg-base))',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
         font: 'inherit',
         fontSize: '13px',
       },
       switchRow: { display: 'flex', alignItems: 'flex-start', gap: '8px' },
-      switch: { marginTop: '2px', accentColor: 'var(--dsw-alias-state-business-primary)' },
+      switch: { marginTop: '2px', accentColor: 'var(--orc-cfg-accent, var(--dsw-alias-state-business-primary))' },
       footer: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
-      status: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', flex: '1 1 220px' },
-      error: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)' },
-      saved: { margin: 0, fontSize: '12px', color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))' },
+      status: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', flex: '1 1 220px' },
+      error: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))' },
+      feedback: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', minWidth: 0 },
+      feedbackOk: { margin: 0, fontSize: '12px', fontWeight: 550, color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))', minWidth: 0 },
+      feedbackWarn: { margin: 0, fontSize: '12px', color: 'var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary))', minWidth: 0 },
       warn: {
         display: 'flex',
         alignItems: 'center',
@@ -1715,9 +1737,9 @@ window.__ModuleLoader__.load({
         padding: '8px 12px',
         borderRadius: '6px',
         fontSize: '12px',
-        color: 'var(--dsw-alias-state-error-primary)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent)',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
+        color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        background: 'color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 10%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 30%, transparent)',
       },
       warnText: { margin: 0, flex: '1 1 240px' },
       suggest: {
@@ -1726,9 +1748,9 @@ window.__ModuleLoader__.load({
         margin: 0,
         padding: '4px',
         listStyle: 'none',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         borderRadius: '8px',
-        background: 'var(--dsw-alias-bg-layer-1)',
+        background: 'var(--orc-cfg-surface-2, var(--dsw-alias-bg-layer-1))',
       },
       suggestRow: {
         display: 'flex',
@@ -1738,11 +1760,11 @@ window.__ModuleLoader__.load({
         borderRadius: '6px',
         cursor: 'pointer',
         fontSize: '12px',
-        color: 'var(--dsw-alias-label-primary)',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
       },
-      suggestRowActive: { background: 'var(--dsw-alias-bg-module-platform)' },
+      suggestRowActive: { background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))' },
       suggestName: {
-        fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+        fontFamily: 'var(--orc-cfg-font-mono, var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace))',
         whiteSpace: 'nowrap',
       },
       suggestDesc: {
@@ -1751,82 +1773,111 @@ window.__ModuleLoader__.load({
         overflow: 'hidden',
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
       },
       badge: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         whiteSpace: 'nowrap',
       },
       badgeUsed: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        color: 'var(--dsw-alias-state-success-primary)',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, transparent)',
+        color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 30%, transparent)',
         whiteSpace: 'nowrap',
       },
       badgeMuted: {
         fontSize: '11px',
         padding: '1px 6px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         opacity: 0.7,
         whiteSpace: 'nowrap',
       },
-      actions: { display: 'flex', gap: '8px', marginLeft: 'auto' },
+      // `fontFamily` longhand, NOT the `font` shorthand: the selected tab
+      // merges `S.scopeActive` (fontWeight 600) over this object, and a
+      // shorthand here reset the weight to 400 (10-host-render-verification
+      // defect 5). Font inheritance itself stays covered by the PANEL_CSS
+      // `:where(button,input,select,textarea){font:inherit}` reset.
       button: {
         padding: '5px 12px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         background: 'transparent',
-        color: 'var(--dsw-alias-label-primary)',
-        font: 'inherit',
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
+        fontFamily: 'inherit',
         fontSize: '12px',
         cursor: 'pointer',
       },
       primary: {
         padding: '5px 12px',
         borderRadius: '6px',
-        border: '1px solid var(--dsw-alias-brand-primary)',
-        background: 'var(--dsw-alias-brand-primary)',
-        color: 'var(--dsw-alias-label-primary-foreground)',
+        border: '1px solid var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        background: 'var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        color: 'var(--orc-cfg-accent-ink, var(--orc-cfg-ink, var(--dsw-alias-label-primary)-foreground))',
         font: 'inherit',
         fontSize: '12px',
         cursor: 'pointer',
       },
-      panel: {
-        height: '100%',
-        boxSizing: 'border-box',
-        overflowY: 'auto',
-        padding: '28px 32px 48px',
-        display: 'grid',
-        gap: '16px',
-        alignContent: 'start',
-        maxWidth: '980px',
-        color: 'var(--dsw-alias-label-primary)',
+      // Destructive answer button of the delete-combo ask (prototype's
+      // btn--danger); colors only, layout keys stay out of inline styles.
+      buttonDanger: {
+        padding: '5px 12px',
+        borderRadius: '6px',
+        border: '1px solid var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        background: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
+        color: 'var(--orc-cfg-bg, #fff)',
+        font: 'inherit',
+        fontSize: '12px',
+        cursor: 'pointer',
       },
+      // Inline second-confirmation rows (delete combo, upgrade): question text
+      // left, answer buttons right, wrapping under narrow containers.
+      confirmRow: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
+        flexWrap: 'wrap',
+        margin: 0,
+        padding: '8px 12px',
+        borderRadius: '6px',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
+        background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))',
+      },
+      confirmText: {
+        margin: 0,
+        fontSize: '12px',
+        lineHeight: 1.5,
+        color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))',
+        flex: '1 1 260px',
+        minWidth: 0,
+      },
+      // Scroll / padding / column width live in PANEL_CSS `.dsh-orc-cfg--panel`
+      // now; inline layout keys here would override those class rules.
+      panel: { boxSizing: 'border-box' },
       panelHead: { display: 'grid', gap: '6px', maxWidth: '72ch', marginBottom: '2px' },
       panelTitle: { margin: 0, fontSize: '20px', fontWeight: 600, lineHeight: 1.3 },
-      panelDesc: { margin: 0, fontSize: '13px', lineHeight: 1.55, color: 'var(--dsw-alias-label-secondary)' },
+      panelDesc: { margin: 0, fontSize: '13px', lineHeight: 1.55, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
       scopeGroup: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' },
-      scopeLabel: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginRight: '2px' },
+      scopeLabel: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', marginRight: '2px' },
       scopeActive: {
-        borderColor: 'var(--dsw-alias-brand-primary)',
-        background: 'var(--dsw-alias-bg-module-platform)',
+        borderColor: 'var(--orc-cfg-accent, var(--dsw-alias-brand-primary))',
+        background: 'var(--orc-cfg-bg, var(--dsw-alias-bg-module-platform))',
         fontWeight: 600,
       },
       tabRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' },
       chipIdle: {
         fontSize: '12px',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid var(--dsw-alias-border-l2)',
+        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         whiteSpace: 'nowrap',
         fontVariantNumeric: 'tabular-nums',
       },
@@ -1835,68 +1886,72 @@ window.__ModuleLoader__.load({
         alignItems: 'center',
         gap: '8px',
         fontSize: '12px',
-        color: 'var(--orc-warn, var(--dsw-alias-state-warn-primary))',
+        color: 'var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary)) 35%, transparent)',
+        background: 'color-mix(in srgb, var(--orc-cfg-warn, var(--dsw-alias-state-warn-primary)) 10%, transparent)',
         whiteSpace: 'nowrap',
         fontVariantNumeric: 'tabular-nums',
       },
       chipUpgraded: {
         fontSize: '12px',
-        color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))',
+        color: 'var(--orc-cfg-ok, var(--dsw-alias-state-success-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 30%, transparent)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-success-primary) 8%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 30%, transparent)',
+        background: 'color-mix(in srgb, var(--orc-cfg-ok, var(--dsw-alias-state-success-primary)) 8%, transparent)',
         whiteSpace: 'nowrap',
       },
       chipFailed: {
         fontSize: '12px',
-        color: 'var(--dsw-alias-state-error-primary)',
+        color: 'var(--orc-cfg-danger, var(--dsw-alias-state-error-primary))',
         padding: '4px 10px',
         borderRadius: '999px',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 30%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 30%, transparent)',
         whiteSpace: 'nowrap',
       },
-      table: {
-        width: '100%',
-        borderCollapse: 'separate',
-        borderSpacing: 0,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        borderRadius: '8px',
-        overflow: 'hidden',
-        fontSize: '12.5px',
-      },
-      th: {
-        textAlign: 'left',
-        fontWeight: 600,
-        padding: '6px 10px',
-        borderBottom: '1px solid var(--dsw-alias-border-l2)',
-        color: 'var(--dsw-alias-label-secondary)',
-        whiteSpace: 'nowrap',
-      },
-      td: {
-        padding: '6px 10px',
-        borderBottom: '1px solid var(--orc-border-soft, var(--dsw-alias-border-l2))',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      thNum: { textAlign: 'right' },
-      tdNum: { textAlign: 'right' },
     }
 
     // ---------------------------------------------------------------- components
 
-    function Field({ label, hint, children, field }) {
-      return h('div', { style: S.field, 'data-field-row': field },
-        h('label', { style: S.label }, label),
-        children,
-        hint ? h('p', { style: S.hint }, hint) : null,
+    /**
+     * One writable field row as the three-column grid of PANEL_CSS
+     * (info / control / feedback; 03-ia-design-spec-v2 §6.2, §9.2). Layout
+     * lives entirely in the `dsh-orc-cfg__row` classes so the container
+     * queries can reflow it (2 columns < 680px, 1 column < 480px); colors may
+     * stay inline on the cells.
+     *
+     * The extra `dsh-orc-cfg__cell` wrapper is the row's own inline-size
+     * container: when the Field lands inside an `S.grid` cell (routing,
+     * decision backend, loop limits, …) the row measures its cell, not the
+     * whole body, and the `dsh-orc-cfg__cell` container query stacks it
+     * vertically instead of crushing the three-column grid into ~170px
+     * (10-host-render-verification defect 1). A row cannot query itself, so
+     * the wrapper is what makes the stacking measurable.
+     */
+    function Field({ label, hint, children, field, feedback = null }) {
+      return h('div', { className: 'dsh-orc-cfg__cell' },
+        h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': field },
+          h('div', { className: 'dsh-orc-cfg__info' },
+            h('label', { className: 'dsh-orc-cfg__label', style: S.label }, label),
+            hint ? h('p', { className: 'dsh-orc-cfg__hint', style: S.hint }, hint) : null,
+          ),
+          h('div', { className: 'dsh-orc-cfg__control' },
+            children,
+          ),
+          feedback,
+        ),
       )
     }
 
-    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error }) {
+    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error, errorId, feedback = null }) {
+      // A route error marks every control of the route invalid (the failure is
+      // about the route as a whole); aria-describedby targets the section's
+      // `data-error` node. Cleared together with the error (defect 2).
+      const invalidProps = error !== null && errorId !== undefined
+        ? { 'aria-invalid': true, 'aria-describedby': errorId }
+        : {}
       const route = values[role]
       const modelInfo = modelOf(groups, route.provider, route.model)
       const group = Array.isArray(groups) ? groups.find(candidate => candidate.id === route.provider) : undefined
@@ -1919,7 +1974,8 @@ window.__ModuleLoader__.load({
           h('h4', { style: S.sectionTitle }, t(role === 'planner' ? 'plannerTitle' : 'executorTitle')),
         ),
         h('p', { style: S.sectionDesc }, t(role === 'planner' ? 'plannerDesc' : 'executorDesc')),
-        error ? h('p', { style: S.error, 'data-error': `${role}` }, error) : null,
+        error ? h('p', { style: S.error, 'data-error': `${role}`, id: errorId }, error) : null,
+        feedback,
         h('div', { style: S.grid },
           h(Field, { label: t('provider'), field: `${role}.provider` },
             h('select', {
@@ -1928,6 +1984,7 @@ window.__ModuleLoader__.load({
               disabled,
               'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('provider')}`,
               'data-field': `${role}.provider`,
+              ...invalidProps,
               onChange: event => { onRoute(role, 'provider', event.target.value) },
             },
             h('option', { value: '' }, t('pickProvider')),
@@ -1947,6 +2004,7 @@ window.__ModuleLoader__.load({
                 placeholder: t('manualModel'),
                 'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('model')}`,
                 'data-field': `${role}.model`,
+                ...invalidProps,
                 onChange: event => { onRoute(role, 'model', event.target.value) },
               })
               : h('select', {
@@ -1955,6 +2013,7 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('model')}`,
                 'data-field': `${role}.model`,
+                ...invalidProps,
                 onChange: event => { onRoute(role, 'model', event.target.value) },
               },
               h('option', { value: '' }, t('pickModel')),
@@ -1971,6 +2030,7 @@ window.__ModuleLoader__.load({
               disabled,
               'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('effort')}`,
               'data-field': `${role}.effort`,
+              ...invalidProps,
               onChange: event => { onRoute(role, 'effort', event.target.value) },
             },
             h('option', { value: '' }, t('effortDefault')),
@@ -1998,25 +2058,144 @@ window.__ModuleLoader__.load({
      */
     /** Debounce delay for number inputs and the new-combo name. */
     const AUTOSAVE_DEBOUNCE_MS = 400
+    /** Tab order of the four configuration sections (03-ia-design-spec-v2 §2). */
+    const TAB_KEYS = ['models', 'loop', 'decision', 'tools']
+    // Inline write feedback (per field row): a write that settles within
+    // SAVING_VISIBLE_AFTER_MS never flashes 「保存中」; 「已保存」 stays for
+    // SAVED_VISIBLE_MS. The debounce window itself stays silent.
+    const SAVING_VISIBLE_AFTER_MS = 150
+    const SAVED_VISIBLE_MS = 2500
 
-    function FormBody({ t, state, mutate }) {
+    /**
+     * The shared configuration body of both host slots. `layout` selects the
+     * path (03-ia-design-spec-v2 §9.1): `'panel'` (sidebar slot) or `'row'`
+     * (plugins row). Exactly one element per path carries the token-scope root
+     * class `.dsh-orc-cfg`; the panel path's root is OrchestratorPanel's outer
+     * shell, so this body stays neutral (`dsh-orc-cfg__body` only) and no row
+     * rule can ever hit it.
+     */
+    function FormBody({ t, state, mutate, layout }) {
       const snapshot = state
       const [catalog, setCatalog] = useState(() => (catalogStore !== null ? catalogStore.snapshot() : { status: 'idle', groups: [], error: null }))
       const [draft, setDraft] = useState(null)
       const [fieldErrors, setFieldErrors] = useState({})
+      // Inline write feedback per field row: 'saving' | 'saved' | 'warn'
+      // (blocked by another field's validation error). Success feedback is
+      // deliberately NOT a live region: with every field autosaving, per-row
+      // announcements would be noise (03-ia-design-spec-v2 §6.2).
+      const [fieldFeedback, setFieldFeedback] = useState({})
+      const savedTimersRef = useRef({})
+      // Sticky tab bar of the panel path; measured live so `--orc-cfg-bar-h`
+      // (scroll-padding-top) follows wrapped labels instead of a CSS constant.
+      const barRef = useRef(null)
       const [notice, setNotice] = useState(null)
+      // Field errors merge per key: a whole-map replace would hide every error
+      // but the last one when several fields are invalid at once. `comboNew`
+      // (the create-combo input) is managed locally, not by validate(), so it
+      // survives both a failed and a successful write.
+      const setFieldError = (key, error) => {
+        setFieldErrors(prev => {
+          const next = { ...prev }
+          if (error === null) delete next[key]
+          else next[key] = error
+          return next
+        })
+      }
+      // Replace all config-field keys with validate()'s result, keeping the
+      // local create-combo error untouched.
+      const applyValidateErrors = (fields) => {
+        setFieldErrors(prev => {
+          const next = Object.hasOwn(prev, 'comboNew') ? { comboNew: prev.comboNew } : {}
+          return Object.assign(next, fields)
+        })
+      }
+      const clearSavedTimer = (field) => {
+        const timer = savedTimersRef.current[field]
+        if (timer !== undefined) { clearTimeout(timer); delete savedTimersRef.current[field] }
+      }
+      const setFieldFeedbackKind = (field, kind) => {
+        setFieldFeedback(prev => {
+          const next = { ...prev }
+          if (kind === null) delete next[field]
+          else next[field] = kind
+          return next
+        })
+      }
+      // 「已保存」 for 2.5s; re-saving the same field resets its timer.
+      const showSavedFeedback = (field) => {
+        clearSavedTimer(field)
+        setFieldFeedbackKind(field, 'saved')
+        savedTimersRef.current[field] = setTimeout(() => {
+          delete savedTimersRef.current[field]
+          setFieldFeedback(prev => {
+            if (prev[field] !== 'saved') return prev
+            const next = { ...prev }
+            delete next[field]
+            return next
+          })
+        }, SAVED_VISIBLE_MS)
+      }
+      const clearAllFeedback = () => {
+        for (const timer of Object.values(savedTimersRef.current)) clearTimeout(timer)
+        savedTimersRef.current = {}
+        setFieldFeedback({})
+      }
+      // The inline feedback slot of a field row (`data-feedback`). Deliberately
+      // no aria-live/role: failures go through the notice bar's role=alert.
+      const fbSpan = (key, slotKey = key) => {
+        const kind = fieldFeedback[key]
+        if (kind === undefined) return null
+        return h('span', {
+          className: 'dsh-orc-cfg__feedback',
+          style: kind === 'saved' ? S.feedbackOk : kind === 'warn' ? S.feedbackWarn : S.feedback,
+          'data-feedback': slotKey,
+          'data-feedback-state': kind,
+        },
+        kind === 'saved' ? t('saveSaved') : kind === 'saving' ? t('saveSaving') : t('autosaveInvalid'))
+      }
+      // DOM id of a field row's inline error node (`data-error='<key>'`). The
+      // control's aria-describedby points here so a screen reader announces the
+      // failure from the control itself, not only from the inline text
+      // (10-host-render-verification defect 2).
+      const errorNodeId = (key) => `dsh-orc-cfg-err-${key}`
+      // Every writable control with a merged error advertises it:
+      // aria-invalid on the control itself + aria-describedby to the row's
+      // error node. Both clear with the error; the invalid value still stays
+      // in the draft and is never written (the 零写入 contract is unchanged).
+      const invalidProps = (key) => (fieldErrors[key] !== undefined
+        ? { 'aria-invalid': true, 'aria-describedby': errorNodeId(key) }
+        : {})
       const [scope, setScope] = useState(() => readScopeChoice() || GLOBAL_SCOPE)
       const [comboTab, setComboTab] = useState('orchestrator')
-      // The page has two top-level tabs; `loop` is the historical body and the
-      // default, so an existing user opens exactly the page they expect.
-      const [pageTab, setPageTab] = useState('loop')
-      const [decisionStats, setDecisionStats] = useState(null)
+      // Four top-level tabs (03-ia-design-spec-v2 §2); `models` is the default
+      // because it answers "who is working" (routes first). All four tabpanels
+      // stay mounted and inactive ones only flip `hidden`, so the tools-page
+      // fields remain in the default render tree (05 §2.2).
+      const [pageTab, setPageTab] = useState('models')
+      // Decision telemetry: 'loading' until the first Decision-tab read
+      // settles, then 'ready' or 'failed'. Failures must not masquerade as
+      // “no data” (03-ia-design-spec-v2 §8.2); no old table is kept.
+      const [decisionStats, setDecisionStats] = useState({ status: 'loading', value: null })
       // Version chip: one `check` per mount (plus explicit retries via
       // `checkEpoch`), one `run` per click. `check` is only a version string
       // — the chip stays hidden while it is pending or failed, so an old host
       // (route not registered yet) shows nothing.
       const [upgrade, setUpgrade] = useState({ phase: 'idle', reply: null })
       const [checkEpoch, setCheckEpoch] = useState(0)
+      // Inline second-confirmation asks (03-ia-design-spec-v2 §6.5): the combo
+      // ask holds the name awaiting confirmation, the upgrade ask is open/closed.
+      // Both collapse on cancel or once the issued request settles — success and
+      // failure alike; failures are owned by the chip failed state (upgrade) or
+      // the notice bar (writes), never by the ask block itself.
+      const [deleteAsk, setDeleteAsk] = useState(null)
+      const [upgradeAsk, setUpgradeAsk] = useState(false)
+      // Set between the confirm click and the delete write's settle: guards
+      // re-entry, keeps the ask block open with aria-disabled buttons, and arms
+      // the settle-and-collapse effect below.
+      const deleteSettleRef = useRef(null)
+      // Same tick double-click guard for upgrade-confirm (a ref read is the only
+      // synchronous guard; state lags one render).
+      const upgradeLockRef = useRef(false)
       const [newComboName, setNewComboName] = useState('')
       const [workspaceRows, setWorkspaceRows] = useState(() => (workspaceStore !== null ? workspaceStore.snapshot() : []))
       // Sticky editor mode for askStyle: 'auto' follows the stored value, but
@@ -2031,8 +2210,9 @@ window.__ModuleLoader__.load({
       // Set while an explicit reset-to-global is pending for plannerExtraTools,
       // so the override badge clears before the Host snapshot catches up.
       const [extraToolsReset, setExtraToolsReset] = useState(false)
-      // Tool catalog for the plannerExtraTools input: fetched once on entering
-      // the Loop tab, reused while fresh, refetched after a refocus when stale.
+      // Tool catalog for the plannerExtraTools input: fetched once on mount,
+      // reused while fresh (60s TTL), refetched on tab switch / refocus when
+      // stale (03-ia-design-spec-v2 §8.3).
       const [toolCatalog, setToolCatalog] = useState({ status: 'idle', reply: null })
       const [suggestOpen, setSuggestOpen] = useState(false)
       const [suggestIndex, setSuggestIndex] = useState(0)
@@ -2088,29 +2268,48 @@ window.__ModuleLoader__.load({
       useEffect(() => (workspaceStore === null
         ? undefined
         : workspaceStore.subscribe(() => { setWorkspaceRows(workspaceStore.snapshot()) })), [])
-      // Tool catalog: one read when the Loop tab opens (or on mount when it is
-      // the active tab); a live reply inside TTL is reused across mounts.
+      // Tool catalog (03-ia-design-spec-v2 §8.3, 05 §2.3): two effects so a
+      // response in flight is never dropped by a tab change.
+      // - Mount effect: one fetch on mount regardless of the active tab; the
+      //   live and in-flight flags only reset when FormBody unmounts.
+      // - Tab effect: refetches on every tab switch only after the 60s TTL —
+      //   loadToolCatalog reuses the fresh memo (no request) otherwise, and
+      //   never touches the live flag.
       useEffect(() => {
         catalogLiveRef.current = true
-        if (pageTab === 'loop') loadToolCatalog()
-        return () => { catalogLiveRef.current = false }
-      }, [pageTab])
-      // Read-only stats: one RPC when the Decision tab opens. A missing
-      // connection or a failed call leaves the table empty — never block the
-      // settings form on telemetry.
+        loadToolCatalog()
+        return () => {
+          catalogLiveRef.current = false
+          catalogInFlightRef.current = false
+        }
+      }, [])
+      useEffect(() => { loadToolCatalog() }, [pageTab])
+      // Read-only stats: one RPC when the Decision tab opens — no polling
+      // while the tab stays open (05 §2.5). `ok:false`, a malformed envelope,
+      // an exception, or a missing connection service all surface as a
+      // distinct failed state; the previous table is never kept.
       useEffect(() => {
         if (pageTab !== 'decision') return
         let live = true
         const host = pluginCtx
-        if (host === null) return
-        const connection = typeof host.get === 'function' ? host.get('connection') : host.connection
-        if (!connection || typeof connection.rpc?.call !== 'function') return
+        const connection = host === null ? null : typeof host.get === 'function' ? host.get('connection') : host.connection
+        if (!connection || typeof connection.rpc?.call !== 'function') {
+          if (live) setDecisionStats({ status: 'failed', value: null })
+          return
+        }
+        if (live) setDecisionStats({ status: 'loading', value: null })
         connection.rpc.call('/api', DECISION_STATS_RPC_METHOD, {})
           .then(result => {
+            if (!live) return
+            if (result && typeof result === 'object' && result.ok === false) {
+              setDecisionStats({ status: 'failed', value: null })
+              return
+            }
             const value = result && typeof result === 'object' && result.ok === true ? result.value : result && result.ok === undefined ? result : null
-            if (live) setDecisionStats(value && typeof value === 'object' ? value : null)
+            if (value && typeof value === 'object') setDecisionStats({ status: 'ready', value })
+            else setDecisionStats({ status: 'failed', value: null })
           })
-          .catch(() => { if (live) setDecisionStats(null) })
+          .catch(() => { if (live) setDecisionStats({ status: 'failed', value: null }) })
         return () => { live = false }
       }, [pageTab])
 
@@ -2134,6 +2333,44 @@ window.__ModuleLoader__.load({
           .catch(() => { if (live) setUpgrade({ phase: 'idle', reply: null }) })
         return () => { live = false }
       }, [checkEpoch])
+
+      // Panel path only: measure the sticky bar's real height into
+      // `--orc-cfg-bar-h` on the `.dsh-orc-cfg--panel` scroll root (used by its
+      // scroll-padding-top) and flag ≤480px containers via `data-narrow`. A CSS
+      // constant cannot track wrapped tabs (03-ia-design-spec-v2 §9.2/§9.4).
+      // Everything is guarded: fake-DOM tests and hostile hosts have neither
+      // the element nor ResizeObserver, and must not throw.
+      useEffect(() => {
+        if (layout !== 'panel') return undefined
+        const bar = barRef.current
+        if (!bar || typeof bar.closest !== 'function') return undefined
+        const rootEl = typeof bar.closest === 'function' ? bar.closest('.dsh-orc-cfg--panel') : null
+        const bodyEl = bar.parentElement
+        if (!rootEl || !bodyEl) return undefined
+        const measure = () => {
+          try {
+            const style = typeof rootEl.style === 'object' && rootEl.style !== null ? rootEl.style : null
+            if (style && typeof style.setProperty === 'function') {
+              style.setProperty('--orc-cfg-bar-h', `${bar.offsetHeight}px`)
+            }
+            const width = typeof bodyEl.getBoundingClientRect === 'function' ? bodyEl.getBoundingClientRect().width : 0
+            if (typeof rootEl.setAttribute === 'function') {
+              rootEl.setAttribute('data-narrow', width > 0 && width < 480 ? '1' : '0')
+            }
+          } catch {
+            // Cosmetic measurement only; never break rendering over it.
+          }
+        }
+        if (typeof ResizeObserver === 'undefined') return undefined
+        const observer = new ResizeObserver(() => { measure() })
+        try {
+          observer.observe(bodyEl)
+        } catch {
+          return undefined
+        }
+        measure()
+        return () => { observer.disconnect() }
+      }, [layout])
 
       /** Run the upgrade, then re-check so the chip reflects the new pin. */
       const runUpgrade = () => {
@@ -2200,25 +2437,60 @@ window.__ModuleLoader__.load({
         : (values.combos[comboTab] || { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') })
       const usable = snapshot !== undefined && snapshot.status === 'ready'
       const writable = usable && snapshot.writable === true
-      const saving = pendingRef.current !== null
+      // Only a write in flight counts as saving; the refused/thrown payload
+      // object keeps the notice bar's Retry clickable until a Retry succeeds.
+      const saving = pendingRef.current === true
       const disabled = !writable
+
+      // Targeted rollback for a failed combo deletion (09-delete-failure-decision
+      // §3): the host still holds the combo (refusal keeps the accepted doc;
+      // a thrown write never applied), so the optimistic draft must show the
+      // row again. Merge only the deleted combo from `base` back into the
+      // current draft — never `setDraft(null)`, which would drop every other
+      // field's concurrent edits. `pendingRef.values` stays deletion-shaped so
+      // Retry still re-sends exactly the same unset.
+      const restoreFailedComboDelete = (draftValue, baseValues, ops) => {
+        const deleted = ops.find(op =>
+          op !== null && typeof op === 'object'
+          && op.op === 'unset' && Array.isArray(op.path)
+          && op.path.length === 2 && op.path[0] === 'combos')
+        if (deleted === undefined || draftValue === null) return draftValue
+        const name = deleted.path[1]
+        const draftCombos = draftValue.values.combos
+        const baseCombos = baseValues.combos
+        if (baseCombos === undefined || !Object.hasOwn(baseCombos, name)) return draftValue
+        if (draftCombos !== undefined && Object.hasOwn(draftCombos, name)) return draftValue
+        return {
+          ...draftValue,
+          values: { ...draftValue.values, combos: { ...draftCombos, [name]: baseCombos[name] } },
+        }
+      }
 
       // One write of `next`; called by every autosave. `revision` is left to
       // the Host's fence chain (`expectedRevision ?? pendingRevision ??
       // snapshot.revision`) so a Retry after a conflict never re-sends a stale
       // revision. `after` runs once this write settles, so a queued change
-      // never overlaps it.
-      const commit = async (next, scopePath, base, after, unsetLeaves = null) => {
+      // never overlaps it. `field` is the edited field's key: it routes the
+      // inline row feedback (03-ia-design-spec-v2 §6.2, 05 §3.2-2).
+      const commit = async (next, scopePath, base, after, unsetLeaves = null, field = null) => {
         if (!mutate || !writable) { if (after) after(); return }
         const errors = validate(next, t)
         if (errors.length > 0) {
-          setFieldErrors(errorsToFields(errors, t))
-          setNotice({ kind: 'error', text: t('autosaveInvalid') })
+          // Validation feedback lives on the field rows only: the notice bar
+          // is reserved for writes that were sent and refused/threw.
+          const invalidFields = errorsToFields(errors, t)
+          applyValidateErrors(invalidFields)
           pendingRef.current = null
+          // A legal field blocked by another field's error shows the shared
+          // warning on its own row; the invalid fields keep their own red text.
+          if (field !== null && !Object.hasOwn(invalidFields, field)) {
+            clearSavedTimer(field)
+            setFieldFeedbackKind(field, 'warn')
+          }
           if (after) after()
           return
         }
-        setFieldErrors({})
+        applyValidateErrors({})
         const ops = scopePath === null
           ? diffOps(base, next)
           : workspaceOps(globalDraft, scopePath, next, previousOverride, unsetLeaves === null ? undefined : { unset: unsetLeaves })
@@ -2229,6 +2501,12 @@ window.__ModuleLoader__.load({
           if (after) after()
           return
         }
+        // 「保存中」 only once the write is actually in flight and still
+        // unsettled after SAVING_VISIBLE_AFTER_MS — fast writes skip it.
+        let savingTimer = null
+        if (field !== null) {
+          savingTimer = setTimeout(() => { savingTimer = null; setFieldFeedbackKind(field, 'saving') }, SAVING_VISIBLE_AFTER_MS)
+        }
         pendingRef.current = true
         try {
           const ok = await mutate(ops)
@@ -2237,23 +2515,37 @@ window.__ModuleLoader__.load({
             setDraft(null)
             setNotice(null)
             pendingRef.current = null
+            // Success lands on the edited field's row; the notice stays gone.
+            if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+            if (field !== null) showSavedFeedback(field)
           } else {
             // Host refused (e.g. a concurrent edit): keep the latest values so
             // Retry re-commits them; the revision is resolved by the Host.
-            pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
-            setNotice({ kind: 'error', text: t('refused'), retry: true })
+            if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+            if (field !== null) setFieldFeedbackKind(field, null)
+            // A refused combo deletion un-hides the row again (batched with
+            // the notice, so the settle effect refocuses the restored entry).
+            if (field === 'combos') setDraft(prev => restoreFailedComboDelete(prev, base, ops))
+            pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
+            setNotice({ text: t('refused') })
           }
         } catch (error) {
-          pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
-          setNotice({ kind: 'error', text: t('failed', { error: String(error && error.message ? error.message : error) }), retry: true })
+          if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+          if (field !== null) setFieldFeedbackKind(field, null)
+          if (field === 'combos') setDraft(prev => restoreFailedComboDelete(prev, base, ops))
+          pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
+          setNotice({ text: t('failed', { error: String(error && error.message ? error.message : error) }) })
         } finally {
+          if (savingTimer !== null) clearTimeout(savingTimer)
           if (after) after()
         }
       }
 
       // Apply a local change and autosave it. `debounce` defers the write for
-      // keystroke-driven fields; all other controls write immediately.
-      const change = (transform, { debounce = false, unsetLeaves = null } = {}) => {
+      // keystroke-driven fields; all other controls write immediately. `field`
+      // is the edited field's key — it rides through the queue and the pending
+      // write so the row feedback always lands on the edited row.
+      const change = (transform, { field = null, debounce = false, unsetLeaves = null } = {}) => {
         const base = baseRef.current !== null && baseRef.current.scope === effectiveScope
           ? baseRef.current : { values: accepted }
         const next = transform(values)
@@ -2262,7 +2554,7 @@ window.__ModuleLoader__.load({
         // A write is in flight: park this change and commit it once the
         // previous one settles, so two writes never share a revision window.
         if (pendingRef.current === true) {
-          queuedRef.current = { transform, unsetLeaves }
+          queuedRef.current = { transform, unsetLeaves, field }
           return
         }
         const run = () => {
@@ -2272,8 +2564,8 @@ window.__ModuleLoader__.load({
             if (queued === null) return
             // Re-run the parked change against the state the settled write left.
             const latest = baseRef.current !== null && baseRef.current.scope === effectiveScope ? baseRef.current.values : serverAccepted
-            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves)
-          }, unsetLeaves)
+            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves, queued.field)
+          }, unsetLeaves, field)
         }
         if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
         if (debounce) timerRef.current = setTimeout(() => { timerRef.current = null; run() }, AUTOSAVE_DEBOUNCE_MS)
@@ -2285,13 +2577,14 @@ window.__ModuleLoader__.load({
         if (pending === null || typeof pending !== 'object') return
         const base = baseRef.current !== null && baseRef.current.scope === pending.scope ? baseRef.current.values : serverAccepted
         pendingRef.current = null
-        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null)
+        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null, pending.field ?? null)
       }
 
       const selectScope = (next) => {
         // Scope changes are local navigation only; no config value changes.
         setDraft(null)
         setNotice(null)
+        clearAllFeedback()
         setComboTab('orchestrator')
         setAskMode('auto')
         setExtraToolsText(null)
@@ -2303,7 +2596,42 @@ window.__ModuleLoader__.load({
       const toggleScoped = (checked) => {
         setScope(GLOBAL_SCOPE)
         writeScopeChoice(GLOBAL_SCOPE)
-        change(current => ({ ...current, workspaceScoped: checked }))
+        change(current => ({ ...current, workspaceScoped: checked }), { field: 'workspaceScoped' })
+      }
+
+      // Tab switching is local navigation only (03-ia-design-spec-v2 §5): the
+      // tool-candidate popover collapses, everything else (notice, row
+      // feedback, drafts) persists across tabs because all panels stay mounted.
+      const selectTab = (key) => {
+        setSuggestOpen(false)
+        setPageTab(key)
+      }
+      // Move DOM focus to the selected tab. Fake-DOM tests and hostile hosts
+      // have neither `document` nor focusable nodes; focus movement is cosmetic.
+      const focusTabId = (key) => {
+        try {
+          const el = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+            ? document.getElementById(`dsh-orc-cfg-tab-${key}`)
+            : null
+          if (el && typeof el.focus === 'function') el.focus()
+        } catch {
+          // Focus is a nicety; never break rendering over it.
+        }
+      }
+      // Roving tabindex keyboard model of the tablist: Left/Up and Right/Down
+      // cycle, Home jumps to the first and End to the last tab (§2.2).
+      const onTabKeyDown = (event) => {
+        const key = event && event.key
+        const idx = TAB_KEYS.indexOf(pageTab)
+        let next = null
+        if (key === 'ArrowRight' || key === 'ArrowDown') next = TAB_KEYS[(idx + 1) % TAB_KEYS.length]
+        else if (key === 'ArrowLeft' || key === 'ArrowUp') next = TAB_KEYS[(idx - 1 + TAB_KEYS.length) % TAB_KEYS.length]
+        else if (key === 'Home') next = TAB_KEYS[0]
+        else if (key === 'End') next = TAB_KEYS[TAB_KEYS.length - 1]
+        if (next === null) return
+        if (event && typeof event.preventDefault === 'function') event.preventDefault()
+        selectTab(next)
+        focusTabId(next)
       }
 
       const onRoute = (role, field, value) => {
@@ -2319,23 +2647,26 @@ window.__ModuleLoader__.load({
           if (field === 'provider') updated.model = ''
           if (field === 'provider' || field === 'model') updated.effort = ''
           return { ...current, combos: { ...current.combos, [comboTab]: { ...combo, [role]: updated } } }
-        })
+        }, { field: `${routeErrorPrefix}${role}` })
       }
 
       const addCombo = () => {
         const name = newComboName.trim()
+        // Name problems are local input errors: they show under the input and
+        // never reach the notice bar or the store.
         if (!COMBO_NAME_RE.test(name) || name === 'orchestrator') {
-          setNotice({ kind: 'error', text: t('errComboName') })
+          setFieldError('comboNew', t('errComboName'))
           return
         }
         if (Object.hasOwn(combosOf(values), name)) {
-          setNotice({ kind: 'error', text: t('errComboExists') })
+          setFieldError('comboNew', t('errComboExists'))
           return
         }
+        setFieldError('comboNew', null)
         change(current => ({
           ...current,
           combos: { ...current.combos, [name]: { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') } },
-        }))
+        }), { field: 'comboNew' })
         setComboTab(name)
         setNewComboName('')
       }
@@ -2345,17 +2676,101 @@ window.__ModuleLoader__.load({
           const combos = { ...current.combos }
           delete combos[name]
           return { ...current, combos }
-        })
+        }, { field: 'combos' })
         if (comboTab === name) setComboTab('orchestrator')
       }
+
+      // Move DOM focus to the first candidate that exists; no-op without a
+      // document (fake-DOM tests, hostile hosts). Cosmetic, like focusTabId.
+      const focusFirst = (selectors) => {
+        for (const selector of selectors) {
+          try {
+            const el = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+              ? document.querySelector(selector)
+              : null
+            if (el && typeof el.focus === 'function') { el.focus(); return }
+          } catch { /* cosmetic only; never break rendering over focus */ }
+        }
+      }
+
+      // --- inline second confirmations (03-ia-design-spec-v2 §6.5) -----------
+      // Collapse rule (uniform): cancel, or the issued request settles — the
+      // ask block never renders the outcome itself (chip failed state / notice
+      // bar own failures).
+      const askDeleteCombo = (name) => {
+        if (deleteSettleRef.current !== null) return
+        setDeleteAsk(name)
+      }
+      const cancelDeleteCombo = () => {
+        if (deleteSettleRef.current !== null) return
+        const name = deleteAsk
+        setDeleteAsk(null)
+        if (name !== null) focusFirst([`[data-combo-delete="${name}"]`])
+      }
+      const confirmDeleteCombo = () => {
+        const name = deleteAsk
+        if (name === null || deleteSettleRef.current !== null) return
+        if (!Object.hasOwn(values.combos, name)) { setDeleteAsk(null); return }
+        deleteSettleRef.current = name
+        deleteCombo(name)
+      }
+      // The delete write settles when its outcome lands in state: success
+      // feedback on `combos`, or a refusal/failure notice. That render
+      // collapses the ask and restores focus (entry → the combo's tab → the
+      // default tab; absent candidates are skipped, never stolen from body).
+      useEffect(() => {
+        const name = deleteSettleRef.current
+        if (name === null) return
+        if (notice === null && fieldFeedback.combos === undefined) return
+        deleteSettleRef.current = null
+        setDeleteAsk(null)
+        focusFirst([`[data-combo-delete="${name}"]`, `[data-combo="${name}"]`, '[data-combo="orchestrator"]'])
+      }, [notice, fieldFeedback])
+      // Focus lands inside the ask when it expands (user action only).
+      useEffect(() => {
+        if (deleteAsk !== null) focusFirst(['[data-action="combo-delete-confirm"]'])
+      }, [deleteAsk])
+
+      const openUpgradeAsk = () => {
+        if (upgrade.phase === 'running' || upgrade.phase === 'checking' || upgradeLockRef.current) return
+        // Clicking the entry again collapses the ask without issuing a run.
+        setUpgradeAsk(!upgradeAsk)
+      }
+      const cancelUpgradeAsk = () => {
+        // Once the run is out the ask is not cancellable any more.
+        if (upgrade.phase === 'running' || upgrade.phase === 'checking' || upgradeLockRef.current) return
+        setUpgradeAsk(false)
+        focusFirst(['[data-action="upgrade-run"]'])
+      }
+      const confirmUpgrade = () => {
+        if (upgradeLockRef.current || upgrade.phase === 'running' || upgrade.phase === 'checking') return
+        const chip = upgradeChipOf(upgrade.reply)
+        if (chip === null || !chip.button) { setUpgradeAsk(false); return }
+        upgradeLockRef.current = true
+        runUpgrade()
+      }
+      // The run settles (done or failed) → collapse the ask and restore focus:
+      // the entry first, else the retry control; when neither exists (upgraded
+      // chip) focus is not stolen.
+      useEffect(() => {
+        if (upgrade.phase !== 'done' && upgrade.phase !== 'failed') return
+        upgradeLockRef.current = false
+        setUpgradeAsk(false)
+        focusFirst(['[data-action="upgrade-run"]', '[data-action="upgrade-retry"]'])
+      }, [upgrade.phase])
+      useEffect(() => {
+        if (upgradeAsk) focusFirst(['[data-action="upgrade-confirm"]'])
+      }, [upgradeAsk])
 
       const onCount = (key, text) => {
         // Invalid numbers are kept in the draft and flagged but NOT written.
         const value = text === '' ? '' : Number(text)
-        change(current => ({ ...current, [key]: value }), { debounce: true })
+        change(current => ({ ...current, [key]: value }), { field: key, debounce: true })
         const limit = LIMITS[key]
         if (value === '' || !Number.isInteger(value) || value < limit.min || value > limit.max) {
-          setFieldErrors({ [key]: t('errRange', { min: limit.min, max: limit.max }) })
+          setFieldError(key, t('errRange', { min: limit.min, max: limit.max }))
+        } else {
+          setFieldError(key, null)
         }
       }
 
@@ -2380,20 +2795,21 @@ window.__ModuleLoader__.load({
         h('input', {
           id: `dsh-orchestrator-${key}`,
           type: 'checkbox',
+          className: 'dsh-orc-cfg__switch',
           style: S.switch,
           checked: values[key] === true,
           disabled: decisionDisabled,
           'data-field': key,
-          onChange: event => { change(current => ({ ...current, [key]: event.target.checked })) },
+          onChange: event => { change(current => ({ ...current, [key]: event.target.checked }), { field: key }) },
         }),
         h('div', {},
           h('label', { htmlFor: `dsh-orchestrator-${key}`, style: S.label }, t(label)),
           h('p', { style: S.hint }, t(hint)),
+          fbSpan(key),
         ),
       )
-      const decisionBody = h('div', { 'data-role': 'decision' },
+      const decisionBody = h('div', {},
         h('p', { style: S.intro }, t('decisionIntro')),
-        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
         scopedPath !== null ? h('p', { style: S.hint }, t('decisionScopeOnly')) : null,
         h('section', { style: S.section, 'data-role': 'decision-master' },
           decisionCheck('decisionEnabled', 'decisionEnabledTitle', 'decisionEnabledHint'),
@@ -2408,19 +2824,19 @@ window.__ModuleLoader__.load({
         h('section', { style: S.section, 'data-role': 'decision-backend' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionBackendTitle'))),
           h('div', { style: S.grid },
-            h(Field, { label: t('decisionBackendLabel'), hint: t('decisionBackendHint'), field: 'decisionBackend' },
+            h(Field, { label: t('decisionBackendLabel'), hint: t('decisionBackendHint'), field: 'decisionBackend', feedback: fbSpan('decisionBackend') },
               h('select', {
                 style: S.control,
                 value: values.decisionBackend,
                 disabled: decisionDisabled,
                 'aria-label': t('decisionBackendLabel'),
                 'data-field': 'decisionBackend',
-                onChange: event => { change(current => ({ ...current, decisionBackend: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionBackend: event.target.value }), { field: 'decisionBackend' }) },
               },
               h('option', { value: 'native' }, t('decisionBackendNative')),
               h('option', { value: 'go' }, t('decisionBackendGo'))),
             ),
-            h(Field, { label: t('decisionModelLabel'), hint: t('decisionModelHint'), field: 'decisionModel' },
+            h(Field, { label: t('decisionModelLabel'), hint: t('decisionModelHint'), field: 'decisionModel', feedback: fbSpan('decisionModel') },
               h('input', {
                 style: S.control,
                 type: 'text',
@@ -2429,10 +2845,10 @@ window.__ModuleLoader__.load({
                 placeholder: t('decisionModelPlaceholder'),
                 'aria-label': t('decisionModelLabel'),
                 'data-field': 'decisionModel',
-                onChange: event => { change(current => ({ ...current, decisionModel: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionModel: event.target.value }), { field: 'decisionModel' }) },
               }),
             ),
-            h(Field, { label: t('decisionTimeoutLabel'), hint: t('decisionTimeoutHint'), field: 'decisionTimeoutMs' },
+            h(Field, { label: t('decisionTimeoutLabel'), hint: t('decisionTimeoutHint'), field: 'decisionTimeoutMs', feedback: fbSpan('decisionTimeoutMs') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2443,11 +2859,12 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionTimeoutLabel'),
                 'data-field': 'decisionTimeoutMs',
+                ...invalidProps('decisionTimeoutMs'),
                 onChange: event => { onCount('decisionTimeoutMs', event.target.value) },
               }),
-              fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs' }, fieldErrors.decisionTimeoutMs) : null,
+              fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs', id: errorNodeId('decisionTimeoutMs') }, fieldErrors.decisionTimeoutMs) : null,
             ),
-            h(Field, { label: t('decisionRetentionLabel'), hint: t('decisionRetentionHint'), field: 'decisionLogRetentionDays' },
+            h(Field, { label: t('decisionRetentionLabel'), hint: t('decisionRetentionHint'), field: 'decisionLogRetentionDays', feedback: fbSpan('decisionLogRetentionDays') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2458,65 +2875,29 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionRetentionLabel'),
                 'data-field': 'decisionLogRetentionDays',
+                ...invalidProps('decisionLogRetentionDays'),
                 onChange: event => { onCount('decisionLogRetentionDays', event.target.value) },
               }),
-              fieldErrors.decisionLogRetentionDays ? h('span', { style: S.error, 'data-error': 'decisionLogRetentionDays' }, fieldErrors.decisionLogRetentionDays) : null,
+              fieldErrors.decisionLogRetentionDays ? h('span', { style: S.error, 'data-error': 'decisionLogRetentionDays', id: errorNodeId('decisionLogRetentionDays') }, fieldErrors.decisionLogRetentionDays) : null,
             ),
           ),
-        ),
-        h('section', { style: S.section, 'data-role': 'decision-stats' },
-          h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionStatsTitle'))),
-          h('p', { style: S.hint }, t('decisionStatsHint')),
-          (() => {
-            const sites = decisionStats && decisionStats.sites && typeof decisionStats.sites === 'object' ? decisionStats.sites : null
-            const rows = sites === null ? [] : ['classify', 'review', 'goal']
-            const hasData = rows.some(site => {
-              const row = sites && sites[site]
-              return row && (row.calls > 0 || row.compared > 0)
-            })
-            if (decisionStats && decisionStats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
-            if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
-            const cell = (key, value, numeric) => h('td', {
-              style: numeric ? Object.assign({}, S.td, S.tdNum) : S.td,
-              'data-field': key,
-            }, value)
-            const pct = row => row.compared > 0 ? `${Math.round(row.agreed / row.compared * 100)}%` : '—'
-            return h('table', { style: S.table, 'data-role': 'decision-stats-table' },
-              h('thead', {}, h('tr', {},
-                h('th', { style: S.th }, t('decisionStatsSite')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsCalls')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP50')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP95')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsAgreed')),
-              )),
-              h('tbody', {}, rows.map(site => {
-                const row = (sites && sites[site]) || {}
-                const calls = Number.isFinite(row.calls) ? row.calls : 0
-                const p50 = Number.isFinite(row.p50) ? Math.round(row.p50) : '—'
-                const p95 = Number.isFinite(row.p95) ? Math.round(row.p95) : '—'
-                return h('tr', { 'data-site': site },
-                  cell('site', site), cell('calls', calls, true), cell('p50', p50, true), cell('p95', p95, true), cell('agreed', pct(row), true),
-                )
-              })),
-            )
-          })(),
         ),
         h('section', { style: S.section, 'data-role': 'decision-review' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionReviewTitle2'))),
           h('div', { style: S.grid },
-            h(Field, { label: t('decisionReviewModeLabel'), hint: t('decisionReviewModeHint'), field: 'decisionReviewMode' },
+            h(Field, { label: t('decisionReviewModeLabel'), hint: t('decisionReviewModeHint'), field: 'decisionReviewMode', feedback: fbSpan('decisionReviewMode') },
               h('select', {
                 style: S.control,
                 value: values.decisionReviewMode,
                 disabled: decisionDisabled,
                 'aria-label': t('decisionReviewModeLabel'),
                 'data-field': 'decisionReviewMode',
-                onChange: event => { change(current => ({ ...current, decisionReviewMode: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionReviewMode: event.target.value }), { field: 'decisionReviewMode' }) },
               },
               h('option', { value: 'hint' }, t('decisionReviewModeHintOption')),
               h('option', { value: 'gate' }, t('decisionReviewModeGateOption'))),
             ),
-            h(Field, { label: t('decisionThresholdLabel'), hint: t('decisionThresholdHint'), field: 'decisionReviewThreshold' },
+            h(Field, { label: t('decisionThresholdLabel'), hint: t('decisionThresholdHint'), field: 'decisionReviewThreshold', feedback: fbSpan('decisionReviewThreshold') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2527,59 +2908,133 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionThresholdLabel'),
                 'data-field': 'decisionReviewThreshold',
+                ...invalidProps('decisionReviewThreshold'),
                 onChange: event => {
                   const raw = event.target.value
                   const next = raw === '' ? '' : Number(raw)
                   // An out-of-range ratio stays in the draft so the field shows
                   // what was typed; it is simply not written until it is valid.
-                  change(current => ({ ...current, decisionReviewThreshold: next }), { debounce: true })
+                  change(current => ({ ...current, decisionReviewThreshold: next }), { field: 'decisionReviewThreshold', debounce: true })
                   if (next === '' || !Number.isFinite(next) || next < 0 || next > 1) {
-                    setFieldErrors({ decisionReviewThreshold: t('errThreshold') })
+                    setFieldError('decisionReviewThreshold', t('errThreshold'))
+                  } else {
+                    setFieldError('decisionReviewThreshold', null)
                   }
                 },
               }),
               fieldErrors.decisionReviewThreshold
-                ? h('span', { style: S.error, 'data-error': 'decisionReviewThreshold' }, fieldErrors.decisionReviewThreshold)
+                ? h('span', { style: S.error, 'data-error': 'decisionReviewThreshold', id: errorNodeId('decisionReviewThreshold') }, fieldErrors.decisionReviewThreshold)
                 : null,
             ),
           ),
         ),
+        // Read-only telemetry closes the tab (03-ia-design-spec-v2 §2.4).
+        h('section', { style: S.section, 'data-role': 'decision-stats' },
+          h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionStatsTitle'))),
+          h('p', { style: S.hint }, t('decisionStatsHint')),
+          (() => {
+            if (decisionStats.status === 'loading') return null
+            if (decisionStats.status === 'failed') return h('p', { style: S.hint, 'data-role': 'decision-stats-failed' }, t('decisionStatsFailed'))
+            const stats = decisionStats.value
+            const sites = stats && stats.sites && typeof stats.sites === 'object' ? stats.sites : null
+            const rows = sites === null ? [] : ['classify', 'review', 'goal']
+            const hasData = rows.some(site => {
+              const row = sites && sites[site]
+              return row && (row.calls > 0 || row.compared > 0)
+            })
+            if (stats && stats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
+            if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
+            // Layout lives in PANEL_CSS `.dsh-orc-cfg__table` (classes, so the
+            // container queries can retighten it at 400/480/640); the wrap is
+            // the overflow guard (§9.5).
+            const cell = (key, value, numeric) => h('td', {
+              className: numeric ? 'num' : 'site',
+              'data-field': key,
+            }, value)
+            const pct = row => row.compared > 0 ? `${Math.round(row.agreed / row.compared * 100)}%` : '—'
+            return h('div', { className: 'dsh-orc-cfg__table-wrap' },
+              h('table', { className: 'dsh-orc-cfg__table', 'data-role': 'decision-stats-table' },
+              h('thead', {}, h('tr', {},
+                h('th', { className: 'site' }, t('decisionStatsSite')),
+                h('th', { className: 'num' }, t('decisionStatsCalls')),
+                h('th', { className: 'num' }, t('decisionStatsP50')),
+                h('th', { className: 'num' }, t('decisionStatsP95')),
+                h('th', { className: 'num' }, t('decisionStatsAgreed')),
+              )),
+              h('tbody', {}, rows.map(site => {
+                const row = (sites && sites[site]) || {}
+                const calls = Number.isFinite(row.calls) ? row.calls : 0
+                const p50 = Number.isFinite(row.p50) ? Math.round(row.p50) : '—'
+                const p95 = Number.isFinite(row.p95) ? Math.round(row.p95) : '—'
+                return h('tr', { 'data-site': site },
+                  cell('site', site), cell('calls', calls, true), cell('p50', p50, true), cell('p95', p95, true), cell('agreed', pct(row), true),
+                )
+              })),
+              ),
+            )
+          })(),
+        ),
       )
-      const loopBody = h('div', { 'data-role': 'loop' },
+      // Persistent scope bar, above the tab bar on both paths
+      // (03-ia-design-spec-v2 §2.3 #4): the workspaceScoped switch plus the
+      // workspace navigation buttons. Purely local navigation, no config value.
+      const scopeBar = h('section', { style: S.section, 'data-scope-bar': '' },
+        h('div', { style: S.switchRow },
+          h('input', {
+            id: 'dsh-orchestrator-workspace-scoped',
+            type: 'checkbox',
+            className: 'dsh-orc-cfg__switch',
+            style: S.switch,
+            checked: scoped,
+            disabled,
+            'data-field': 'workspaceScoped',
+            onChange: event => { toggleScoped(event.target.checked) },
+          }),
+          h('div', {},
+            h('label', { htmlFor: 'dsh-orchestrator-workspace-scoped', style: S.label }, t('workspaceScopedTitle')),
+            h('p', { style: S.hint }, t(scoped ? 'workspaceScopedOn' : 'workspaceScopedOff')),
+            fbSpan('workspaceScoped'),
+          ),
+        ),
+        scoped
+          ? h('div', { style: S.scopeGroup },
+            h('span', { style: S.scopeLabel }, t('scopeTitle')),
+            scopeButton(GLOBAL_SCOPE, t('scopeGlobal')),
+            known.map(row => scopeButton(row.path, row.title)),
+          )
+          : null,
+        scoped && known.length === 0 ? h('p', { style: S.hint }, t('noWorkspaces')) : null,
+        scoped && scopedPath !== null ? h('p', { style: S.hint }, t('workspaceOnlyHint')) : null,
+      )
+      // ---- models tab (03-ia-design-spec-v2 §2.4): intro → 「启用」 (#10) →
+      // 「组合」 (#3) → model-catalog hints → Planner (#4–6) → Executor (#7–9).
+      const modelsBody = h('div', {},
         h('p', { style: S.intro }, t('intro')),
-        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
-        h('section', { style: S.section, 'data-scope-bar': '' },
+        h('section', { style: S.section, 'data-role': 'models-enabled' },
           h('div', { style: S.switchRow },
             h('input', {
-              id: 'dsh-orchestrator-workspace-scoped',
+              id: 'dsh-orchestrator-enabled',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
-              checked: scoped,
+              checked: values.enabled,
               disabled,
-              'data-field': 'workspaceScoped',
-              onChange: event => { toggleScoped(event.target.checked) },
+              'data-field': 'enabled',
+              onChange: event => { change(current => ({ ...current, enabled: event.target.checked }), { field: 'enabled' }) },
             }),
             h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-workspace-scoped', style: S.label }, t('workspaceScopedTitle')),
-              h('p', { style: S.hint }, t(scoped ? 'workspaceScopedOn' : 'workspaceScopedOff')),
+              h('label', { htmlFor: 'dsh-orchestrator-enabled', style: S.label }, t('enabledTitle')),
+              h('p', { style: S.hint }, t(values.enabled ? 'enabledHintOn' : 'enabledHintOff')),
+              fbSpan('enabled'),
             ),
           ),
-          scoped
-            ? h('div', { style: S.scopeGroup },
-              h('span', { style: S.scopeLabel }, t('scopeTitle')),
-              scopeButton(GLOBAL_SCOPE, t('scopeGlobal')),
-              known.map(row => scopeButton(row.path, row.title)),
-            )
-            : null,
-          scoped && known.length === 0 ? h('p', { style: S.hint }, t('noWorkspaces')) : null,
-          scoped && scopedPath !== null ? h('p', { style: S.hint }, t('workspaceOnlyHint')) : null,
         ),
         scopedPath !== null
           ? h('section', { style: S.section, 'data-role': 'combos' },
             h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle'))),
             h('p', { style: S.hint }, t('comboScopeHint')))
           : h('section', { style: S.section, 'data-role': 'combos' },
-            h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle'))),
+            h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle')), fbSpan('combos')),
             h('div', { style: S.scopeGroup },
               h('button', {
                 key: 'orchestrator',
@@ -2603,7 +3058,8 @@ window.__ModuleLoader__.load({
                   disabled,
                   'data-combo-delete': name,
                   title: t('comboDelete'),
-                  onClick: (event) => { event.stopPropagation(); deleteCombo(name) },
+                  'aria-label': t('comboDeleteAria', { name }),
+                  onClick: (event) => { event.stopPropagation(); askDeleteCombo(name) },
                 }, '×'))),
             ),
             h('div', { style: S.scopeGroup },
@@ -2615,7 +3071,9 @@ window.__ModuleLoader__.load({
                 placeholder: t('comboNewPlaceholder'),
                 'aria-label': t('comboNewPlaceholder'),
                 'data-field': 'comboNew',
-                onChange: event => { setNewComboName(event.target.value) },
+                'aria-invalid': fieldErrors.comboNew !== undefined ? true : undefined,
+                'aria-describedby': fieldErrors.comboNew !== undefined ? 'dsh-orc-cfg-combo-new-error' : undefined,
+                onChange: event => { setNewComboName(event.target.value); setFieldError('comboNew', null) },
               }),
               h('button', {
                 type: 'button',
@@ -2623,7 +3081,33 @@ window.__ModuleLoader__.load({
                 disabled,
                 'data-action': 'comboNew',
                 onClick: addCombo,
-              }, t('comboNew')))),
+              }, t('comboNew'))),
+              fieldErrors.comboNew !== undefined
+                ? h('p', { style: S.error, id: 'dsh-orc-cfg-combo-new-error', 'data-error': 'comboNew' }, fieldErrors.comboNew)
+                : null,
+              fbSpan('comboNew'),
+              // Inline delete confirmation: question + answer buttons expanded
+              // under the combo rows (03-ia-design-spec-v2 §6.5). It collapses
+              // on cancel or once the delete write settles; a failed write is
+              // reported by the notice bar, never here.
+              deleteAsk !== null
+                ? h('div', { style: S.confirmRow, 'data-role': 'combo-delete-ask' },
+                  h('span', { style: S.confirmText }, t('comboDeleteConfirm', { name: deleteAsk })),
+                  h('button', {
+                    type: 'button',
+                    style: S.buttonDanger,
+                    'data-action': 'combo-delete-confirm',
+                    'aria-disabled': deleteSettleRef.current !== null ? 'true' : undefined,
+                    onClick: confirmDeleteCombo,
+                  }, t('comboDeleteYes')),
+                  h('button', {
+                    type: 'button',
+                    style: S.button,
+                    'data-action': 'combo-delete-cancel',
+                    'aria-disabled': deleteSettleRef.current !== null ? 'true' : undefined,
+                    onClick: cancelDeleteCombo,
+                  }, t('cancel')))
+                : null),
         catalog.status === 'loading' ? h('p', { style: S.hint }, t('catalogLoading')) : null,
         catalog.status === 'error' ? h('p', { style: S.hint }, t('catalogError')) : null,
         h(RoleSection, {
@@ -2635,6 +3119,8 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}planner`] ?? null,
+          errorId: errorNodeId(`${routeErrorPrefix}planner`),
+          feedback: fbSpan(`${routeErrorPrefix}planner`, 'planner'),
         }),
         h(RoleSection, {
           role: 'executor',
@@ -2645,45 +3131,22 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}executor`] ?? null,
+          errorId: errorNodeId(`${routeErrorPrefix}executor`),
+          feedback: fbSpan(`${routeErrorPrefix}executor`, 'executor'),
         }),
-        h('section', { style: S.section, 'data-role': 'loop' },
+      )
+      // ---- loop tab (03-ia-design-spec-v2 §2.4): 「循环阈值」 (#12–14) →
+      // 「并行执行」 (#15–18). The thresholds section renames its data-role from
+      // 'loop' to 'loop-thresholds' so it cannot collide with the loop tabpanel
+      // root (05 §2.2); no test references the section-level value. The
+      // enabled / quota switches moved to the models / tools tabs.
+      const loopBody = h('div', {},
+        h('section', { style: S.section, 'data-role': 'loop-thresholds' },
           h('div', { style: S.sectionHead },
             h('h4', { style: S.sectionTitle }, t('limitsTitle')),
           ),
-          h('div', { style: S.switchRow },
-            h('input', {
-              id: 'dsh-orchestrator-enabled',
-              type: 'checkbox',
-              style: S.switch,
-              checked: values.enabled,
-              disabled,
-              'data-field': 'enabled',
-              onChange: event => { change(current => ({ ...current, enabled: event.target.checked })) },
-            }),
-            h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-enabled', style: S.label }, t('enabledTitle')),
-              h('p', { style: S.hint }, t(values.enabled ? 'enabledHintOn' : 'enabledHintOff')),
-            ),
-          ),
-          h('div', { style: S.switchRow },
-            h('input', {
-              id: 'dsh-orchestrator-quota',
-              type: 'checkbox',
-              style: S.switch,
-              checked: values.quotaEnabled,
-              disabled: disabled || scopedPath !== null,
-              'data-field': 'quotaEnabled',
-              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked })) },
-            }),
-            h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-quota', style: S.label }, t('quotaTitle')),
-              h('p', { style: S.hint },
-                t(values.quotaEnabled ? 'quotaHintOn' : 'quotaHintOff'),
-                scopedPath !== null ? ` ${t('quotaScopeOnly')}` : ''),
-            ),
-          ),
           h('div', { style: S.grid },
-            h(Field, { label: t('stepCapLabel'), hint: t('stepCapHint'), field: 'executorStepCap' },
+            h(Field, { label: t('stepCapLabel'), hint: t('stepCapHint'), field: 'executorStepCap', feedback: fbSpan('executorStepCap') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2694,11 +3157,12 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('stepCapLabel'),
                 'data-field': 'executorStepCap',
+                ...invalidProps('executorStepCap'),
                 onChange: event => { onCount('executorStepCap', event.target.value) },
               }),
-              fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap' }, fieldErrors.executorStepCap) : null,
+              fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap', id: errorNodeId('executorStepCap') }, fieldErrors.executorStepCap) : null,
             ),
-            h(Field, { label: t('failLabel'), hint: t('failHint'), field: 'toolFailThreshold' },
+            h(Field, { label: t('failLabel'), hint: t('failHint'), field: 'toolFailThreshold', feedback: fbSpan('toolFailThreshold') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2709,11 +3173,12 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('failLabel'),
                 'data-field': 'toolFailThreshold',
+                ...invalidProps('toolFailThreshold'),
                 onChange: event => { onCount('toolFailThreshold', event.target.value) },
               }),
-              fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold' }, fieldErrors.toolFailThreshold) : null,
+              fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold', id: errorNodeId('toolFailThreshold') }, fieldErrors.toolFailThreshold) : null,
             ),
-            h(Field, { label: t('roundsLabel'), hint: t('roundsHint'), field: 'maxReviewRounds' },
+            h(Field, { label: t('roundsLabel'), hint: t('roundsHint'), field: 'maxReviewRounds', feedback: fbSpan('maxReviewRounds') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2724,9 +3189,10 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('roundsLabel'),
                 'data-field': 'maxReviewRounds',
+                ...invalidProps('maxReviewRounds'),
                 onChange: event => { onCount('maxReviewRounds', event.target.value) },
               }),
-              fieldErrors.maxReviewRounds ? h('span', { style: S.error, 'data-error': 'maxReviewRounds' }, fieldErrors.maxReviewRounds) : null,
+              fieldErrors.maxReviewRounds ? h('span', { style: S.error, 'data-error': 'maxReviewRounds', id: errorNodeId('maxReviewRounds') }, fieldErrors.maxReviewRounds) : null,
             ),
           ),
         ),
@@ -2738,19 +3204,21 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'dsh-orchestrator-parallel',
               type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
               style: S.switch,
               checked: values.parallelEnabled,
               disabled,
               'data-field': 'parallelEnabled',
-              onChange: event => { change(current => ({ ...current, parallelEnabled: event.target.checked })) },
+              onChange: event => { change(current => ({ ...current, parallelEnabled: event.target.checked }), { field: 'parallelEnabled' }) },
             }),
             h('div', {},
               h('label', { htmlFor: 'dsh-orchestrator-parallel', style: S.label }, t('parallelTitle')),
               h('p', { style: S.hint }, t(values.parallelEnabled ? 'parallelHintOn' : 'parallelHintOff')),
+              fbSpan('parallelEnabled'),
             ),
           ),
           h('div', { style: S.grid },
-            h(Field, { label: t('maxParallelLabel'), hint: t('maxParallelHint'), field: 'maxParallelTasks' },
+            h(Field, { label: t('maxParallelLabel'), hint: t('maxParallelHint'), field: 'maxParallelTasks', feedback: fbSpan('maxParallelTasks') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2761,11 +3229,12 @@ window.__ModuleLoader__.load({
                 disabled: disabled || !values.parallelEnabled,
                 'aria-label': t('maxParallelLabel'),
                 'data-field': 'maxParallelTasks',
+                ...invalidProps('maxParallelTasks'),
                 onChange: event => { onCount('maxParallelTasks', event.target.value) },
               }),
-              fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks' }, fieldErrors.maxParallelTasks) : null,
+              fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks', id: errorNodeId('maxParallelTasks') }, fieldErrors.maxParallelTasks) : null,
             ),
-            h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs' },
+            h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs', feedback: fbSpan('taskTimeoutMs') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2776,11 +3245,12 @@ window.__ModuleLoader__.load({
                 disabled: disabled || !values.parallelEnabled,
                 'aria-label': t('taskTimeoutLabel'),
                 'data-field': 'taskTimeoutMs',
+                ...invalidProps('taskTimeoutMs'),
                 onChange: event => { onCount('taskTimeoutMs', event.target.value) },
               }),
-              fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs' }, fieldErrors.taskTimeoutMs) : null,
+              fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs', id: errorNodeId('taskTimeoutMs') }, fieldErrors.taskTimeoutMs) : null,
             ),
-            h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy' },
+            h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy', feedback: fbSpan('parallelFailurePolicy') },
               h('select', {
                 style: S.control,
                 value: values.parallelFailurePolicy,
@@ -2789,11 +3259,36 @@ window.__ModuleLoader__.load({
                 'data-field': 'parallelFailurePolicy',
                 onChange: event => {
                   const next = event.target.value === 'fail-fast' ? 'fail-fast' : 'continue'
-                  change(current => ({ ...current, parallelFailurePolicy: next }))
+                  change(current => ({ ...current, parallelFailurePolicy: next }), { field: 'parallelFailurePolicy' })
                 },
               },
               h('option', { value: 'continue' }, t('failurePolicyContinue')),
               h('option', { value: 'fail-fast' }, t('failurePolicyFailFast'))),
+            ),
+          ),
+        ),
+      )
+      // ---- tools tab (03-ia-design-spec-v2 §2.4): 「显示模型额度」 (#11) →
+      // 「决策风格」 (#19) → 「Planner 额外允许的工具」 (#20).
+      const toolsBody = h('div', {},
+        h('section', { style: S.section, 'data-role': 'quota' },
+          h('div', { style: S.switchRow },
+            h('input', {
+              id: 'dsh-orchestrator-quota',
+              type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
+              style: S.switch,
+              checked: values.quotaEnabled,
+              disabled: disabled || scopedPath !== null,
+              'data-field': 'quotaEnabled',
+              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked }), { field: 'quotaEnabled' }) },
+            }),
+            h('div', {},
+              h('label', { htmlFor: 'dsh-orchestrator-quota', style: S.label }, t('quotaTitle')),
+              h('p', { style: S.hint },
+                t(values.quotaEnabled ? 'quotaHintOn' : 'quotaHintOff'),
+                scopedPath !== null ? ` ${t('quotaScopeOnly')}` : ''),
+              fbSpan('quotaEnabled'),
             ),
           ),
         ),
@@ -2815,7 +3310,7 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 askStyle: encodeAskStyle(next, parts.fixed, parts.custom),
-              }))
+              }), { field: 'askStyle' })
             }
             const toggleFixed = (category, checked) => {
               const fixed = checked
@@ -2824,27 +3319,31 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 askStyle: encodeAskStyle('custom', fixed, parts.custom),
-              }))
+              }), { field: 'askStyle' })
             }
-            const modeRow = h('div', { style: S.field, 'data-field-row': 'askStyle' },
-              h('label', { style: S.label }, t('askStyleMode')),
-              h('select', {
-                style: S.control,
-                value: mode,
-                disabled,
-                'aria-label': t('askStyleMode'),
-                'data-field': 'askStyleMode',
-                onChange: event => { setMode(event.target.value) },
-              },
-              h('option', { value: scopedPath !== null ? 'inherit' : 'unset' },
-                t(scopedPath !== null ? 'askStyleInherit' : 'askStyleUnset')),
-              h('option', { value: 'none' }, t('askStyleNone')),
-              h('option', { value: 'custom' }, t('askStyleCustom'))),
+            const modeRow = h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': 'askStyle' },
+              h('div', { className: 'dsh-orc-cfg__info' },
+                h('label', { className: 'dsh-orc-cfg__label', style: S.label }, t('askStyleMode'))),
+              h('div', { className: 'dsh-orc-cfg__control' },
+                h('select', {
+                  style: S.control,
+                  value: mode,
+                  disabled,
+                  'aria-label': t('askStyleMode'),
+                  'data-field': 'askStyleMode',
+                  onChange: event => { setMode(event.target.value) },
+                },
+                h('option', { value: scopedPath !== null ? 'inherit' : 'unset' },
+                  t(scopedPath !== null ? 'askStyleInherit' : 'askStyleUnset')),
+                h('option', { value: 'none' }, t('askStyleNone')),
+                h('option', { value: 'custom' }, t('askStyleCustom')))),
+              fbSpan('askStyle'),
             )
             const fixedRows = ASK_STYLE_FIXED.map(category => h('div', { key: category, style: S.switchRow },
               h('input', {
                 id: `dsh-orchestrator-ask-${category}`,
                 type: 'checkbox',
+                className: 'dsh-orc-cfg__check',
                 style: S.switch,
                 checked: parts.fixed.includes(category),
                 disabled,
@@ -2868,7 +3367,7 @@ window.__ModuleLoader__.load({
                   change(current => ({
                     ...current,
                     askStyle: encodeAskStyle('custom', parts.fixed, custom),
-                  }), { debounce: true })
+                  }), { field: 'askStyle', debounce: true })
                 },
               }),
             )
@@ -2897,12 +3396,13 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 plannerExtraTools: parseExtraToolsText(raw),
-              }), { debounce: true })
+              }), { field: 'plannerExtraTools', debounce: true })
             }
             const resetToGlobal = () => {
               setExtraToolsText(null)
               setExtraToolsReset(true)
               change(current => ({ ...current, plannerExtraTools: globalDraft.plannerExtraTools }), {
+                field: 'plannerExtraTools',
                 unsetLeaves: [['plannerExtraTools']],
               })
             }
@@ -2938,6 +3438,12 @@ window.__ModuleLoader__.load({
               'data-catalog-state': catalogState,
             }
             if (catalogReply && typeof catalogReply.reason === 'string') catalogProps['data-catalog-reason'] = catalogReply.reason
+            // Persistent, copy-free state marker (10-host-render-verification
+            // defect 6): an empty span carrying the live/static/ptc-degraded/
+            // loading/failed/idle state so tests and verification can query it
+            // without opening the suggest dropdown (whose caption node only
+            // exists while focused). No text, so no copy changes.
+            const catalogStateMarker = h('span', { ...catalogProps, 'data-role': 'tool-catalog-state' })
             const catalogNode = suggestOpen && catalogState !== 'idle'
               ? h('div', catalogProps, catalogStatusKey !== null ? h('p', { style: S.hint }, t(catalogStatusKey)) : null)
               : null
@@ -3002,8 +3508,10 @@ window.__ModuleLoader__.load({
                   }, t('toolsSuggestDidYouMean', { name: matched.didYouMean }))
                   : h('div', { style: S.hint, 'data-role': 'planner-extra-tools-suggest-empty' }, t('toolsSuggestEmpty'))]))
               : null
-            return h('div', { style: S.field, 'data-field-row': 'plannerExtraTools' },
-              h('label', { style: S.label }, t('plannerExtraToolsLabel')),
+            return h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': 'plannerExtraTools' },
+              h('div', { className: 'dsh-orc-cfg__info' },
+                h('label', { className: 'dsh-orc-cfg__label', style: S.label }, t('plannerExtraToolsLabel'))),
+              h('div', { className: 'dsh-orc-cfg__control' },
               h('input', {
                 style: S.control,
                 type: 'text',
@@ -3017,6 +3525,7 @@ window.__ModuleLoader__.load({
                 'aria-activedescendant': activeRow !== null ? `orc-extra-tools-opt-${activeRow.name}` : undefined,
                 'aria-label': t('plannerExtraToolsLabel'),
                 'data-field': 'plannerExtraTools',
+                ...invalidProps('plannerExtraTools'),
                 onFocus: () => {
                   setSuggestOpen(true)
                   const memo = toolCatalogMemo
@@ -3064,10 +3573,11 @@ window.__ModuleLoader__.load({
                   }
                 },
               }),
+              catalogStateMarker,
               catalogNode,
               suggestNode,
               fieldError !== null
-                ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
+                ? h('span', { style: S.error, 'data-error': 'plannerExtraTools', id: errorNodeId('plannerExtraTools') }, fieldError)
                 : null,
               scopedPath !== null
                 ? h('div', { style: S.scopeGroup },
@@ -3091,16 +3601,58 @@ window.__ModuleLoader__.load({
                 ? h('p', { style: S.warn, 'data-role': 'planner-extra-tools-warn' },
                   t('plannerExtraToolsWarnDangerous', { tools: risky.join(', ') }))
                 : null,
+              ),
+              fbSpan('plannerExtraTools'),
             )
           })(),
         ),
       )
-      const upgradeChip = upgradeChipOf(upgrade.reply)
-      return h('div', { style: S.page, 'data-orchestrator-config': '' },
-        // Global-only settings (quota switch, the whole Decision tab) grey out
-        // under a workspace scope; the sticky localStorage scope makes that
-        // look like a breakage, so the page opens with a visible warning and a
-        // one-click way back. Visible on both tabs, before the tab bar.
+      const upgradeChip = upgradeChipOf(upgrade.reply, t)
+      // A tab of the segmented tab bar (03-ia-design-spec-v2 §2.2): roving
+      // tabindex, aria-selected, ids literal-concatenated from the tab key —
+      // the two host paths never render on the same page, so ids cannot repeat.
+      const tabButton = (key, labelKey) => h('button', {
+        key,
+        type: 'button',
+        role: 'tab',
+        id: `dsh-orc-cfg-tab-${key}`,
+        'aria-controls': `dsh-orc-cfg-panel-${key}`,
+        'aria-selected': pageTab === key ? 'true' : 'false',
+        tabIndex: pageTab === key ? 0 : -1,
+        style: pageTab === key ? Object.assign({}, S.button, S.scopeActive) : S.button,
+        'data-tab': key,
+        onKeyDown: onTabKeyDown,
+        onClick: () => { selectTab(key) },
+      }, t(labelKey))
+      // A permanently mounted tabpanel: `hidden` flips with the active tab and
+      // PANEL_CSS `.dsh-orc-cfg__panel[hidden]{display:none!important}` does
+      // the hiding, because class display rules would beat the bare attribute
+      // (05 §2.2). The root deliberately carries no inline display.
+      const tabPanel = (key, body) => h('div', {
+        role: 'tabpanel',
+        id: `dsh-orc-cfg-panel-${key}`,
+        'aria-labelledby': `dsh-orc-cfg-tab-${key}`,
+        className: 'dsh-orc-cfg__panel',
+        'data-role': key,
+        hidden: pageTab !== key ? true : undefined,
+      }, body)
+      // Panel path: the outer `data-orchestrator-panel` shell already carries
+      // `dsh-orc-cfg dsh-orc-cfg--panel`, so this inner body stays neutral and
+      // the row-path rules (no overflow, 960 cap) cannot reach it. Row path:
+      // this element IS the root (token scope + 960 cap, scrolling stays with
+      // the host's .pageBody).
+      return h('div', {
+        className: layout === 'panel' ? 'dsh-orc-cfg__body' : 'dsh-orc-cfg dsh-orc-cfg--row dsh-orc-cfg__body',
+        'data-orchestrator-config': '',
+      },
+        // Persistent area of the page, top to bottom (03-ia-design-spec-v2
+        // §2.3): read-only hint (once, not per tab) → scope warning → scope
+        // bar → tab bar → the four tabpanels → footer. Global-only settings
+        // (quota switch, the whole Decision tab) grey out under a workspace
+        // scope; the sticky localStorage scope makes that look like a
+        // breakage, so the page opens with a visible warning and a one-click
+        // way back.
+        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
         scopedPath !== null
           ? h('p', { style: S.warn, 'data-role': 'scope-warning' },
             h('span', { style: S.warnText }, t('scopeWarning', { path: scopedPath })),
@@ -3113,29 +3665,22 @@ window.__ModuleLoader__.load({
             }, t('scopeBack')),
           )
           : null,
-        h('div', { style: S.tabRow, 'data-version-row': '' },
-          h('div', { style: S.scopeGroup, 'data-tab-bar': '' },
-            h('button', {
-              type: 'button',
-              style: pageTab === 'loop' ? Object.assign({}, S.button, S.scopeActive) : S.button,
-              'data-tab': 'loop',
-              onClick: () => { setPageTab('loop') },
-            }, t('tabLoop')),
-            h('button', {
-              type: 'button',
-              style: pageTab === 'decision' ? Object.assign({}, S.button, S.scopeActive) : S.button,
-              'data-tab': 'decision',
-              onClick: () => { setPageTab('decision') },
-            }, t('tabDecision')),
+        scopeBar,
+        h('div', { className: 'dsh-orc-cfg__bar', style: S.tabRow, 'data-version-row': '', ref: barRef },
+          h('div', { style: S.scopeGroup, 'data-tab-bar': '', role: 'tablist', 'aria-label': t('tabsLabel') },
+            tabButton('models', 'tabModels'),
+            tabButton('loop', 'tabLoop'),
+            tabButton('decision', 'tabDecision'),
+            tabButton('tools', 'tabTools'),
           ),
           // Top-right version chip. Hidden while the check is pending/failed
           // (an old host has no upgrade route yet — silence, not an error);
           // grey when current; amber with an Upgrade button when a newer
           // npmjs release exists; green/red result chips after a run.
           upgrade.phase === 'done' && upgrade.upgradedTo !== undefined
-            ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
+            ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip', 'data-chip-state': 'done' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
             : upgrade.phase === 'failed'
-              ? h('span', { style: S.chipFailed, 'data-role': 'version-chip' },
+              ? h('span', { style: S.chipFailed, 'data-role': 'version-chip', 'data-chip-state': 'failed' },
                 t('upgradeFailed'),
                 h('button', {
                   type: 'button',
@@ -3145,7 +3690,7 @@ window.__ModuleLoader__.load({
                 }, t('retry')),
               )
               : upgrade.phase === 'running'
-                ? h('span', { style: S.chipIdle, 'data-role': 'version-chip' }, t('upgrading'))
+                ? h('span', { style: S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': 'running' }, t('upgrading'))
                 : upgradeChip !== null
                   ? h('span', { style: upgradeChip.button ? S.chipUpdate : S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': upgradeChip.state },
                     upgradeChip.text,
@@ -3154,29 +3699,60 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         style: S.primary,
                         'data-action': 'upgrade-run',
-                        onClick: runUpgrade,
+                        onClick: openUpgradeAsk,
                       }, t('upgrade'))
                       : null,
                   )
                   : null,
         ),
-        pageTab === 'decision' ? decisionBody : loopBody,
+        // The notice bar (03-ia-design-spec-v2 §6.6): the only failure surface
+        // for a write that was sent and refused/threw. Full row under the tab
+        // bar, role=alert, never auto-dismissed — it stays until Retry
+        // succeeds, the user edits any field again, or the scope changes.
+        // The Retry button here is the tree's only `data-action="retry"`.
+        notice !== null
+          ? h('div', { className: 'dsh-orc-cfg__notice', 'data-role': 'notice', role: 'alert' },
+            h('span', { className: 'dsh-orc-cfg__notice-text' }, notice.text),
+            h('button', {
+              type: 'button',
+              style: S.primary,
+              disabled: disabled || saving,
+              'data-action': 'retry',
+              onClick: retry,
+            }, t('retry')),
+          )
+          : null,
+        // Inline upgrade confirmation on its own full row under the tab bar;
+        // it never replaces the chip's entry button. Collapses on cancel or
+        // once the run settles; a failed run is owned by the chip's failed
+        // state (retry included), not by this block (03 §6.5).
+        upgradeAsk
+          ? h('div', { style: S.confirmRow, 'data-role': 'upgrade-ask' },
+            h('span', { style: S.confirmText }, t('upgradeConfirm', { version: upgradeChip !== null && typeof upgradeChip.latest === 'string' ? upgradeChip.latest : '' })),
+            h('button', {
+              type: 'button',
+              style: S.primary,
+              'data-action': 'upgrade-confirm',
+              'aria-disabled': upgrade.phase === 'running' ? 'true' : undefined,
+              onClick: confirmUpgrade,
+            }, t('upgrade')),
+            h('button', {
+              type: 'button',
+              style: S.button,
+              'data-action': 'upgrade-cancel',
+              'aria-disabled': upgrade.phase === 'running' ? 'true' : undefined,
+              onClick: cancelUpgradeAsk,
+            }, t('cancel')))
+          : null,
+        tabPanel('models', modelsBody),
+        tabPanel('loop', loopBody),
+        tabPanel('decision', decisionBody),
+        tabPanel('tools', toolsBody),
         h('div', { style: S.footer, 'data-footer': 'save' },
-          h('p', { style: notice && notice.kind === 'error' ? S.error : notice && notice.kind === 'saved' ? S.saved : S.status, role: 'status' },
-            notice
-              ? notice.text
-              : `${t('currentTitle')}: ${snapshot.value && snapshot.value.enabled === true ? '' : `${t('currentOff')} · `}${routeText(activeRoutes.planner, t)} → ${routeText(activeRoutes.executor, t)} · ${t('comboCurrent')}: ${comboTab === 'orchestrator' ? 'orchestrator' : `orchestrator-${comboTab}`}${scopedPath === null ? '' : ` · ${scopedPath}`}`),
-          h('div', { style: S.actions },
-            notice && notice.retry
-              ? h('button', {
-                type: 'button',
-                style: S.primary,
-                disabled: disabled || saving,
-                'data-action': 'retry',
-                onClick: retry,
-              }, t('retry'))
-              : null,
-          ),
+          // Read-only "currently effective" line (§2.3 #8). role=status with
+          // live=off: failures announce through the notice bar, not here.
+          h('p', { style: S.status, role: 'status', 'aria-live': 'off' },
+            `${t('currentTitle')}: ${snapshot.value && snapshot.value.enabled === true ? '' : `${t('currentOff')} · `}${routeText(activeRoutes.planner, t)} → ${routeText(activeRoutes.executor, t)} · ${t('comboCurrent')}: ${comboTab === 'orchestrator' ? 'orchestrator' : `orchestrator-${comboTab}`}${scopedPath === null ? '' : ` · ${scopedPath}`}`),
         ),
       )
     }
@@ -3197,7 +3773,9 @@ window.__ModuleLoader__.load({
         return `${routeText(accepted.planner, t)} → ${routeText(accepted.executor, t)}`
       }
       if (!form || !form.state) return h('p', { style: S.status }, t('unavailable'))
-      return h(FormBody, { t, state: form.state, mutate: form.mutate })
+      // Row path: the host's .pageBody scrolls, so this root never overflows
+      // itself (no nested scrollbar); PANEL_CSS `.dsh-orc-cfg--row`.
+      return h(FormBody, { t, state: form.state, mutate: form.mutate, layout: 'row' })
     }
 
     /** The sidebar entry's glyph: two cycling arrows, drawn in the sidebar's own color. */
@@ -3236,13 +3814,17 @@ window.__ModuleLoader__.load({
         return form.subscribe(() => { setState(form.getSnapshot()) })
       }, [form])
 
-      return h('div', { style: S.panel, 'data-orchestrator-panel': '' },
-        h('header', { style: S.panelHead },
+      // The panel root is the token-scope root AND the scroll root of the
+      // sidebar slot (bounded flex, PANEL_CSS `.dsh-orc-cfg--panel`); the
+      // inline height/overflow/padding of the old S.panel moved there.
+      return h('div', { className: 'dsh-orc-cfg dsh-orc-cfg--panel', style: S.panel, 'data-orchestrator-panel': '' },
+        // Title block renders here only; the row path never produces this DOM.
+        h('header', { className: 'dsh-orc-cfg__head', style: S.panelHead },
           h('h1', { style: S.panelTitle }, t('panelTitle')),
           h('p', { style: S.panelDesc }, t('panelDesc')),
         ),
         form && state
-          ? h(FormBody, { t, state, mutate: (ops, revision) => form.mutate(ops, revision) })
+          ? h(FormBody, { t, state, mutate: (ops, revision) => form.mutate(ops, revision), layout: 'panel' })
           : h('p', { style: S.status }, t('unavailable')),
       )
     }
@@ -4913,6 +5495,151 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       document.head.appendChild(tag)
     }
 
+    /**
+     * Stylesheet of the configuration panel (03-ia-design-spec-v2 §9).
+     *
+     * Own token namespace `--orc-cfg-*` scoped on the `.dsh-orc-cfg` root so
+     * the panel no longer leans on DOCK_CSS's body-level `--orc-*` variables.
+     * Light values follow the design digest §2.1 verbatim; dark follows §2.2
+     * and is keyed off the host's `body[data-ds-dark-theme]` only — no
+     * `prefers-color-scheme`, no self-made theme attribute, no host colors.
+     * Breakpoints are container queries on `.dsh-orc-cfg__body`, never viewport
+     * media queries (a 1440 viewport with a 480 center column is a normal host
+     * state); the only media query kept is `prefers-reduced-motion`, scoped to
+     * the panel so it cannot touch host-owned DOM.
+     */
+    const PANEL_CSS = `
+.dsh-orc-cfg{
+  --orc-cfg-bg:#F4F6F8; --orc-cfg-surface:#FFFFFF; --orc-cfg-surface-2:#EAEFF3;
+  --orc-cfg-ink:#14212B; --orc-cfg-ink-2:#3E4E5B; --orc-cfg-ink-3:#566673;
+  --orc-cfg-line:#D5DDE4; --orc-cfg-line-strong:#7F8F9C;
+  --orc-cfg-accent:#0C5B66; --orc-cfg-accent-hover:#094A53; --orc-cfg-accent-ink:#FFFFFF; --orc-cfg-accent-soft:#DDEEF0;
+  --orc-cfg-ok:#196A43; --orc-cfg-ok-bg:#E2F1E9; --orc-cfg-warn:#7E4A0D; --orc-cfg-warn-bg:#FBF0DC;
+  --orc-cfg-danger:#A1242E; --orc-cfg-danger-bg:#F8E5E7; --orc-cfg-focus:#0C5B66;
+  --orc-cfg-font-sans:"SF Pro Text",-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei","Segoe UI",sans-serif;
+  --orc-cfg-font-mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --orc-cfg-fs-xs:12px; --orc-cfg-fs-sm:13px; --orc-cfg-fs-md:14px; --orc-cfg-fs-lg:15px; --orc-cfg-fs-xl:18px;
+  --orc-cfg-r-sm:4px; --orc-cfg-r-md:6px; --orc-cfg-r-lg:8px;
+  --orc-cfg-motion:150ms; --orc-cfg-ease:cubic-bezier(0.2,0,0,1);
+  --orc-cfg-bar-h:56px; /* fallback; measured live by ResizeObserver, never a fixed constant */
+  font-family:var(--orc-cfg-font-sans); font-size:var(--orc-cfg-fs-md); line-height:1.6; letter-spacing:0.01em;
+  color:var(--orc-cfg-ink); background:var(--orc-cfg-bg); -webkit-font-smoothing:antialiased;
+}
+body[data-ds-dark-theme] .dsh-orc-cfg{
+  --orc-cfg-bg:#121417; --orc-cfg-surface:#181C20; --orc-cfg-surface-2:#1E2429;
+  --orc-cfg-ink:#E8EEF2; --orc-cfg-ink-2:#B7C3CB; --orc-cfg-ink-3:#93A2AD;
+  --orc-cfg-line:#2A3238; --orc-cfg-line-strong:#5F6E79;
+  --orc-cfg-accent:#74C7D0; --orc-cfg-accent-hover:#8ED4DB; --orc-cfg-accent-ink:#0A1B1E; --orc-cfg-accent-soft:#1B2E33;
+  --orc-cfg-ok:#6FCB95; --orc-cfg-ok-bg:#14261C; --orc-cfg-warn:#E3AD63; --orc-cfg-warn-bg:#2A2115;
+  --orc-cfg-danger:#F08A92; --orc-cfg-danger-bg:#2F1A1E; --orc-cfg-focus:#74C7D0;
+}
+/* Low-specificity reset (lessons: element selectors must stay inside :where()). */
+.dsh-orc-cfg :where(button,input,select,textarea){font:inherit;color:inherit}
+.dsh-orc-cfg :focus-visible{outline:2px solid var(--orc-cfg-focus);outline-offset:2px}
+/* ---- the two host paths (main slot vs plugins row) ---- */
+.dsh-orc-cfg--panel{display:flex;flex-direction:column;flex:1 1 0%;min-height:0;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  padding:20px 24px 40px;
+  scroll-padding-top:calc(var(--dsh-frame-top-clearance,0px) + var(--orc-cfg-bar-h) + 8px)}
+.dsh-orc-cfg--panel > *{flex-shrink:0}
+.dsh-orc-cfg--panel .dsh-orc-cfg__body{max-width:1040px;margin-inline:auto;width:100%}
+.dsh-orc-cfg--panel[data-narrow="1"]{padding:14px 16px 32px}
+.dsh-orc-cfg--row{max-width:960px;margin-inline:auto}
+/* Both paths query this box; the row root carries it directly. */
+.dsh-orc-cfg__body{container-type:inline-size;container-name:dsh-orc-cfg;display:grid;gap:12px;min-width:0}
+/* ---- sticky tab bar (panel path only; row path never sticks) ---- */
+.dsh-orc-cfg__bar{background:var(--orc-cfg-bg);padding-bottom:8px;z-index:20;min-width:0}
+.dsh-orc-cfg--panel .dsh-orc-cfg__bar{position:sticky;
+  top:var(--dsh-frame-top-clearance,0px);
+  padding-top:var(--dsh-frame-top-clearance,0px);
+  z-index:20}
+.dsh-orc-cfg--row .dsh-orc-cfg__bar{position:static}
+/* hidden must win over class-declared display */
+.dsh-orc-cfg [hidden]{display:none!important}
+.dsh-orc-cfg__panel[hidden]{display:none!important}
+/* ---- three-column field row (info / control / feedback) ---- */
+.dsh-orc-cfg__row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,250px) minmax(130px,170px);
+  gap:4px 16px;padding:12px 0;min-width:0;align-items:start}
+.dsh-orc-cfg__row + .dsh-orc-cfg__row{border-top:1px solid var(--orc-cfg-line)}
+.dsh-orc-cfg__row:first-of-type{padding-top:4px}
+.dsh-orc-cfg__info{min-width:0}
+.dsh-orc-cfg__label{font-size:var(--orc-cfg-fs-sm);font-weight:600;display:block}
+.dsh-orc-cfg__hint{font-size:var(--orc-cfg-fs-xs);color:var(--orc-cfg-ink-3);margin:2px 0 0}
+.dsh-orc-cfg__control{min-width:0;display:flex;flex-direction:column;gap:6px}
+.dsh-orc-cfg__feedback{font-size:var(--orc-cfg-fs-xs);min-height:20px;min-width:0;overflow-wrap:break-word}
+/* ---- notice bar + Retry (03-ia-design-spec-v2 §6.6: full row under the tab
+   bar, role=alert, no auto-dismiss; the Retry button renders inline) ---- */
+.dsh-orc-cfg__notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  background:var(--orc-cfg-danger-bg);color:var(--orc-cfg-danger);border-radius:var(--orc-cfg-r-md);
+  padding:10px 12px;font-size:var(--orc-cfg-fs-sm);min-width:0}
+.dsh-orc-cfg__notice-text{min-width:0;overflow-wrap:break-word}
+/* ---- decision telemetry table (03-ia-design-spec-v2 §9.5): the wrap keeps
+   any extreme content inside the card; container queries retighten padding
+   so the five columns fit 400px without scrolling or one-char-per-line ---- */
+.dsh-orc-cfg__table-wrap{overflow-x:auto;min-width:0}
+.dsh-orc-cfg__table{width:100%;border-collapse:separate;border-spacing:0;min-width:0;
+  border:1px solid var(--orc-cfg-line);border-radius:var(--orc-cfg-r-lg);overflow:hidden;font-size:12.5px}
+.dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:6px 10px;border-bottom:1px solid var(--orc-cfg-line);
+  text-align:left;white-space:nowrap}
+.dsh-orc-cfg__table th{font-weight:600;color:var(--orc-cfg-ink-2);font-size:var(--orc-cfg-fs-xs)}
+.dsh-orc-cfg__table .num{text-align:right;font-variant-numeric:tabular-nums}
+/* ---- checkbox switches redrawn (input[type=checkbox] stays; user decision) ---- */
+.dsh-orc-cfg__switch{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:24px;margin:0;
+  border-radius:999px;border:1px solid var(--orc-cfg-line-strong);background:var(--orc-cfg-surface-2);
+  position:relative;cursor:pointer;
+  transition:background-color var(--orc-cfg-motion) var(--orc-cfg-ease),border-color var(--orc-cfg-motion) var(--orc-cfg-ease)}
+.dsh-orc-cfg__switch::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:999px;
+  background:var(--orc-cfg-surface);border:1px solid var(--orc-cfg-line-strong);
+  transition:transform var(--orc-cfg-motion) var(--orc-cfg-ease)}
+.dsh-orc-cfg__switch:checked{background:var(--orc-cfg-accent);border-color:var(--orc-cfg-accent)}
+.dsh-orc-cfg__switch:checked::after{transform:translateX(20px);background:var(--orc-cfg-accent-ink);border-color:var(--orc-cfg-accent-ink)}
+.dsh-orc-cfg__switch:disabled{opacity:.45;cursor:not-allowed}
+/* native multi-select checkboxes (askStyle) are not switches */
+.dsh-orc-cfg__check{accent-color:var(--orc-cfg-accent);width:24px;height:24px;margin:0;flex:none}
+/* ---- container-query breakpoints (no viewport media queries) ---- */
+@container dsh-orc-cfg (width < 680px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr) minmax(120px,40%)}
+  .dsh-orc-cfg__info{grid-column:1 / -1}
+  .dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:5px 6px}
+  .dsh-orc-cfg__table .site{min-width:72px}
+}
+@container dsh-orc-cfg (width < 480px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)}
+}
+/* ---- field rows inside S.grid cells (10-host-render-verification defect 1):
+   the Field wrapper .dsh-orc-cfg__cell is the row's own inline-size
+   container, so a nested row measures its cell instead of the whole body and
+   stacks below 560px -- label + hint on top, control full-width, inline
+   feedback below. Every existing cell is at most ~515px wide (S.grid is
+   repeat(auto-fit,minmax(170px,1fr)) inside a max-1040px body), so cell rows
+   always stack and the three-column layout stays reserved for full-width
+   rows. Declared after the body rules so the stack wins the cascade when the
+   <680px/<480px body queries match the same row. Container queries only, no
+   viewport media queries. ---- */
+.dsh-orc-cfg__cell{container-type:inline-size;container-name:dsh-orc-cell;min-width:0}
+@container dsh-orc-cell (width < 560px){
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr);gap:6px 0}
+}
+/* reduced motion: scoped to the panel so host-owned DOM is untouched */
+@media (prefers-reduced-motion: reduce){
+  .dsh-orc-cfg,.dsh-orc-cfg *,.dsh-orc-cfg *::before,.dsh-orc-cfg *::after{transition-duration:0.01ms!important;animation-duration:0.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+}
+`
+
+    /** Inject the panel stylesheet once. */
+    function ensurePanelCss() {
+      if (typeof document === 'undefined') return
+      if (document.querySelector('style[data-dsh-orchestrator-panel]') !== null) return
+      const tag = document.createElement('style')
+      tag.setAttribute('data-dsh-orchestrator-panel', '')
+      tag.textContent = PANEL_CSS
+      try {
+        document.head.appendChild(tag)
+      } catch {
+        // Hostile embedding (no real head): rendering still works inline-only.
+      }
+    }
+
     /** `data-chat-flow-kind` of a row, or null. */
     function flowKindOf(row) {
       return typeof row.getAttribute === 'function' ? row.getAttribute('data-chat-flow-kind') : null
@@ -6094,6 +6821,9 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       // Inject the stylesheet even when the dock is inactive: old sessions can
       // still replay switch rows after `/orchestrator off`.
       ensureDockCss()
+      // Panel stylesheet lands before any slot renders, same idempotent-once
+      // contract as the dock/toggle sheets; not a ctx.effect (none asserted).
+      ensurePanelCss()
       if (typeof document !== 'undefined') {
         let scheduled = false
         const recompute = () => mutePhaseReplies(document.body)
@@ -6166,7 +6896,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       inject: ['slots', 'locale', 'remote', 'remote.models', 'remote.session', 'uiConversation'],
       apply,
       __test: {
-        NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
+        NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, PANEL_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
         flowKindOf, reasoningTextOf, liveThinkTextOf, responseTextOf, liveResponseTextOf, sameReplyPreview, THINK_SPAN_BOUNDARY_KINDS,
         inspectorStore, OrchestratorInspector, phaseLogOf, inspectorReplyCountOf,
         activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,

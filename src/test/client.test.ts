@@ -16,6 +16,7 @@ interface Mod {
     ROW_KEY: string
     VIRTUAL: string
     DOCK_CSS: string
+    PANEL_CSS: string
     normalize: (value: unknown) => Draft
     combosOf?: (value: unknown) => Record<string, { planner: Route, executor: Route }>
     comboOptionsOf?: (values: unknown, catalog: unknown) => { name: string, model: string }[]
@@ -297,7 +298,7 @@ function loadClient(opts: { MarkdownText?: unknown } = {}): { mod: Mod, id: stri
 }
 
 /** A context whose every effect runs immediately and whose registrations are recorded. */
-function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, toolCatalogResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
+function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, toolCatalogResult?: unknown, decisionStatsResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
   const registrations: { options: Record<string, unknown>, Component: unknown }[] = []
   const injects: string[] = []
   const locales: string[] = []
@@ -318,7 +319,9 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
           assert.equal(channel, '/api', 'rpc channel must be /api')
           if (path === 'dsh-orchestrator/decision-stats') {
             statsCalls.push({ method: path })
-            return { ok: true, value: { sites: {}, window: { events: 0 } } }
+            const result = typeof services.decisionStatsResult === 'function' ? (services.decisionStatsResult as () => unknown)() : services.decisionStatsResult
+            if (result instanceof Error) throw result
+            return result ?? { ok: true, value: { sites: {}, window: { events: 0 } } }
           }
           if (path === 'dsh-orchestrator/tool-catalog') {
             catalogCalls.push({ method: path, payload })
@@ -400,7 +403,7 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
       return typeof disposer === 'function' ? disposer : () => {}
     },
   }
-  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, catalogCalls, upgradeCalls }
+  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, catalogCalls, statsCalls, upgradeCalls }
 }
 
 const route = (provider: string, model: string, effort = ''): Route => ({ provider, model, effort })
@@ -1327,11 +1330,11 @@ describe('named combination editing in the config page and model-menu select', (
     },
   })
   /** Render the settings page body and keep the same fake hook slots across re-renders. */
-  const renderPage = (value: Record<string, unknown>, translate: Translate = t) => {
+  const renderPage = (value: Record<string, unknown>, translate: Translate = t, mutate: (ops: unknown[], revision?: unknown) => Promise<boolean> = async () => true) => {
     resetFakeState()
     // FormBody is exported for tests: the row-page Component only wraps it in
     // h(FormBody, …), which a fake createElement never expands into RoleSections.
-    const render = () => renderWithState(() => __test.FormBody?.({ t: translate, state: formState(value), mutate: async () => true }))
+    const render = () => renderWithState(() => __test.FormBody?.({ t: translate, state: formState(value), mutate }))
     const byType = (node: unknown, type: unknown): unknown[] => {
       if (node === null || node === undefined || typeof node !== 'object') return []
       if (Array.isArray(node)) return node.flatMap(child => byType(child, type))
@@ -1499,6 +1502,19 @@ describe('named combination editing in the config page and model-menu select', (
       assert.equal(byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run'), undefined, 'no upgrade button when current')
     })
 
+    it('the current chip renders the translated versionLatest copy', async () => {
+      const tZh: Translate = (key) => (key === 'versionLatest' ? '已是最新' : key)
+      const { ctx } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.2', updateAvailable: false } } })
+      mod.apply(ctx)
+      const { render, byType } = renderPage({}, tZh)
+      render()
+      await flush()
+      const chip = (byType(render(), 'span') as FakeElement[]).find(el => el.props['data-role'] === 'version-chip')
+      assert.ok(chip, 'the current chip renders')
+      const text = textsOf(chip).join(' ')
+      assert.match(text, /v0\.7\.2 · 已是最新/, 'the translator reaches upgradeChipOf, so the up-to-date copy is not a bare key')
+    })
+
     it('renders the update chip with an upgrade button when npmjs has a newer release', async () => {
       const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
       mod.apply(ctx)
@@ -1512,8 +1528,16 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(chip, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button, 'the upgrade button renders')
       ;(button['onClick'] as () => void)()
+      // Step 6 inline confirmation (03 §6.5, 05 §2.6): the first click only
+      // opens the ask — no run may leave before the confirm control is clicked.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'the entry click must not fire a run before confirmation')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton, 'the ask expands with an upgrade-confirm control')
+      assert.ok(byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-run'), 'the ask never replaces the chip entry button')
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
-      assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' }, 'clicking upgrade runs toward the latest version')
+      assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' }, 'confirming upgrade runs toward the latest version')
     })
 
     it('shows the upgraded message after a successful run toward the latest version', async () => {
@@ -1529,6 +1553,13 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button)
       ;(button['onClick'] as () => void)()
+      // Same confirmation step as above: open the ask, then confirm, then the
+      // original run + result assertions hold unchanged.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'no run before the confirmation click')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton)
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
       assert.deepEqual(upgradeCalls[1], { action: 'run', target: '0.7.3' })
       const done = render()
@@ -1537,10 +1568,11 @@ describe('named combination editing in the config page and model-menu select', (
       const text = textsOf(upgraded).join(' ')
       assert.ok(text.includes('versionUpgraded'), 'the upgraded message renders')
       assert.ok(text.includes('0.7.3'), 'the message names the installed version')
+      assert.equal((upgraded!.props as Record<string, unknown>)['data-chip-state'], 'done', 'the done chip names its state')
     })
 
     it('shows a failed chip with retry when the run errors', async () => {
-      const { ctx } = fakeContext({
+      const { ctx, upgradeCalls } = fakeContext({
         upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } },
         upgradeRunResult: { ok: false },
       })
@@ -1552,11 +1584,22 @@ describe('named combination editing in the config page and model-menu select', (
       const button = byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run')
       assert.ok(button)
       ;(button['onClick'] as () => void)()
+      // Confirmation first (03 §6.5): open the ask, confirm, then the run
+      // fails and the chip's failed state owns the error.
+      const asked = render()
+      assert.equal(upgradeCalls.length, 1, 'no run before the confirmation click')
+      const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+      assert.ok(confirmButton)
+      ;(confirmButton['onClick'] as () => void)()
       await flush()
+      // One render arms the settle effect (collapse), the next shows it.
+      render()
       const failed = render()
       const chip = byProp(failed, 'data-role').find(p => p['data-role'] === 'version-chip')
       assert.ok(chip, 'the failed state still shows a chip')
+      assert.equal(chip!['data-chip-state'], 'failed', 'the failed chip names its state')
       assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-retry'), 'the retry button renders')
+      assert.equal(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'the ask collapses on settle — the ask never carries the failure')
     })
 
     it('hides the chip entirely when the check fails (old host without the route)', async () => {
@@ -1567,6 +1610,291 @@ describe('named combination editing in the config page and model-menu select', (
       await flush()
       const page = render()
       assert.equal(byProp(page, 'data-role').find(p => p['data-role'] === 'version-chip'), undefined, 'a failed check stays silent')
+    })
+
+    // --- step 6: inline second confirmations (03-ia-design-spec-v2 §6.5) ---
+    describe('inline confirmations for combo deletion and upgrade', () => {
+      /** The real zh copy with {placeholders} interpolated, so the question/answer wording is checked against the spec text. */
+      const tZh: Translate = (key, params) => {
+        let text = String(__test.dictionaries.zh?.[key] ?? key)
+        for (const [k, v] of Object.entries(params ?? {})) text = text.replaceAll(`{${k}}`, String(v))
+        return text
+      }
+
+      it('ships the five confirmation keys in both locales', () => {
+        for (const key of ['cancel', 'comboDeleteAria', 'comboDeleteConfirm', 'comboDeleteYes', 'upgradeConfirm']) {
+          assert.ok(__test.dictionaries.zh?.[key], `missing zh key ${key}`)
+          assert.ok(__test.dictionaries.en?.[key], `missing en key ${key}`)
+        }
+      })
+
+      it('delete combo: the entry click writes nothing; confirming unsets the combo exactly once and collapses the ask', async () => {
+        const mutateCalls: unknown[][] = []
+        const { render, byProp, byType } = renderPage(
+          { combos: comboValue },
+          tZh,
+          async (ops: unknown[]) => { mutateCalls.push(ops); return true },
+        )
+        const initial = render()
+        const entry = byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm')
+        assert.ok(entry, 'the entry keeps its data-combo-delete marker')
+        assert.equal(entry['aria-label'], '删除组合 glm', 'the entry exposes the comboDeleteAria label')
+        ;(entry['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        assert.equal(mutateCalls.length, 0, 'opening the ask writes nothing')
+        const askBlock = (byType(asked, 'div') as FakeElement[]).find(el => el.props['data-role'] === 'combo-delete-ask')
+        assert.ok(askBlock, 'the ask expands inline')
+        assert.ok(textsOf(askBlock).some(text => text.includes('orchestrator-glm')), 'the question names the combination')
+        const yesEl = (byType(askBlock, 'button') as FakeElement[]).find(el => el.props['data-action'] === 'combo-delete-confirm')
+        const noEl = (byType(askBlock, 'button') as FakeElement[]).find(el => el.props['data-action'] === 'combo-delete-cancel')
+        assert.ok(yesEl && noEl, 'the ask offers the answer buttons')
+        assert.deepEqual(textsOf(yesEl!), ['删除'], 'the answer button uses the comboDeleteYes copy')
+        assert.deepEqual(textsOf(noEl!), ['取消'], 'the answer button uses the cancel copy')
+        assert.ok(byProp(asked, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination stays before confirmation')
+        const yes = byProp(askBlock, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm')
+        assert.ok(yes)
+        ;(yes['onClick'] as () => void)()
+        await flush()
+        // The settle effect fires during the next render and only the render
+        // after that reflects the collapsed ask (fake React mutates slots, no
+        // automatic re-render).
+        render()
+        const settled = render()
+        assert.equal(mutateCalls.length, 1, 'confirming writes exactly once')
+        assert.deepEqual(mutateCalls[0], [{ op: 'unset', path: ['combos', 'glm'] }])
+        assert.equal(
+          byProp(settled, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses once the write settles',
+        )
+      })
+
+      it('delete combo: cancel collapses the ask, never writes and keeps the combination', () => {
+        const mutateCalls: unknown[][] = []
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async (ops: unknown[]) => { mutateCalls.push(ops); return true })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-cancel'))!['onClick'] as () => void)()
+        const closed = render()
+        assert.equal(mutateCalls.length, 0, 'cancel never writes')
+        assert.equal(byProp(closed, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'), undefined, 'cancel collapses the ask')
+        assert.ok(byProp(closed, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination stays')
+        assert.ok(byProp(closed, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the entry stays')
+      })
+
+      it('delete combo: a refused write reports through the notice bar while the ask collapses', async () => {
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async () => false)
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.equal(
+          byProp(refused, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses on a refused write too',
+        )
+        const noticeEls: FakeElement[] = []
+        const walkNotice = (node: unknown): void => {
+          if (node === null || node === undefined || typeof node !== 'object') return
+          if (Array.isArray(node)) { node.forEach(walkNotice); return }
+          const el = node as FakeElement
+          if (el.props?.['data-role'] === 'notice') noticeEls.push(el)
+          if (Array.isArray(el.children)) el.children.forEach(walkNotice)
+        }
+        walkNotice(refused)
+        const noticeEl = noticeEls[0]
+        assert.ok(noticeEl, 'the notice bar renders')
+        assert.equal(noticeEl!.props.role, 'alert', 'the notice announces through role=alert (03 §6.6)')
+        assert.ok(textsOf(noticeEl).includes('refused'), 'the refusal copy owns the failure, not the ask')
+        assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+        // The host still holds the combo, so the optimistic row must roll back
+        // into the draft (09-delete-failure-decision §3) with its entry.
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the refused combo row renders again')
+        assert.ok(byProp(refused, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+      })
+
+      it('delete combo: a refused write restores the row and Retry re-sends the same unset without a revision', async () => {
+        const calls: { ops: unknown[], revision: unknown }[] = []
+        let answer = false
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async (ops: unknown[], revision?: unknown) => {
+          calls.push({ ops, revision })
+          return answer
+        })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the refused row renders again')
+        assert.ok(byProp(refused, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+        assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice keeps its Retry')
+        answer = true
+        ;((byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'))!['onClick'] as () => void)()
+        await flush()
+        assert.equal(calls.length, 2, 'Retry re-sends the deletion exactly once')
+        assert.deepEqual(calls[0]!.ops, [{ op: 'unset', path: ['combos', 'glm'] }], 'the first write unsets exactly the combo')
+        assert.deepEqual(calls[1]!.ops, calls[0]!.ops, 'Retry carries the same unset')
+        assert.equal(calls[1]!.revision, undefined, 'Retry must not re-send a stale revision')
+        const settled = render()
+        assert.equal(byProp(settled, 'data-combo').find(p => p['data-combo'] === 'glm'), undefined, 'a successful Retry removes the row again')
+        assert.equal(byProp(settled, 'data-action').find(p => p['data-action'] === 'retry'), undefined, 'the notice bar clears after the successful Retry')
+      })
+
+      it('delete combo: a thrown write restores the row too and reports through the failed notice', async () => {
+        const { render, byProp, byType } = renderPage({ combos: comboValue }, tZh, async () => { throw new Error('boom') })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const failed = render()
+        assert.equal(
+          byProp(failed, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'),
+          undefined,
+          'the ask collapses on a thrown write too',
+        )
+        assert.ok(byProp(failed, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the thrown-write row renders again')
+        assert.ok(byProp(failed, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'the delete entry is restored with the row')
+        const noticeEls: FakeElement[] = []
+        const walkNotice = (node: unknown): void => {
+          if (node === null || node === undefined || typeof node !== 'object') return
+          if (Array.isArray(node)) { node.forEach(walkNotice); return }
+          const el = node as FakeElement
+          if (el.props?.['data-role'] === 'notice') noticeEls.push(el)
+          if (Array.isArray(el.children)) el.children.forEach(walkNotice)
+        }
+        walkNotice(failed)
+        const noticeEl = noticeEls[0]
+        assert.ok(noticeEl, 'the notice bar renders for a thrown write')
+        assert.ok(textsOf(noticeEl).some(text => text.includes('boom')), 'the failure copy names the error')
+        assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+        assert.equal(byProp(failed, 'data-action').find(p => p['data-action'] === 'retry')?.['disabled'], false, 'a thrown write leaves the Retry clickable too')
+      })
+
+      it('delete combo: after a failed deletion the next unrelated edit never carries the unset', async () => {
+        const calls: unknown[][] = []
+        // Only the deletion is refused; the unrelated edit goes through, so the
+        // notice `change()` cleared stays gone instead of being re-raised.
+        const { render, byProp } = renderPage({ combos: comboValue, enabled: true }, t, async (ops: unknown[]) => { calls.push(ops); return calls.length > 1 })
+        const initial = render()
+        ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+        const asked = render()
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'combo-delete-confirm'))!['onClick'] as () => void)()
+        await flush()
+        render()
+        const refused = render()
+        assert.ok(byProp(refused, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the row is restored before the next edit')
+        assert.equal(calls.length, 1, 'only the deletion was sent so far')
+        // Edit an unrelated field on top of the restored draft.
+        const checkbox = byProp(refused, 'data-field').find(p => p['data-field'] === 'enabled')
+        assert.ok(checkbox, 'the enabled field renders')
+        ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+        await flush()
+        assert.equal(calls.length, 2, 'the unrelated edit writes exactly once')
+        assert.deepEqual(calls[1], [{ op: 'set', path: ['enabled'], value: false }], 'the deletion unset never rides along with an unrelated edit')
+        const afterEdit = render()
+        assert.ok(byProp(afterEdit, 'data-combo').find(p => p['data-combo'] === 'glm'), 'the combination survives the unrelated edit')
+        assert.ok(byProp(afterEdit, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'), 'its entry survives too')
+        assert.equal(byProp(afterEdit, 'data-action').find(p => p['data-action'] === 'retry'), undefined, 'a new edit clears the notice bar')
+      })
+
+      it('move focus into the ask on expand and back to the entry on cancel', () => {
+        const focusLog: string[] = []
+        const fakeDoc = {
+          querySelector: (selector: string) => ({ focus: () => { focusLog.push(selector) } }),
+        }
+        const globals = globalThis as { document?: unknown }
+        const previous = globals.document
+        globals.document = fakeDoc
+        try {
+          const { render, byProp } = renderPage({ combos: comboValue })
+          const initial = render()
+          ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
+          render()
+          assert.deepEqual(focusLog, ['[data-action="combo-delete-confirm"]'], 'expanding the ask focuses its confirm control')
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'combo-delete-cancel'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-combo-delete="glm"]'), 'cancelling returns focus to the entry button')
+        } finally {
+          if (previous === undefined) delete globals.document
+          else globals.document = previous
+        }
+      })
+
+      it('upgrade: cancel never issues a run, collapses the ask and keeps the entry', async () => {
+        const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+        mod.apply(ctx)
+        const { render, byProp } = renderPage({}, tVersion)
+        render()
+        await flush()
+        const page = render()
+        ;((byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+        const asked = render()
+        assert.ok(byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'))
+        ;((byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-cancel'))!['onClick'] as () => void)()
+        const closed = render()
+        assert.equal(upgradeCalls.length, 1, 'cancel issues no run — only the mount check remains')
+        assert.equal(byProp(closed, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'cancel collapses the ask')
+        assert.ok(byProp(closed, 'data-action').find(p => p['data-action'] === 'upgrade-run'), 'the entry button stays')
+      })
+
+      it('upgrade: confirming twice in a row issues exactly one run; the ask collapses on settle', async () => {
+        const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+        mod.apply(ctx)
+        const { render, byProp } = renderPage({}, tVersion)
+        render()
+        await flush()
+        render()
+        ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+        const asked = render()
+        const confirmButton = byProp(asked, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+        assert.ok(confirmButton)
+        ;(confirmButton['onClick'] as () => void)()
+        ;(confirmButton['onClick'] as () => void)()
+        const running = render()
+        assert.equal(byProp(running, 'data-role').find(p => p['data-role'] === 'version-chip')?.['data-chip-state'], 'running', 'the running chip names its state')
+        const confirmProps = byProp(running, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
+        assert.equal(confirmProps?.['aria-disabled'], 'true', 'the confirm button is aria-disabled while the run is in flight')
+        await flush()
+        render()
+        const settled = render()
+        assert.equal(upgradeCalls.filter(call => call.action === 'run').length, 1, 'a double confirm still runs once')
+        assert.equal(byProp(settled, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'the ask collapses once the run settles')
+      })
+
+      it('upgrade: focus moves into the ask on expand and back to the entry on cancel', async () => {
+        const focusLog: string[] = []
+        const fakeDoc = {
+          querySelector: (selector: string) => ({ focus: () => { focusLog.push(selector) } }),
+        }
+        const globals = globalThis as { document?: unknown }
+        const previous = globals.document
+        globals.document = fakeDoc
+        try {
+          const { ctx } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
+          mod.apply(ctx)
+          const { render, byProp } = renderPage({}, tVersion)
+          render()
+          await flush()
+          render()
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-run'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-action="upgrade-confirm"]'), 'expanding the ask focuses its confirm control')
+          ;((byProp(render(), 'data-action').find(p => p['data-action'] === 'upgrade-cancel'))!['onClick'] as () => void)()
+          render()
+          assert.ok(focusLog.includes('[data-action="upgrade-run"]'), 'cancelling returns focus to the entry button')
+        } finally {
+          if (previous === undefined) delete globals.document
+          else globals.document = previous
+        }
+      })
     })
   })
 
@@ -1632,19 +1960,30 @@ describe('named combination editing in the config page and model-menu select', (
     assert.deepEqual(options?.map(o => o.model), ['orchestrator', 'orchestrator-ok'])
   })
 
-  it('the page opens on the loop tab and switching to decision swaps the body', () => {
+  it('opens on the models tab and keeps all four tabpanels mounted, flipping hidden', () => {
     const { render, byProp } = renderPage({ combos: {} })
     const initial = render()
     assert.ok(byProp(initial, 'data-tab').some(p => p['data-tab'] === 'loop'))
     assert.ok(byProp(initial, 'data-tab').some(p => p['data-tab'] === 'decision'))
-    assert.ok(byProp(initial, 'data-role').some(p => p['data-role'] === 'loop'), 'the loop body renders by default')
-    assert.equal(byProp(initial, 'data-role').filter(p => p['data-role'] === 'decision').length, 0)
+    // Permanent mounting (05 §2.2): every tabpanel stays in the tree and only
+    // `hidden` flips. models is the default active panel; decision is mounted
+    // but hidden instead of absent.
+    const modelsPanel = byProp(initial, 'data-role').find(p => p['data-role'] === 'models')
+    assert.ok(modelsPanel, 'the models body renders by default')
+    assert.ok(modelsPanel!['hidden'] !== true, 'the models panel is the visible one')
+    const decisionPanel = byProp(initial, 'data-role').find(p => p['data-role'] === 'decision')
+    assert.ok(decisionPanel, 'the decision tabpanel stays mounted')
+    assert.equal(decisionPanel!['hidden'], true, 'the decision panel is hidden while inactive')
 
     const decisionTab = byProp(initial, 'data-tab').find(p => p['data-tab'] === 'decision')
     ;(decisionTab?.['onClick'] as () => void)()
     const switched = render()
-    assert.ok(byProp(switched, 'data-role').some(p => p['data-role'] === 'decision'), 'the decision body renders')
-    assert.equal(byProp(switched, 'data-role').filter(p => p['data-role'] === 'loop').length, 0, 'the loop body is gone')
+    const decisionNow = byProp(switched, 'data-role').find(p => p['data-role'] === 'decision')
+    assert.ok(decisionNow, 'the decision body renders')
+    assert.ok(decisionNow!['hidden'] !== true, 'the decision panel is visible after switching')
+    const loopNow = byProp(switched, 'data-role').find(p => p['data-role'] === 'loop')
+    assert.ok(loopNow, 'the loop panel stays mounted')
+    assert.equal(loopNow!['hidden'], true, 'the loop panel is hidden while inactive')
   })
 
   it('the decision tab exposes every field, and the backend offers only native and go', () => {
@@ -1677,6 +2016,189 @@ describe('named combination editing in the config page and model-menu select', (
         'decisionModel', 'decisionReview', 'decisionReviewMode', 'decisionReviewThreshold', 'decisionTimeoutMs',
       ],
     )
+  })
+
+  it('renders the four tabs with the ARIA contract of a segmented tablist', () => {
+    const { render } = renderPage({ combos: {} })
+    const page = render()
+    const tabs = elementsWithProp(page, 'data-tab')
+    assert.deepEqual(tabs.map(el => el.props['data-tab']), ['models', 'loop', 'decision', 'tools'], 'spec order (03-ia-design-spec-v2 §2.1)')
+    const tablist = elementsWithProp(page, 'data-tab-bar')[0]
+    assert.equal(tablist?.props['role'], 'tablist')
+    assert.equal(tablist?.props['aria-label'], 'tabsLabel')
+    for (const el of tabs) {
+      const key = el.props['data-tab']
+      assert.equal(el.props['role'], 'tab', `${key} is a tab`)
+      assert.equal(el.props['id'], `dsh-orc-cfg-tab-${key}`)
+      assert.equal(el.props['aria-controls'], `dsh-orc-cfg-panel-${key}`)
+    }
+    const panelOf = (key: string) => elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === key)
+    for (const key of ['models', 'loop', 'decision', 'tools']) {
+      const panel = panelOf(key)
+      assert.ok(panel, `the ${key} tabpanel is mounted`)
+      assert.equal(panel!.props['role'], 'tabpanel')
+      assert.equal(panel!.props['id'], `dsh-orc-cfg-panel-${key}`)
+      assert.equal(panel!.props['aria-labelledby'], `dsh-orc-cfg-tab-${key}`)
+      assert.equal(panel!.props['className'], 'dsh-orc-cfg__panel')
+    }
+    assert.equal(panelOf('models')!.props['hidden'], undefined, 'models is the default active tab')
+    assert.equal(panelOf('loop')!.props['hidden'], true)
+    assert.equal(panelOf('decision')!.props['hidden'], true)
+    assert.equal(panelOf('tools')!.props['hidden'], true)
+    assert.deepEqual(tabs.map(el => el.props['aria-selected']), ['true', 'false', 'false', 'false'])
+    assert.deepEqual(tabs.map(el => el.props['tabIndex']), [0, -1, -1, -1], 'roving tabindex starts on models')
+  })
+
+  it('keeps tools-page fields rendered inside the hidden tools panel', () => {
+    const { render } = renderPage({ combos: {} })
+    const page = render()
+    const toolsPanel = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'tools')
+    const fieldsInside = elementsWithProp(toolsPanel, 'data-field').map(el => el.props['data-field'])
+    for (const key of ['quotaEnabled', 'askStyleMode', 'plannerExtraTools']) {
+      assert.ok(fieldsInside.includes(key), `${key} stays in the tree while tools is inactive`)
+    }
+  })
+
+  it('renders every config field exactly once, in the tab the spec assigns it to', () => {
+    // askStyle renders its three fixed picks only in custom mode, so seed a
+    // custom value to see the full composite.
+    const { render } = renderPage({ combos: {}, askStyle: '技术问题' })
+    const page = render()
+    // A RAW walk: elementsWithProp expands components, and the fake React does
+    // not feed `props.children` back into components, so Field-wrapped inputs
+    // would vanish. The raw children list keeps every element findable.
+    const rawEls = (node: unknown, key: string): FakeElement[] => {
+      if (node === null || node === undefined || typeof node !== 'object') return []
+      if (Array.isArray(node)) return node.flatMap(child => rawEls(child, key))
+      const el = node as FakeElement
+      const own = el.props && key in el.props ? [el] : []
+      return [...own, ...(Array.isArray(el.children) ? el.children.flatMap(child => rawEls(child, key)) : [])]
+    }
+    const fieldsOf = (tab: string): Record<string, number> => {
+      const panel = rawEls(page, 'data-role').find(el => el.props['data-role'] === tab)
+      const counts: Record<string, number> = {}
+      for (const el of rawEls(panel, 'data-field')) {
+        const key = String(el.props['data-field'])
+        counts[key] = (counts[key] ?? 0) + 1
+      }
+      return counts
+    }
+    const expectOnce = (tab: string, keys: string[]) => {
+      const counts = fieldsOf(tab)
+      for (const key of keys) assert.equal(counts[key], 1, `${key} renders exactly once in ${tab}`)
+    }
+    // models (#3–10): enabled + combos; the provider/model/effort selects live
+    // inside the unexpanded RoleSection components and are asserted below.
+    expectOnce('models', ['enabled'])
+    // loop (#12–18).
+    expectOnce('loop', [
+      'executorStepCap', 'toolFailThreshold', 'maxReviewRounds',
+      'parallelEnabled', 'maxParallelTasks', 'taskTimeoutMs', 'parallelFailurePolicy',
+    ])
+    // decision (#21–30).
+    expectOnce('decision', [
+      'decisionEnabled', 'decisionClassify', 'decisionReview', 'decisionGoal', 'decisionBackend',
+      'decisionModel', 'decisionTimeoutMs', 'decisionLogRetentionDays', 'decisionReviewMode', 'decisionReviewThreshold',
+    ])
+    // tools (#11, #19, #20): askStyle renders as mode select + 3 fixed picks + custom text.
+    const tools = fieldsOf('tools')
+    assert.equal(tools['quotaEnabled'], 1)
+    assert.equal(tools['askStyleMode'], 1)
+    for (const category of ['技术问题', '安全问题', '需求变化']) {
+      assert.equal(tools[`askStyle.${category}`], 1, `askStyle.${category} renders once`)
+    }
+    assert.equal(tools['plannerExtraTools'], 1)
+    // The moves: enabled/quotaEnabled left the old loop section for good.
+    assert.equal(fieldsOf('loop')['enabled'], undefined)
+    assert.equal(fieldsOf('loop')['quotaEnabled'], undefined)
+    assert.equal(fieldsOf('models')['quotaEnabled'], undefined)
+    // #1 workspaceScoped lives in the persistent scope bar, outside every panel.
+    const scopeBar = rawEls(page, 'data-scope-bar')[0]
+    assert.equal(rawEls(scopeBar, 'data-field').filter(el => el.props['data-field'] === 'workspaceScoped').length, 1)
+    // planner/executor route editors (smoke-script contract: two provider
+    // selects in the default tab) render inside the models tabpanel.
+    const modelsPanel = rawEls(page, 'data-role').find(el => el.props['data-role'] === 'models')
+    const roleSectionsIn = (panel: unknown): FakeElement[] =>
+      rawEls(panel, 'role').filter(el => el.type === __test.RoleSection)
+    assert.deepEqual(roleSectionsIn(modelsPanel).map(el => el.props['role']), ['planner', 'executor'])
+    assert.ok(rawEls(modelsPanel, 'data-combo').length > 0, 'the combos card is in the models tab')
+  })
+
+  it('moves the active tab with Arrow/Home/End and flips selection, tabindex and hidden', () => {
+    const { render } = renderPage({ combos: {} })
+    let prevented = 0
+    const press = (key: string) => {
+      const current = render()
+      const active = elementsWithProp(current, 'data-tab').find(el => el.props['aria-selected'] === 'true')
+      ;(active!['props']['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)(
+        { key, preventDefault: () => { prevented += 1 } },
+      )
+    }
+    const selected = () => {
+      const current = render()
+      return elementsWithProp(current, 'data-tab').find(el => el.props['aria-selected'] === 'true')?.props['data-tab']
+    }
+    const hiddenOf = (key: string) => {
+      const current = render()
+      return elementsWithProp(current, 'data-role').find(el => el.props['data-role'] === key)?.props['hidden']
+    }
+    press('ArrowRight') // models → loop
+    assert.equal(prevented, 1, 'a handled navigation key prevents default')
+    assert.equal(selected(), 'loop')
+    assert.equal(hiddenOf('loop'), undefined)
+    assert.equal(hiddenOf('models'), true)
+    press('ArrowRight'); press('ArrowRight') // loop → decision → tools
+    assert.equal(selected(), 'tools')
+    press('ArrowRight') // wraps around to models
+    assert.equal(selected(), 'models')
+    press('ArrowLeft') // wraps back to tools
+    assert.equal(selected(), 'tools')
+    press('ArrowLeft'); press('ArrowLeft') // tools → decision → loop
+    assert.equal(selected(), 'loop')
+    press('End') // loop → last (tools)
+    assert.equal(selected(), 'tools')
+    press('Home') // tools → first (models)
+    assert.equal(selected(), 'models')
+  })
+
+  it('ships the new tab keys in both locales with the spec copy', () => {
+    for (const key of ['tabModels', 'tabTools', 'tabsLabel', 'tabLoop', 'tabDecision']) {
+      assert.ok(__test.dictionaries.zh?.[key], `missing zh key ${key}`)
+      assert.ok(__test.dictionaries.en?.[key], `missing en key ${key}`)
+    }
+    assert.equal(__test.dictionaries.zh?.tabModels, '模型')
+    assert.equal(__test.dictionaries.en?.tabModels, 'Models')
+    assert.equal(__test.dictionaries.zh?.tabTools, '工具与偏好')
+    assert.equal(__test.dictionaries.en?.tabTools, 'Tools & prefs')
+    assert.equal(__test.dictionaries.zh?.tabsLabel, '配置页签')
+    assert.equal(__test.dictionaries.en?.tabsLabel, 'Configuration sections')
+    assert.equal(__test.dictionaries.zh?.tabLoop, '循环')
+    assert.equal(__test.dictionaries.en?.tabDecision, 'Decision')
+  })
+
+  it('keeps the scope bar, warning banner, version row and footer outside the tabpanels on every tab', () => {
+    const { render, byProp } = renderPage({
+      workspaceScoped: true,
+      workspaces: { '/w': { executor: { model: 'w-cheap' } } },
+    })
+    let page = render()
+    const scopeBtn = byProp(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w')
+    assert.ok(scopeBtn)
+    ;(scopeBtn!['onClick'] as () => void)()
+    page = render()
+    const check = (tab: string) => {
+      assert.ok(byProp(page, 'data-scope-bar').length === 1, `scope bar persists on ${tab}`)
+      assert.ok(byProp(page, 'data-role').some(p => p['data-role'] === 'scope-warning'), `banner persists on ${tab}`)
+      assert.ok(byProp(page, 'data-version-row').length === 1, `version row persists on ${tab}`)
+      assert.ok(byProp(page, 'data-footer').length === 1, `footer persists on ${tab}`)
+    }
+    check('models')
+    for (const tab of ['loop', 'decision', 'tools']) {
+      const tabBtn = byProp(page, 'data-tab').find(p => p['data-tab'] === tab)
+      ;(tabBtn!['onClick'] as () => void)()
+      page = render()
+      check(tab)
+    }
   })
 })
 
@@ -4183,6 +4705,142 @@ describe('settings autosave', () => {
     assert.ok(flagged, 'the invalid field must show an inline error')
   })
 
+  it('two invalid fields keep both inline errors (merged per key, not replaced)', () => {
+    const { render, byProp } = mount({})
+    const page = render()
+    const stepCap = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    const fail = byProp(page, 'data-field').find(p => p['data-field'] === 'toolFailThreshold')
+    ;(stepCap!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    ;(fail!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '0' } })
+    const errors = byProp(render(), 'data-error').map(p => p['data-error'])
+    assert.ok(errors.includes('executorStepCap'), 'the first invalid field keeps its error')
+    assert.ok(errors.includes('toolFailThreshold'), 'the second invalid field must not overwrite the first')
+  })
+
+  it('a commit-time validation failure flags field rows only (no notice, no Retry)', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const after = render()
+    assert.equal(calls.length, 0, 'an invalid value must never reach mutate')
+    assert.ok(byProp(after, 'data-error').some(p => p['data-error'] === 'executorStepCap'), 'the error stays on the field row')
+    assert.equal(byProp(after, 'data-action').some(p => p['data-action'] === 'retry'), false, 'validation failure must not render the notice Retry')
+  })
+
+  it('an invalid combo name flags the input inline, never mutates, and clears when typing again', () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'comboNew')
+    assert.equal(input!['aria-invalid'], undefined, 'no error yet')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'Bad_Name' } })
+    const addBtn = byProp(render(), 'data-action').find(p => p['data-action'] === 'comboNew')
+    ;(addBtn!['onClick'] as () => void)()
+    const after = render()
+    const error = byProp(after, 'data-error').find(p => p['data-error'] === 'comboNew')
+    assert.ok(error, 'the name error must render with data-error="comboNew"')
+    assert.equal(byProp(after, 'data-action').some(p => p['data-action'] === 'retry'), false, 'a local input error must not use the notice bar')
+    assert.equal(calls.length, 0, 'an invalid name must never reach mutate')
+    const flaggedInput = byProp(after, 'data-field').find(p => p['data-field'] === 'comboNew')
+    assert.equal(flaggedInput!['aria-invalid'], true, 'the input is flagged aria-invalid')
+    assert.equal(flaggedInput!['aria-describedby'], 'dsh-orc-cfg-combo-new-error', 'aria-describedby points at the error node')
+    const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-combo-new-error')
+    assert.ok(described, 'the error node carries the described id')
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'comboNew'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'glm' } })
+    assert.equal(byProp(render(), 'data-error').some(p => p['data-error'] === 'comboNew'), false, 'typing again clears the error')
+  })
+
+  it('an invalid number marks its control aria-invalid and clears the flag with the error', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(input!['aria-invalid'], undefined, 'a valid value carries no invalid flag')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const after = render()
+    assert.equal(calls.length, 0, 'the invalid value is still never written')
+    const flagged = byProp(after, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(flagged!['aria-invalid'], true, 'the control itself is flagged aria-invalid')
+    assert.equal(flagged!['aria-describedby'], 'dsh-orc-cfg-err-executorStepCap', 'aria-describedby points at the row error node')
+    const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-err-executorStepCap')
+    assert.ok(described, 'the described error node renders')
+    assert.equal(described!['data-error'], 'executorStepCap', 'the described node is the data-error node')
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'executorStepCap'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '12' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const cleared = render()
+    assert.equal(byProp(cleared, 'data-error').some(p => p['data-error'] === 'executorStepCap'), false, 'a valid value clears the error text')
+    const unflagged = byProp(cleared, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(unflagged!['aria-invalid'], undefined, 'the invalid flag clears with the error')
+    assert.equal(unflagged!['aria-describedby'], undefined, 'the describedby reference clears with the error')
+  })
+
+  it('an invalid extra-tools value marks the text control aria-invalid and clears the flag with the error', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input!['aria-invalid'], undefined, 'a valid list carries no invalid flag')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'bad name!' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const after = render()
+    assert.equal(calls.length, 0, 'an invalid tool name is never written')
+    const flagged = byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(flagged!['aria-invalid'], true, 'the text control is flagged aria-invalid')
+    assert.equal(flagged!['aria-describedby'], 'dsh-orc-cfg-err-plannerExtraTools', 'aria-describedby points at the row error node')
+    const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-err-plannerExtraTools')
+    assert.ok(described && described['data-error'] === 'plannerExtraTools', 'the described node is the data-error node')
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'read_file' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const cleared = render()
+    assert.equal(byProp(cleared, 'data-error').some(p => p['data-error'] === 'plannerExtraTools'), false, 'a valid value clears the error text')
+    const unflagged = byProp(cleared, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(unflagged!['aria-invalid'], undefined, 'the invalid flag clears with the error')
+    assert.equal(unflagged!['aria-describedby'], undefined, 'the describedby reference clears with the error')
+  })
+
+  it('a route error marks every route control aria-invalid via the section error node', () => {
+    const { byProp } = mount({})
+    const base = {
+      role: 'planner', t, values: { planner: route('p', 'm') }, groups: [],
+      catalogStatus: 'ready', disabled: false, onRoute: () => {}, feedback: null,
+    }
+    const clean = __test.RoleSection?.({ ...base, error: null }) as unknown as FakeElement
+    const cleanControls = byProp(clean, 'data-field').filter(p => String(p['data-field']).startsWith('planner.'))
+    assert.ok(cleanControls.length >= 3, 'the three route controls render')
+    for (const control of cleanControls) {
+      assert.equal(control['aria-invalid'], undefined, 'no route error: no invalid flag')
+      assert.equal(control['aria-describedby'], undefined)
+    }
+    const invalid = __test.RoleSection?.({
+      ...base, error: 'errRoutes', errorId: 'dsh-orc-cfg-err-planner',
+    }) as unknown as FakeElement
+    const errorNode = byProp(invalid, 'data-error').find(p => p['data-error'] === 'planner')
+    assert.ok(errorNode, 'the route error renders with its data-error key')
+    assert.equal(errorNode!['id'], 'dsh-orc-cfg-err-planner', 'the error node carries the described id')
+    const invalidControls = byProp(invalid, 'data-field').filter(p => String(p['data-field']).startsWith('planner.'))
+    assert.ok(invalidControls.length >= 3, 'the three route controls render')
+    for (const control of invalidControls) {
+      assert.equal(control['aria-invalid'], true, 'a route error flags the control invalid')
+      assert.equal(control['aria-describedby'], 'dsh-orc-cfg-err-planner', 'aria-describedby targets the section error node')
+    }
+  })
+
+  it('a duplicate combo name flags the input inline and a valid add clears it', () => {
+    const { render, byProp, calls } = mount({ combos: { glm: { planner: route('p', 'm'), executor: route('p', 'm') } } })
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'comboNew')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'glm' } })
+    const addBtn = byProp(render(), 'data-action').find(p => p['data-action'] === 'comboNew')
+    ;(addBtn!['onClick'] as () => void)()
+    assert.ok(byProp(render(), 'data-error').some(p => p['data-error'] === 'comboNew'), 'a duplicate name shows inline')
+    assert.equal(calls.length, 0, 'a duplicate name must never reach mutate')
+    const fixed = render()
+    ;((byProp(fixed, 'data-field').find(p => p['data-field'] === 'comboNew'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'glm2' } })
+    const addBtn2 = byProp(render(), 'data-action').find(p => p['data-action'] === 'comboNew')
+    ;(addBtn2!['onClick'] as () => void)()
+    assert.equal(byProp(render(), 'data-error').some(p => p['data-error'] === 'comboNew'), false, 'a valid add clears the error')
+  })
+
   it('a valid number is written after the 400ms debounce (not before)', async () => {
     const { render, byProp, calls } = mount({})
     const page = render()
@@ -4206,13 +4864,180 @@ describe('settings autosave', () => {
     const afterRefusal = render()
     const retry = byProp(afterRefusal, 'data-action').find(p => p['data-action'] === 'retry')
     assert.ok(retry, 'a refused write must offer Retry')
+    assert.equal(retry!['disabled'], false, 'the refusal leaves the Retry clickable (only a write in flight disables it)')
     assert.equal(calls.length, 1, 'nothing re-sent until Retry is clicked')
     answer = true
     ;(retry!['onClick'] as () => void)()
+    // Synchronously after the click the retry write is in flight: the notice
+    // stays up and the Retry disables until the write settles.
+    const inFlight = render()
+    assert.equal(byProp(inFlight, 'data-action').find(p => p['data-action'] === 'retry')?.['disabled'], true, 'the Retry disables while the retry write is in flight')
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(calls.length, 2, 'Retry re-sends the write')
     assert.deepEqual(calls[1].ops, calls[0].ops, 'Retry carries the same change')
     assert.equal(calls[1].revision, undefined, 'Retry must not re-send a stale revision')
+  })
+
+  it('the notice bar is a full row under the tab bar; the footer keeps only the current-effective line', async () => {
+    const { render, byProp } = mount({}, async () => false)
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    const refused = render()
+    // DOM order (03 §2.3): version row → notice → tabpanels → footer.
+    const order: string[] = []
+    const els: FakeElement[] = []
+    const walk = (node: unknown): void => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      const el = node as FakeElement
+      els.push(el)
+      const props = el.props ?? {}
+      if (props['data-version-row'] !== undefined) order.push('bar')
+      if (props['data-role'] === 'notice') order.push('notice')
+      if (props['role'] === 'tabpanel') order.push('panel')
+      if (props['data-footer'] !== undefined) order.push('footer')
+      if (Array.isArray(el.children)) el.children.forEach(walk)
+    }
+    walk(refused)
+    const barAt = order.indexOf('bar')
+    const noticeAt = order.indexOf('notice')
+    const panelAt = order.indexOf('panel')
+    const footerAt = order.indexOf('footer')
+    assert.ok(barAt !== -1 && noticeAt > barAt, 'the notice renders below the tab bar')
+    assert.ok(panelAt !== -1 && noticeAt < panelAt, 'the notice renders above the tabpanels')
+    assert.ok(footerAt !== -1 && noticeAt < footerAt, 'the notice renders above the footer')
+    assert.equal(byProp(refused, 'data-action').filter(p => p['data-action'] === 'retry').length, 1, 'Retry stays unique in the tree')
+    // The footer keeps the read-only current line (live=off) and never shows
+    // the failure copy; the notice owns it through role=alert.
+    const footerEl = els.find(el => el.props['data-footer'] !== undefined)!
+    const footerTexts = textsOf(footerEl)
+    assert.ok(footerTexts.join(' ').includes('currentTitle'), 'the footer still shows the current-effective line')
+    assert.equal(footerTexts.join(' ').includes('refused'), false, 'the footer no longer carries the failure copy')
+    const statusLine = (byProp(refused, 'role') as unknown as Record<string, unknown>[]).find(p => p['role'] === 'status')
+    assert.ok(statusLine, 'the footer line keeps role=status')
+    assert.equal(statusLine!['aria-live'], 'off', 'the current line is deliberately not live')
+    // Switching tabs is local navigation: the notice stays.
+    const loopTab = byProp(refused, 'data-tab').find(p => p['data-tab'] === 'loop')
+    ;(loopTab!['onClick'] as () => void)()
+    const onLoop = render()
+    assert.ok(byProp(onLoop, 'data-role').some(p => p['data-role'] === 'notice'), 'the notice persists across a tab switch')
+  })
+
+  // Inline write feedback per field row (03-ia-design-spec-v2 §6.2, 05 §3.3-5).
+  const fbOf = (page: unknown, key: string): FakeElement | undefined => {
+    const walk = (node: unknown): FakeElement[] => {
+      if (node === null || node === undefined || typeof node !== 'object') return []
+      if (Array.isArray(node)) return node.flatMap(child => walk(child))
+      const el = node as FakeElement
+      const own = el.props['data-feedback'] === key ? [el] : []
+      return [...own, ...(Array.isArray(el.children) ? el.children.flatMap(child => walk(child)) : [])]
+    }
+    return walk(page)[0]
+  }
+  const tick = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+  it('a successful write shows 已保存 on the edited row and clears it after 2.5s', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 1)
+    const after = render()
+    const fb = fbOf(after, 'enabled')
+    assert.ok(fb, 'the edited row carries the feedback slot')
+    assert.equal(fb!.props['data-feedback-state'], 'saved')
+    assert.equal(fb!.children[0], 'saveSaved', 'the row shows the saved copy')
+    assert.equal(fb!.props['aria-live'], undefined, 'row success feedback is deliberately not a live region')
+    assert.equal(fb!.props['role'], undefined, 'row success feedback announces nothing')
+    assert.equal(fbOf(after, 'quotaEnabled'), undefined, 'no feedback leaks onto untouched rows')
+    await tick(2600)
+    assert.equal(fbOf(render(), 'enabled'), undefined, 'the saved feedback disappears after 2.5s')
+  })
+
+  it('a write that settles within 150ms never flashes 保存中', async () => {
+    const { render, byProp } = mount({})
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(80)
+    const after = render()
+    assert.equal(byProp(after, 'data-feedback').some(p => p['data-feedback-state'] === 'saving'), false, 'no saving flash on a fast write')
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved')
+  })
+
+  it('a write still in flight after 150ms shows 保存中, then 已保存', async () => {
+    const { render, byProp } = mount({}, async () => { await tick(300); return true })
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(250)
+    const during = render()
+    assert.equal(fbOf(during, 'enabled')?.props['data-feedback-state'], 'saving', 'a slow write shows the saving state')
+    await tick(150)
+    assert.equal(fbOf(render(), 'enabled')?.props['data-feedback-state'], 'saved')
+  })
+
+  it('Retry success shows 已保存 on the pending field row and clears the notice and its Retry', async () => {
+    let answer = false
+    const { render, byProp, calls } = mount({}, async () => answer)
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(fbOf(render(), 'enabled'), undefined, 'a refused write leaves no row success feedback')
+    const retry = byProp(render(), 'data-action').find(p => p['data-action'] === 'retry')
+    assert.ok(retry, 'a refused write offers Retry')
+    answer = true
+    ;(retry!['onClick'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 2)
+    const after = render()
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved', 'Retry success lands on the pending field row')
+    assert.equal(byProp(after, 'data-action').some(p => p['data-action'] === 'retry'), false, 'the notice (and its unique Retry) is gone')
+  })
+
+  it('a legal field blocked by another invalid field shows the autosaveInvalid warning on its own row', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const cap = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    ;(cap!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    await tick(500)
+    assert.equal(calls.length, 0, 'the invalid edit never reaches mutate')
+    const checkbox = byProp(render(), 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 0, 'the blocked write never reaches mutate either')
+    const after = render()
+    const warn = fbOf(after, 'enabled')
+    assert.ok(warn, 'the blocked legal row carries a feedback slot')
+    assert.equal(warn!.props['data-feedback-state'], 'warn')
+    assert.equal(warn!.children[0], 'autosaveInvalid', 'the shared warning copy shows on the blocked row')
+    assert.equal(warn!.props['aria-invalid'], undefined, 'the blocked field is not flagged invalid')
+    assert.ok(byProp(after, 'data-error').some(p => p['data-error'] === 'executorStepCap'), 'the invalid field keeps its own red error')
+  })
+
+  it('queued and settled writes keep each field feedback on its own row (no cross-talk)', async () => {
+    const { render, byProp } = mount({ quotaEnabled: true }, async () => { await tick(40); return true })
+    const page = render()
+    const enabled = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(enabled!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    const quota = byProp(page, 'data-field').find(p => p['data-field'] === 'quotaEnabled')
+    ;(quota!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(300)
+    const after = render()
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved')
+    assert.equal(fbOf(after, 'quotaEnabled')?.props['data-feedback-state'], 'saved', 'the queued change reports on its own row')
+    assert.equal(byProp(after, 'data-feedback').filter(p => p['data-feedback-state'] === 'saved').length, 2, 'exactly the two edited rows show saved')
+  })
+
+  it('adds the saveSaving/saveSaved pair to both locales', () => {
+    assert.equal(__test.dictionaries.zh.saveSaving, '保存中…')
+    assert.equal(__test.dictionaries.zh.saveSaved, '已保存')
+    assert.equal(__test.dictionaries.en.saveSaving, 'Saving…')
+    assert.equal(__test.dictionaries.en.saveSaved, 'Saved')
   })
 
   const field = (page: unknown, name: string) => {
@@ -4486,6 +5311,8 @@ describe('settings autosave', () => {
     const fake = fakeContext({ toolCatalogResult: catalogResult })
     mod.apply(fake.ctx)
     const mounted = mount(value)
+    // The catalog is fetched once on mount since step 5 (03 §8.3): no tab
+    // click is needed here. The per-test assertions below keep their strength.
     const settle = () => new Promise(resolve => setImmediate(resolve))
     const focus = async () => {
       let page = mounted.render()
@@ -4625,6 +5452,23 @@ describe('settings autosave', () => {
     assert.match(textsOf(failed).join(''), /toolsCatalogFailed/)
   })
 
+  it('FormBody always carries a persistent copy-free tool-catalog-state marker in every catalog state', async () => {
+    const markerStateOf = async (result: unknown) => {
+      const mounted = mountToolCatalog(result)
+      let page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      const marker = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'tool-catalog-state')
+      assert.ok(marker, 'the persistent state marker renders without focusing the input')
+      assert.equal(textsOf(marker).join(''), '', 'the marker is copy-free')
+      return marker!.props['data-catalog-state']
+    }
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } }), 'live')
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'static', reason: 'empty', tools: catalogTools, sessions: 0 } }), 'static')
+    assert.equal(await markerStateOf({ ok: true, value: { source: 'ptc-degraded', reason: 'ptc', tools: catalogTools, sessions: 0 } }), 'ptc-degraded')
+    assert.equal(await markerStateOf(new Error('tool-catalog route missing')), 'failed')
+  })
+
   it('FormBody keeps accepting free text when the catalog RPC fails or returns unknown names (no strong validation)', async () => {
     const failed = mountToolCatalog(new Error('tool-catalog route missing'))
     let page = failed.render()
@@ -4669,7 +5513,7 @@ describe('settings autosave', () => {
     let page = live.render()
     await live.settle()
     page = live.render()
-    assert.equal(live.catalogCalls.length, 1, 'one catalog read when the Loop tab opens')
+    assert.equal(live.catalogCalls.length, 1, 'one catalog read on mount')
     assert.deepEqual(live.catalogCalls[0]?.payload, {})
     let input = live.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(input!['onFocus'] as () => void)()
@@ -4800,6 +5644,179 @@ describe('settings autosave', () => {
       }
     } finally {
       Date.now = realNow
+    }
+  })
+
+  it('FormBody fetches the tool catalog once on mount, without any tab click (03 §8.3)', async () => {
+    const mounted = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    mounted.render()
+    await mounted.settle()
+    const page = mounted.render()
+    assert.equal(mounted.catalogCalls.length, 1, 'the mount fetch fires with no tab click')
+    assert.deepEqual(mounted.catalogCalls[0]?.payload, {})
+    const input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    await mounted.settle()
+    assert.equal(mounted.catalogCalls.length, 1, 'a fresh mount reply is reused on focus without a second request')
+  })
+
+  it('FormBody keeps the catalog across tab switches inside the TTL and refetches on a switch after it expires', async () => {
+    const realNow = Date.now
+    let now = 1_700_000_000_000
+    Date.now = () => now
+    try {
+      const mounted = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+      let page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      assert.equal(mounted.catalogCalls.length, 1)
+      for (const tab of ['tools', 'decision', 'loop']) {
+        const tabBtn = mounted.byProp(page, 'data-tab').find(p => p['data-tab'] === tab)
+        ;(tabBtn!['onClick'] as () => void)()
+        page = mounted.render()
+        await mounted.settle()
+        page = mounted.render()
+        assert.equal(mounted.catalogCalls.length, 1, `switching to ${tab} inside the TTL reuses the memo without a request`)
+      }
+      now += (__test.TOOL_CATALOG_TTL_MS as number) + 1
+      // The loop above left the page on `loop`; switching to another tab now
+      // crosses the expired TTL and must refetch.
+      const modelsTab = mounted.byProp(page, 'data-tab').find(p => p['data-tab'] === 'models')
+      ;(modelsTab!['onClick'] as () => void)()
+      page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      assert.equal(mounted.catalogCalls.length, 2, 'a tab switch after the TTL expires refetches')
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  it('FormBody does not drop a catalog reply that is still in flight when the user switches tabs (05 §2.3 risk)', async () => {
+    let release: (result: unknown) => void = () => {}
+    const mounted = mountToolCatalog(() => new Promise(resolve => { release = resolve }))
+    mounted.render()
+    const done = mounted.settle()
+    const toolsTab = mounted.byProp(mounted.render(), 'data-tab').find(p => p['data-tab'] === 'tools')
+    ;(toolsTab!['onClick'] as () => void)()
+    mounted.render()
+    release({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    await done
+    await mounted.settle()
+    const page = mounted.render()
+    assert.equal(mounted.catalogCalls.length, 1, 'the in-flight reply is kept across the tab switch')
+    const input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    await mounted.settle()
+    assert.equal(mounted.catalogCalls.length, 1, 'the resolved memo is fresh on refocus — no extra request')
+    const focused = await mounted.focus()
+    const node = elementsWithProp(focused, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-catalog')
+    assert.equal(node?.props['data-catalog-state'], 'live', 'the catalog is live, not failed, after the tab switch')
+  })
+
+  it('FormBody decision telemetry: loading before the tab opens, one fetch per entry, no polling (03 §8.2, 05 §2.5)', async () => {
+    const fake = fakeContext({ decisionStatsResult: { ok: true, value: { enabled: true, sites: {
+      classify: { calls: 3, compared: 2, agreed: 1 }, review: { calls: 0, compared: 0 }, goal: { calls: 1, compared: 1, agreed: 1 },
+    }, window: { events: 4 } } } })
+    mod.apply(fake.ctx)
+    const mounted = mount({ combos: {} })
+    const { render, byProp } = mounted
+    let page = render()
+    const statsSection = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'decision-stats')
+    assert.ok(statsSection, 'the stats section is mounted with the decision tabpanel')
+    assert.equal(elementsWithProp(page, 'data-role').some(el => String(el.props['data-role']).startsWith('decision-stats-')), false, 'loading renders neither the empty line nor the table before the tab opens')
+    assert.equal(fake.statsCalls.length, 0, 'no RPC before the decision tab opens')
+    const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTab!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 1, 'exactly one RPC when the tab opens')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'), true, 'the table renders when data exists')
+    // Staying on the tab must not poll; leaving and re-entering refetches once.
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 1, 'no polling while the tab stays open')
+    const modelsTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'models')
+    ;(modelsTab!['onClick'] as () => void)()
+    page = render()
+    const decisionTabAgain = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTabAgain!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 2, 're-entering the tab refetches once')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-failed'), false, 'a successful refetch clears any failed state')
+  })
+
+  it('FormBody decision telemetry renders the failed node for ok:false, malformed envelopes, throws, and a missing connection', async () => {
+    const mountStats = async (decisionStatsResult: unknown, dropConnection = false) => {
+      const fake = fakeContext({ decisionStatsResult })
+      if (dropConnection) delete (fake.ctx as { connection?: unknown }).connection
+      mod.apply(fake.ctx)
+      const mounted = mount({ combos: {} })
+      const { render, byProp } = mounted
+      let page = render()
+      const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+      ;(decisionTab!['onClick'] as () => void)()
+      page = render()
+      await new Promise(resolve => setImmediate(resolve))
+      page = render()
+      const failed = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'decision-stats-failed')
+      return {
+        failed,
+        failedText: failed ? textsOf(failed).join('') : '',
+        hasTable: byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'),
+        hasEmpty: byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-empty'),
+        calls: fake.statsCalls.length,
+      }
+    }
+    const okFalse = await mountStats({ ok: false, error: { code: 'IO_ERROR' } })
+    assert.ok(okFalse.failed, 'ok:false renders the failed node')
+    assert.match(okFalse.failedText, /decisionStatsFailed/)
+    assert.equal(okFalse.hasTable, false, 'no table on failure')
+    assert.equal(okFalse.hasEmpty, false, 'a failure is not disguised as “no data”')
+
+    const malformed = await mountStats({ ok: true })
+    assert.ok(malformed.failed, 'an ok:true envelope without a value object is failed, not empty')
+
+    const thrown = await mountStats(new Error('decision-stats route missing'))
+    assert.ok(thrown.failed, 'a rejected call renders the failed node')
+    assert.equal(thrown.calls, 1)
+
+    const noConnection = await mountStats({ ok: true, value: { sites: {} } }, true)
+    assert.ok(noConnection.failed, 'a missing connection service renders the failed node')
+    assert.equal(noConnection.calls, 0)
+
+    const text = await mountStats({ ok: true, value: { enabled: true, sites: {
+      classify: { calls: 2, compared: 1, agreed: 1 }, review: { calls: 0, compared: 0 }, goal: { calls: 0, compared: 0 },
+    }, window: { events: 2 } } })
+    assert.equal(text.failed, undefined, 'a good reply has no failed node')
+  })
+
+  it('FormBody decision telemetry keeps the disabled all-zero behaviour when the decision layer is off (03 §8.2)', async () => {
+    const fake = fakeContext({ decisionStatsResult: { ok: true, value: { enabled: false, sites: {
+      classify: { calls: 0, compared: 0 }, review: { calls: 0, compared: 0 }, goal: { calls: 0, compared: 0 },
+    }, window: { events: 0 } } } })
+    mod.apply(fake.ctx)
+    const mounted = mount({ combos: {} })
+    const { render, byProp } = mounted
+    let page = render()
+    const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTab!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-disabled'), true, 'the disabled line renders')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'), false, 'no table while disabled')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-failed'), false, 'enabled:false is ready, not failed')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-empty'), false, 'disabled wins over the empty line')
+  })
+
+  it('FormBody ships the decisionStatsFailed copy in both locales (03 §10)', () => {
+    for (const [locale, expected] of [['zh', '决策统计读取失败。'], ['en', 'Failed to read decision statistics.']] as const) {
+      const dict = __test.dictionaries[locale] as Record<string, string>
+      assert.equal(dict.decisionStatsFailed, expected)
     }
   })
 })
@@ -5535,5 +6552,246 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     assert.equal(__test.cardCopyText({ replies: proj.activeCard.replies, thoughts: proj.activeCard.thoughts }), 'Reply only')
     // inspectorReplyCountOf counts both replies and thoughts
     assert.equal(__test.inspectorReplyCountOf(proj), 3)
+  })
+})
+
+describe('panel stylesheet and the two layout paths', () => {
+  const PANEL_CSS: string = __test.PANEL_CSS ?? ''
+  const bodyState = {
+    status: 'ready', writable: true, revision: 1,
+    value: {
+      enabled: true, workspaceScoped: false,
+      planner: route('p', 'strong'), executor: route('p', 'cheap', 'low'),
+      combos: {},
+    },
+  }
+
+  /** Elements whose own className carries the token-scope root class token. */
+  const rootScoped = (node: unknown): FakeElement[] => {
+    if (node === null || node === undefined || typeof node !== 'object') return []
+    if (Array.isArray(node)) return node.flatMap(rootScoped)
+    const el = expandNode(node) as FakeElement
+    if (!el || !Array.isArray(el.children)) return []
+    const own = typeof el.props?.className === 'string' && (el.props.className as string).split(' ').includes('dsh-orc-cfg')
+      ? [el]
+      : []
+    return [...own, ...el.children.flatMap(rootScoped)]
+  }
+
+  it('PANEL_CSS ships the light and dark token sets; dark is keyed off the host body attribute only', () => {
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg\{[^}]*--orc-cfg-bg:#F4F6F8/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg\{[^}]*--orc-cfg-ink:#14212B/)
+    assert.match(PANEL_CSS, /body\[data-ds-dark-theme\] \.dsh-orc-cfg\{[^}]*--orc-cfg-bg:#121417/)
+    assert.match(PANEL_CSS, /body\[data-ds-dark-theme\] \.dsh-orc-cfg\{[^}]*--orc-cfg-ink:#E8EEF2/)
+    // No self-made theme mechanism, no OS sniffing: only the host key.
+    assert.equal(PANEL_CSS.includes('data-theme'), false)
+    assert.equal(PANEL_CSS.includes('prefers-color-scheme'), false)
+  })
+
+  it('PANEL_CSS breaks by container width, not viewport: no @media except reduced motion', () => {
+    // Split-based so a comment can never pass for an at-rule.
+    const mediaTails = PANEL_CSS.split('@media').slice(1)
+    assert.ok(mediaTails.length >= 1, 'the reduced-motion block must exist')
+    for (const tail of mediaTails) {
+      assert.ok(tail.startsWith(' (prefers-reduced-motion'), `viewport @media is forbidden, found: @media${tail.slice(0, 40)}`)
+    }
+    assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 680px\)/)
+    assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 480px\)/)
+  })
+
+  it('PANEL_CSS owns the notice bar and the narrow telemetry table (03 §6.6, §9.5)', () => {
+    // Notice bar: danger-tinted full row; the Retry button renders inside it.
+    const noticeRule = PANEL_CSS.match(/\.dsh-orc-cfg__notice\{[^}]*\}/)?.[0] ?? ''
+    assert.match(noticeRule, /flex-wrap:wrap/)
+    assert.match(noticeRule, /var\(--orc-cfg-danger-bg\)/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__notice-text\{min-width:0;overflow-wrap:break-word\}/)
+    // Telemetry table: the wrap is the overflow guard; cells keep nowrap so
+    // narrow widths never collapse into one character per line.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__table-wrap\{overflow-x:auto;min-width:0\}/)
+    const cellRule = PANEL_CSS.match(/\.dsh-orc-cfg__table th,\.dsh-orc-cfg__table td\{[^}]*\}/)?.[0] ?? ''
+    assert.match(cellRule, /white-space:nowrap/)
+    // The <680px container query retightens padding and flexes the site
+    // column so five columns fit a 400px container without scrolling.
+    const narrowAt = PANEL_CSS.indexOf('@container dsh-orc-cfg (width < 680px){')
+    assert.notEqual(narrowAt, -1, 'the 680px container query exists')
+    const narrow = PANEL_CSS.slice(narrowAt, PANEL_CSS.indexOf('/* reduced motion', narrowAt))
+    assert.ok(narrow.includes('.dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:5px 6px}'), 'narrow containers retighten the table padding')
+    assert.ok(narrow.includes('.dsh-orc-cfg__table .site{min-width:72px}'), 'the site column stays legible at 400px')
+  })
+
+  it('PANEL_CSS keeps the host clearance, the measured bar-height variable, the :where reset and the [hidden] guard', () => {
+    assert.match(PANEL_CSS, /--dsh-frame-top-clearance/)
+    assert.match(PANEL_CSS, /--orc-cfg-bar-h/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg :where\(button,input,select,textarea\)\{font:inherit;color:inherit\}/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg \[hidden\]\{display:none!important\}/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__panel\[hidden\]\{display:none!important\}/)
+    // Host alias names forbidden by the DOCK_CSS locks are not re-used here.
+    assert.equal(PANEL_CSS.includes('--dsw-alias-state-info-primary'), false)
+    assert.equal(PANEL_CSS.includes('--dsw-alias-state-warning-primary'), false)
+  })
+
+  it('the panel root scrolls itself (bounded flex) and the sticky bar shares the clearance variable', () => {
+    const panelRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel\{[^}]*\}/)?.[0] ?? ''
+    assert.match(panelRule, /flex:1 1 0%/)
+    assert.match(panelRule, /min-height:0/)
+    assert.match(panelRule, /overflow-y:auto/)
+    assert.match(panelRule, /overscroll-behavior:contain/)
+    assert.match(panelRule, /scroll-padding-top:calc\(var\(--dsh-frame-top-clearance,0px\) \+ var\(--orc-cfg-bar-h\) \+ 8px\)/)
+    const stickyRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel \.dsh-orc-cfg__bar\{[^}]*\}/)?.[0] ?? ''
+    assert.match(stickyRule, /position:sticky/)
+    assert.match(stickyRule, /top:var\(--dsh-frame-top-clearance,0px\)/)
+    assert.match(stickyRule, /padding-top:var\(--dsh-frame-top-clearance,0px\)/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg--row \.dsh-orc-cfg__bar\{position:static\}/)
+  })
+
+  it('the row root never scrolls itself: no overflow and no height on .dsh-orc-cfg--row', () => {
+    const rowRule = PANEL_CSS.match(/\.dsh-orc-cfg--row\{[^}]*\}/)?.[0] ?? ''
+    assert.ok(rowRule.length > 0, 'the row root rule must exist')
+    assert.equal(rowRule.includes('overflow'), false)
+    assert.equal(rowRule.includes('height'), false)
+    assert.match(rowRule, /max-width:960px/)
+    assert.match(rowRule, /margin-inline:auto/)
+  })
+
+  it('the panel path mounts exactly one token-scope root (the outer shell), a neutral body and its title block', () => {
+    const { ctx, registrations } = fakeContext()
+    mod.apply(ctx)
+    const entry = registrations.find(item => item.options.name === 'main')
+    const form = { getSnapshot: () => bodyState, subscribe: () => () => {}, mutate: async () => true }
+    resetFakeState()
+    const el = renderWithState(() => (entry?.Component as (p: unknown) => unknown)({ t, orchestratorForm: form }))
+    const roots = rootScoped(el)
+    assert.equal(roots.length, 1, 'exactly one .dsh-orc-cfg root per path')
+    assert.equal(roots[0].props['data-orchestrator-panel'], '')
+    assert.equal(roots[0].props.className, 'dsh-orc-cfg dsh-orc-cfg--panel')
+    assert.equal(propsOf(el, 'dsh-orc-cfg__head').length, 1, 'the title block renders on the panel path')
+    // The inner config body stays neutral: no root class, no row modifier.
+    const bodies = propsOf(el, 'dsh-orc-cfg__body')
+    assert.equal(bodies.length, 1)
+    assert.equal(bodies[0]['data-orchestrator-config'], '')
+    assert.ok(!String(bodies[0].className).includes('dsh-orc-cfg--row'))
+    assert.ok(!(String(bodies[0].className).split(' ').includes('dsh-orc-cfg')))
+    // The sticky bar rides the version row.
+    assert.equal(propsOf(el, 'dsh-orc-cfg__bar').length, 1)
+  })
+
+  it('the row path mounts exactly one token-scope root carrying the row modifier and never a title block', () => {
+    const { ctx, registrations } = fakeContext()
+    mod.apply(ctx)
+    const rowPage = registrations.find(entry => entry.options.name === 'plugins.row.config')
+    resetFakeState()
+    const el = renderWithState(() => (rowPage?.Component as (p: unknown) => unknown)({
+      t, view: 'page',
+      form: { state: bodyState, mutate: async () => true },
+    }))
+    const roots = rootScoped(el)
+    assert.equal(roots.length, 1, 'exactly one .dsh-orc-cfg root per path')
+    assert.equal(roots[0].props['data-orchestrator-config'], '')
+    assert.equal(roots[0].props.className, 'dsh-orc-cfg dsh-orc-cfg--row dsh-orc-cfg__body')
+    assert.equal(propsOf(el, 'dsh-orc-cfg__head').length, 0, 'the row path has no own title block')
+    // It is the query container itself (container-type lives on dsh-orc-cfg__body).
+    assert.equal(propsOf(el, 'dsh-orc-cfg__bar').length, 1)
+  })
+
+  it('the field row renders as the three-column grid (info / control / feedback) with class-carried layout', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const rows = propsOf(el, 'dsh-orc-cfg__row')
+    assert.ok(rows.length >= 8, 'every writable Field renders as a dsh-orc-cfg__row')
+    const infos = propsOf(el, 'dsh-orc-cfg__info')
+    assert.ok(infos.length >= rows.length, 'each row has its info cell')
+    const controls = propsOf(el, 'dsh-orc-cfg__control')
+    assert.ok(controls.length >= rows.length, 'each row has its control cell')
+    // Feedback spans mount on first edit (fbSpan returns null until then), so
+    // the cell shape is asserted on the stylesheet, not the idle tree.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__feedback\{[^}]*min-height:20px/)
+  })
+
+  it('grid-cell fields stack: Field wraps its row in a dsh-orc-cfg__cell container and the cell query collapses nested rows', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const rows = propsOf(el, 'dsh-orc-cfg__row')
+    assert.ok(rows.length >= 8)
+    // Every Field row sits inside its own inline-size measurement container,
+    // so a row inside an S.grid cell measures the cell, not the whole body.
+    // The two hand-built full-width rows (askStyle mode, plannerExtraTools)
+    // are never grid cells and stay unwrapped on purpose.
+    const cells = propsOf(el, 'dsh-orc-cfg__cell')
+    assert.ok(cells.length >= rows.length - 2, 'every Field row is wrapped in a dsh-orc-cfg__cell container')
+    // PANEL_CSS: the cell is a named container; nested rows stack below 560px
+    // (label + hint on top, full-width control, feedback below) instead of
+    // crushing the three-column grid into ~170px cells.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__cell\{container-type:inline-size;container-name:dsh-orc-cell;min-width:0\}/)
+    const cellAt = PANEL_CSS.indexOf('@container dsh-orc-cell (width < 560px){')
+    assert.notEqual(cellAt, -1, 'the cell container query exists')
+    const cellBlock = PANEL_CSS.slice(cellAt, PANEL_CSS.indexOf('}', cellAt))
+    assert.ok(
+      cellBlock.includes('.dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)'),
+      'cell rows collapse to one full-width column',
+    )
+    // Cascade: declared after the body narrow rules, so a row inside a narrow
+    // cell stacks even when the <680px/<480px body queries match it too.
+    const narrow480At = PANEL_CSS.indexOf('@container dsh-orc-cfg (width < 480px){')
+    assert.ok(cellAt > narrow480At, 'the cell stack rule wins the cascade after the body narrow rules')
+  })
+
+  it('the selected tab keeps font-weight 600: button styles carry no font shorthand that could reset it', () => {
+    resetFakeState()
+    const el = renderWithState(() => __test.FormBody?.({ t, state: bodyState, mutate: async () => true }))
+    const styled = elementsWithProp(el, 'style')
+    const selected = styled.filter(node => (node.props.style as Record<string, unknown>)?.['fontWeight'] === 600)
+    assert.ok(selected.length >= 1, 'a selected tab (fontWeight 600) renders')
+    for (const node of selected) {
+      const style = node.props.style as Record<string, unknown>
+      assert.equal('font' in style, false, 'no font shorthand may sit next to fontWeight 600 (it resets the weight to 400)')
+    }
+  })
+
+  it('ensurePanelCss injects <style data-dsh-orchestrator-panel> exactly once with PANEL_CSS', async () => {
+    const injected: { attr: string, text: string }[] = []
+    const fakeDocument = {
+      // mutePhaseReplies(document.body) runs on a scheduled microtask; give it
+      // an inert body so the flush below cannot throw.
+      body: { querySelectorAll: () => [] },
+      querySelector: (selector: string) => {
+        const match = /data-dsh-orchestrator-(panel|dock|toggle)/.exec(selector)
+        if (!match) return null
+        return injected.find(tag => tag.attr === match[1]) ?? null
+      },
+      createElement: () => {
+        const record = { attr: '', text: '' }
+        return {
+          __record: record,
+          setAttribute: (name: string) => { record.attr = name.replace('data-dsh-orchestrator-', '') },
+          set textContent(value: string) { record.text = value },
+        }
+      },
+      head: {
+        appendChild: (tag: { __record?: { attr: string, text: string } }) => {
+          if (tag.__record) injected.push(tag.__record)
+        },
+      },
+    }
+    // No addEventListener on the fake document keeps the quota poller out;
+    // mutePhaseReplies tolerates a missing body on the scheduled microtask.
+    const globals = globalThis as { document?: unknown }
+    const previous = globals.document
+    globals.document = fakeDocument
+    try {
+      const { ctx } = fakeContext()
+      mod.apply(ctx)
+      const { ctx: second } = fakeContext()
+      mod.apply(second)
+      // Flush the microtask scheduled by apply() while the fake document is
+      // still installed, so restoring the global cannot strand it.
+      await new Promise(resolve => setImmediate(resolve))
+    } finally {
+      if (previous === undefined) delete globals.document
+      else globals.document = previous
+    }
+    const panelTags = injected.filter(tag => tag.attr === 'panel')
+    assert.equal(panelTags.length, 1, 'the panel stylesheet must be injected once across applies')
+    assert.equal(panelTags[0].text, PANEL_CSS)
+    assert.equal(injected.some(tag => tag.attr === 'dock'), true)
   })
 })
