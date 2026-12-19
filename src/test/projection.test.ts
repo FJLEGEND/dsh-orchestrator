@@ -544,7 +544,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 12)
+  assert.equal(roleProjectionDefinition.stateVersion, 13)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)
@@ -914,4 +914,75 @@ test('sessionActivity.byTool accumulates tool/call counts across user turns and 
   assert.deepEqual(state.activity.byTool, { web_fetch: 1 }, 'per-turn activity starts fresh after the user role record')
   // A replacement event (pruner rewrite) must not double count; only appends count.
   assert.equal(state.sessionActivity.toolCalls, 3)
+})
+
+test('phaseLog captures closed phases across ROLE_RECORD and PHASE_RECORD, dedupes by openSeq, caps at PHASE_LOG_CAP, and invalidates view cache', () => {
+  let state = roleProjectionDefinition.init({} as never, 0 as never)
+  assert.deepEqual(state.phaseLog, [])
+  const v0 = orchestratorView(state)
+
+  // Activate planner -> handoff to executor -> review -> done with summary
+  state = fold([
+    roleEv({ role: 'planner', reason: 'activate', plan: null, notes: null, reviewRound: 0, prev: null, selection: PLANNER }),
+    ev('assistant/message', { message: { content: [{ type: 'text', text: 'Planning now.' }] } }),
+  ], state)
+  const openPlannerSeq = state.activeCard!.openSeq
+  const next1 = roleProjectionDefinition.apply(state, roleEv(roleEvent(state, 'executor', 'handoff', { plan: '# P\n1. Do it', selection: EXECUTOR })))
+  assert.equal(next1.phaseLog.length, 1)
+  assert.equal(next1.phaseLog[0]?.openSeq, openPlannerSeq)
+  assert.equal(next1.phaseLog[0]?.role, 'planner')
+  assert.equal(next1.phaseLog[0]?.closedReason, 'handoff')
+  assert.deepEqual(next1.phaseLog[0]?.replies.map(r => r.text), ['Planning now.'])
+  const v1 = orchestratorView(next1)
+  assert.notEqual(v1, v0, 'phaseLog change must produce a new view reference')
+
+  // Executor replies and returns for review
+  state = fold([
+    ev('assistant/message', { message: { content: [{ type: 'text', text: 'Done step 1.' }] } }),
+  ], next1)
+  state = roleProjectionDefinition.apply(state, roleEv(roleEvent(state, 'planner', 'review', { selection: PLANNER })))
+  assert.equal(state.phaseLog.length, 2)
+  assert.equal(state.phaseLog[1]?.role, 'executor')
+  assert.equal(state.phaseLog[1]?.closedReason, 'review')
+  assert.deepEqual(state.phaseLog[1]?.replies.map(r => r.text), ['Done step 1.'])
+
+  // Planner finishes with done + summary
+  state = roleProjectionDefinition.apply(state, roleEv(roleEvent(state, 'planner', 'done', { summary: 'All green.', selection: PLANNER })))
+  assert.equal(state.phaseLog.length, 3)
+  assert.equal(state.phaseLog[2]?.closedReason, 'done')
+  assert.equal(state.phaseLog[2]?.summary, 'All green.')
+
+  // PHASE_RECORD direct seal appends and dedupes by openSeq
+  const sealSeq = state.phaseLog[0]!.openSeq
+  const afterSeal = roleProjectionDefinition.apply(state, {
+    seq: 900,
+    time: 500,
+    type: PHASE_RECORD,
+    ignorable: true,
+    data: {
+      openSeq: sealSeq,
+      card: { openSeq: sealSeq, role: 'planner', startedAt: 100, latestTool: null, asks: [], todos: [], replies: [{ seq: 901, text: 'Updated direct.' }] },
+    },
+  } as never)
+  assert.equal(afterSeal.phaseLog.length, 3, 'same openSeq updates in place instead of duplicating')
+  assert.equal(afterSeal.phaseLog[0]?.closedReason, 'direct')
+  assert.deepEqual(afterSeal.phaseLog[0]?.replies.map(r => r.text), ['Updated direct.'])
+
+  // Cap at 20 entries
+  let capped = roleProjectionDefinition.init({} as never, 0 as never)
+  for (let i = 1; i <= 25; i++) {
+    capped = roleProjectionDefinition.apply(capped, {
+      seq: 1000 + i,
+      time: 1000 + i,
+      type: PHASE_RECORD,
+      ignorable: true,
+      data: {
+        openSeq: i,
+        card: { openSeq: i, role: 'planner', startedAt: i, latestTool: null, asks: [], todos: [], replies: [{ seq: i, text: `r${i}` }] },
+      },
+    } as never)
+  }
+  assert.equal(capped.phaseLog.length, 20)
+  assert.equal(capped.phaseLog[0]?.openSeq, 6)
+  assert.equal(capped.phaseLog[19]?.openSeq, 25)
 })

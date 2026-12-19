@@ -6,9 +6,9 @@ import { z } from 'zod'
 import type { ZodType } from 'zod'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
-import { ASK_RECORD, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from './types.js'
+import { ASK_RECORD, PHASE_LOG_CAP, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from './types.js'
 import type {
-  AskRecordPayload, OrchestratorView, PhaseAskBatch, PhaseAskItem, PhaseCardSnapshot, PhaseReply, PhaseSealEvent,
+  AskRecordPayload, OrchestratorView, PhaseAskBatch, PhaseAskItem, PhaseCardSnapshot, PhaseLogEntry, PhaseReply, PhaseSealEvent,
   PhaseTaskItem, PhaseTodoItem, PhaseToolCall, PlanTaskSpec, Role, RoleActivity, RoleEvent, RoleSelection, RoleUnitState,
   TaskRecordPayload, TaskResultSummary,
 } from './types.js'
@@ -133,6 +133,21 @@ export const phaseCardSchema = z.object({
   tasks: z.array(phaseTaskItemSchema).optional(),
 })
 
+const phaseLogEntrySchema = z.object({
+  openSeq: z.number(),
+  role: z.enum(['planner', 'executor']),
+  openReason: z.enum(ROLE_REASONS),
+  closedReason: z.enum([...ROLE_REASONS, 'direct'] as const),
+  reviewRound: z.number().int().nonnegative(),
+  startedAt: z.number(),
+  closedAt: z.number(),
+  model: selectionSchema.nullable().optional(),
+  phase: activitySchema.optional(),
+  phaseSteps: z.number().int().nonnegative().optional(),
+  replies: z.array(phaseReplySchema),
+  summary: z.string().optional(),
+})
+
 export const phaseSealEventSchema = z.object({
   openSeq: z.number(),
   card: phaseCardSchema,
@@ -180,6 +195,7 @@ const roleUnitStateObject = z.object({
   parallelizable: z.boolean(),
   taskItems: z.array(phaseTaskItemSchema),
   lastTaskResults: z.array(taskResultSummarySchema),
+  phaseLog: z.array(phaseLogEntrySchema),
   history: z.array(z.object({
     role: z.enum(['planner', 'executor']).nullable(),
     reason: z.enum(ROLE_REASONS),
@@ -550,6 +566,40 @@ function sameTaskResults(left: readonly TaskResultSummary[], right: readonly Tas
   return true
 }
 
+function appendPhaseLog(log: PhaseLogEntry[], entry: PhaseLogEntry): PhaseLogEntry[] {
+  const withoutDup = log.some(existing => existing.openSeq === entry.openSeq)
+    ? log.map(existing => (existing.openSeq === entry.openSeq ? entry : existing))
+    : [...log, entry]
+  return withoutDup.slice(-PHASE_LOG_CAP)
+}
+
+function samePhaseLog(left: PhaseLogEntry[], right: PhaseLogEntry[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const a = left[i], b = right[i]
+    if (!a || !b) return false
+    if (a.openSeq !== b.openSeq
+      || a.role !== b.role
+      || a.openReason !== b.openReason
+      || a.closedReason !== b.closedReason
+      || a.reviewRound !== b.reviewRound
+      || a.startedAt !== b.startedAt
+      || a.closedAt !== b.closedAt
+      || a.phaseSteps !== b.phaseSteps
+      || a.summary !== b.summary
+      || !sameSelection(a.model ?? null, b.model ?? null)
+      || a.replies.length !== b.replies.length) return false
+    if ((a.phase === undefined) !== (b.phase === undefined)) return false
+    if (a.phase !== undefined && b.phase !== undefined && !sameActivity(a.phase, b.phase)) return false
+    for (let j = 0; j < a.replies.length; j++) {
+      const ra = a.replies[j], rb = b.replies[j]
+      if (!ra || !rb || ra.seq !== rb.seq || ra.text !== rb.text) return false
+    }
+  }
+  return true
+}
+
 function sameCard(left: PhaseCardSnapshot | null, right: PhaseCardSnapshot | null): boolean {
   if (left === right) return true
   if (left === null || right === null) return false
@@ -664,6 +714,7 @@ function sameView(left: OrchestratorView, right: OrchestratorView): boolean {
     && sameSelection(left.selection, right.selection)
     && sameSelection(left.restore, right.restore)
     && sameCard(left.activeCard, right.activeCard)
+    && samePhaseLog(left.phaseLog, right.phaseLog)
     && left.history.length === right.history.length
     && left.history.every((entry, index) => {
       const other = right.history[index]
@@ -701,7 +752,8 @@ export const roleProjectionDefinition = {
   // rows so a restored card does not silently show no pending question.
   // 11 → 12: structured DAG tasks (`tasks`, `parallelizable`, `taskItems`,
   // `lastTaskResults`) and `plugin:dsh-orchestrator/task` join the fold.
-  stateVersion: 12,
+  // 12 → 13: `phaseLog` joins the state for the client 3-tab Inspector.
+  stateVersion: 13,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -741,6 +793,7 @@ export const roleProjectionDefinition = {
     parallelizable: false,
     taskItems: [],
     lastTaskResults: [],
+    phaseLog: [],
   }),
   apply: (state: RoleUnitState, event: SessionEvent): RoleUnitState => {
     // Plugin records are not `SessionEventMap` members, so the type below is
@@ -785,6 +838,38 @@ export const roleProjectionDefinition = {
             ? planTodosOf(record.plan)
             : state.sessionTodos
       const running = record.reason === 'done' || record.reason === 'off' ? false : state.running
+      const closingCard = record.closedCard ?? state.activeCard
+      const shouldLogClosing = closingCard !== null && (
+        closingCard.replies.length > 0
+        || closingCard.latestTool !== null
+        || closingCard.asks.length > 0
+        || closingCard.todos.length > 0
+        || (closingCard.tasks?.length ?? 0) > 0
+        || record.reason === 'handoff'
+        || record.reason === 'done'
+        || record.reason === 'review'
+        || record.reason === 'progress'
+        || record.reason === 'tool-failures'
+      )
+      const trimmedSummary = record.reason === 'done' && typeof record.summary === 'string' && record.summary.trim() !== ''
+        ? record.summary.trim()
+        : undefined
+      const phaseLog = shouldLogClosing && closingCard !== null
+        ? appendPhaseLog(state.phaseLog, {
+          openSeq: closingCard.openSeq,
+          role: closingCard.role,
+          openReason: state.reason,
+          closedReason: record.reason,
+          reviewRound: state.reviewRound,
+          startedAt: closingCard.startedAt,
+          closedAt: event.time,
+          model: state.selection,
+          phase: record.phase ?? state.phase,
+          phaseSteps: record.phaseSteps ?? state.executorSteps,
+          replies: fitReplies(closingCard.replies),
+          ...(trimmedSummary === undefined ? {} : { summary: trimmedSummary }),
+        })
+        : state.phaseLog
       const activeCard: PhaseCardSnapshot | null = record.role === null || record.reason === 'done'
         ? null
         : {
@@ -833,14 +918,28 @@ export const roleProjectionDefinition = {
         parallelizable,
         taskItems,
         lastTaskResults,
+        phaseLog,
       }
     }
     const seal = phaseDataOf(event)
     if (seal !== undefined) {
+      const nextLog = appendPhaseLog(state.phaseLog, {
+        openSeq: seal.openSeq,
+        role: seal.card.role,
+        openReason: state.reason,
+        closedReason: 'direct',
+        reviewRound: state.reviewRound,
+        startedAt: seal.card.startedAt,
+        closedAt: event.time,
+        model: state.selection,
+        phase: state.phase,
+        phaseSteps: state.executorSteps,
+        replies: fitReplies(seal.card.replies),
+      })
       if (state.activeCard !== null && state.activeCard.openSeq === seal.openSeq) {
-        return { ...state, activeCard: null }
+        return { ...state, activeCard: null, phaseLog: nextLog }
       }
-      return state
+      return { ...state, phaseLog: nextLog }
     }
     const ask = askDataOf(event)
     if (ask !== undefined) {

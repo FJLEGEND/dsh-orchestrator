@@ -55,6 +55,20 @@ interface Mod {
     flowKindOf: (row: unknown) => string | null
     reasoningTextOf: (row: unknown) => string
     liveThinkTextOf: (cardEl: unknown) => string
+    responseTextOf: (row: unknown) => string
+    liveResponseTextOf: (cardEl: unknown) => string
+    sameReplyPreview: (left: unknown, right: unknown) => boolean
+    inspectorStore: {
+      snapshot: () => { open: boolean, tab: string }
+      subscribe: (fn: () => void) => () => void
+      open: (tab?: string) => void
+      close: () => void
+      setTab: (tab: string) => void
+      reset: () => void
+    }
+    OrchestratorInspector: (props: Record<string, unknown>) => unknown
+    phaseLogOf: (raw: unknown) => Array<{ openSeq: number, role: string, replies: Array<{ seq: number, text: string }>, live: boolean }>
+    inspectorReplyCountOf: (raw: unknown) => number
     THINK_SPAN_BOUNDARY_KINDS: Set<string>
     mutePhaseReplies: (container: unknown) => void
     activityOf: (raw: unknown) => { toolCalls: number, toolFailures: number, reasoningBlocks: number, byTool: Record<string, number> }
@@ -81,7 +95,7 @@ interface Mod {
     CardMarkdown: (props: { t: Translate, text: unknown, variant?: string }) => unknown
     cardCopyText: (data: unknown) => string
     copyToClipboard: (text: string) => Promise<boolean>
-    CardActions: (props: { t: Translate, data: unknown, closed: boolean, branchSeq?: number, forkAt?: (seq: number) => void }) => unknown
+    CardActions: (props: { t: Translate, data: unknown, closed: boolean, branchSeq?: number, forkAt?: (seq: number) => void, onInspect?: () => void, inspectLabel?: string }) => unknown
     OrchestratorToggle: (props: Record<string, unknown>) => unknown
     TOGGLE_CSS: string
     toggleTargetOf: (orc: unknown, plannerRoute: unknown) => { provider: string, model: string, reasoningEffort?: string } | undefined
@@ -2588,15 +2602,34 @@ describe('the dock displays whole-session state and phase cards live in the tran
     }))
     assert.equal(thinkRowOf(emptyEl).length, 0, 'no mirrored text means no think row')
 
-    // Executor never shows one, even with mirrored text seeded.
+    // Executor live card now also mirrors think text, positioned AFTER todos/tasks and BEFORE latestTool.
     resetFakeState()
-    seedThink('mirrored reasoning', false)
+    seedThink('executor thought', false)
     const execEl = renderWithState(() => __test.OrchestratorPhaseCard({
-      t: tWithParams, node: { data: { ...liveOpen, role: 'executor' } }, useProjection: () => liveProjection(7, 3),
+      t: tWithParams,
+      node: { data: { ...liveOpen, role: 'executor' } },
+      useProjection: () => ({
+        running: true,
+        role: 'executor',
+        activeCard: {
+          openSeq: 42, role: 'executor', startedAt: 1_700_000_010_000,
+          latestTool: { callId: 'c1', name: 'bash', content: 'pnpm test', status: 'running' },
+          asks: [],
+          todos: [{ no: 1, text: 'Run tests', status: 'in_progress' }],
+          replies: [],
+        },
+        phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3, byTool: {} },
+      }),
     }))
-    assert.equal(thinkRowOf(execEl).length, 0, 'executor card never renders the think mirror')
+    assert.equal(thinkRowOf(execEl).length, 1, 'executor live card renders the think mirror')
+    assert.equal(textOf(execEl), 'executor thought')
+    const execClasses = classNamesOf(execEl)
+    const todoIdx = execClasses.indexOf('dsh-orc-todoBox')
+    const thinkIdx = execClasses.indexOf('dsh-orc-thinkRow')
+    const toolIdx = execClasses.indexOf('dsh-orc-tool')
+    assert.ok(todoIdx >= 0 && thinkIdx > todoIdx && toolIdx > thinkIdx, 'executor think row sits after todos and before latestTool')
 
-    // Closed planner never shows one.
+    // Closed planner and closed executor cards never show a live think row.
     resetFakeState()
     seedThink('mirrored reasoning', false)
     const closedEl = renderWithState(() => __test.OrchestratorPhaseCard({
@@ -2605,6 +2638,14 @@ describe('the dock displays whole-session state and phase cards live in the tran
     }))
     assert.equal(thinkRowOf(closedEl).length, 0, 'closed planner card keeps no think row')
     assert.equal(textOf(closedEl), '')
+
+    resetFakeState()
+    seedThink('executor thought', false)
+    const closedExecEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { ...liveOpen, role: 'executor', closed: true, closeTime: 2, closedReason: 'review', closedCard: liveProjection(7, 3, false, 'executor').activeCard, phase: { toolCalls: 7, toolFailures: 0, reasoningBlocks: 3 }, phaseSteps: 2 } },
+    }))
+    assert.equal(thinkRowOf(closedExecEl).length, 0, 'closed executor card keeps no think row')
   })
 
   it('the think row clamps to 1 line collapsed and 12 lines expanded (stylesheet contract)', () => {
@@ -5227,5 +5268,212 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     const failedBadge = __test.dockTaskBadgeOf({ taskItems: tasks }, [], true, t)
     assert.equal(failedBadge.state, 'error')
     assert.match(failedBadge.text, /dockTaskFailed/)
+  })
+
+  it('liveResponseTextOf mirrors the last response row in span and degrades safely', () => {
+    const mkRow = (kind: string, part: string, text: string) => ({
+      getAttribute: (name: string) => (name === 'data-chat-flow-kind' ? kind : name === 'data-chat-group-part' ? part : null),
+      textContent: text,
+    })
+    const cardRow = mkRow('orchestrator-planner', '', '')
+    const resp1 = mkRow('assistant-step', 'response', 'First draft')
+    const think = mkRow('assistant-step', 'reasoning', 'Thinking…')
+    const resp2 = mkRow('assistant-step', 'response', '  Second **reply**  ')
+    const nextCard = mkRow('orchestrator-executor', '', '')
+    const afterResp = mkRow('assistant-step', 'response', 'Belongs to executor')
+    const parent = { querySelectorAll: () => [cardRow, resp1, think, resp2, nextCard, afterResp] }
+    ;(cardRow as unknown as { parentNode: unknown }).parentNode = parent
+    const cardEl = { closest: () => cardRow }
+    assert.equal(__test.liveResponseTextOf(cardEl), 'Second **reply**')
+    assert.equal(__test.responseTextOf(null), '')
+    assert.equal(__test.liveResponseTextOf(null), '')
+    assert.equal(__test.liveResponseTextOf({}), '')
+  })
+
+  it('live cards render streaming reply mirror, dedupe settled text, and expand live executor report', () => {
+    const tWithParams = t
+    // Planner live card with streaming reply text (slot 6)
+    resetFakeState()
+    currentFakeState[6] = '正在生成复核意见…'
+    const livePlannerEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { seq: 42, time: 1_000, role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1, plan: '# P', model: 'opus', closed: false, closedReason: '', closedCard: null, phase: null, phaseSteps: null } },
+      useProjection: () => ({
+        running: true,
+        role: 'planner',
+        activeCard: { openSeq: 42, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [], replies: [] },
+        phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+      }),
+    }))
+    assert.ok(classNamesOf(livePlannerEl).includes('dsh-orc-streamRow'), 'streaming row renders while running')
+    assert.ok(textsOf(livePlannerEl).some(txt => txt.includes('正在生成复核意见…')))
+
+    // Dedupe when streaming text matches last settled reply
+    resetFakeState()
+    currentFakeState[6] = '已 settled 的回复'
+    const dedupEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { seq: 42, time: 1_000, role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1, plan: '# P', model: 'opus', closed: false, closedReason: '', closedCard: null, phase: null, phaseSteps: null } },
+      useProjection: () => ({
+        running: true,
+        role: 'planner',
+        activeCard: { openSeq: 42, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [], replies: [{ seq: 45, text: '已 settled 的回复' }] },
+        phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+      }),
+    }))
+    assert.equal(classNamesOf(dedupEl).includes('dsh-orc-streamRow'), false, 'settled reply suppresses duplicate stream row')
+
+    // Stopped card suppresses streaming row
+    resetFakeState()
+    currentFakeState[6] = '正在生成…'
+    const stoppedEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { seq: 42, time: 1_000, role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1, plan: '# P', model: 'opus', closed: false, closedReason: '', closedCard: null, phase: null, phaseSteps: null } },
+      useProjection: () => ({
+        running: false,
+        role: 'planner',
+        activeCard: { openSeq: 42, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [], replies: [] },
+        phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+      }),
+    }))
+    assert.equal(classNamesOf(stoppedEl).includes('dsh-orc-streamRow'), false, 'stopped card hides stream row')
+
+    // Live executor expands its last settled reply inside dsh-orc-reportBody
+    resetFakeState()
+    const liveExecEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: { data: { seq: 42, time: 1_000, role: 'executor', prev: 'planner', reason: 'handoff', reviewRound: 1, plan: '# P', model: 'cheap', closed: false, closedReason: '', closedCard: null, phase: null, phaseSteps: null } },
+      useProjection: () => ({
+        running: true,
+        role: 'executor',
+        activeCard: {
+          openSeq: 42, role: 'executor', startedAt: 1_000, latestTool: null, asks: [], todos: [],
+          replies: [
+            { seq: 43, text: '早先一步' },
+            { seq: 44, text: '最新执行结果 Markdown' },
+          ],
+        },
+        phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+      }),
+    }))
+    assert.ok(classNamesOf(liveExecEl).includes('dsh-orc-reportBody'), 'live executor expands its last settled reply')
+    assert.equal(propsOf(liveExecEl, 'dsh-orc-reportPreview').length, 1, 'earlier reply stays preview')
+    assert.ok(textsOf(liveExecEl).includes('最新执行结果 Markdown'))
+  })
+
+  it('CardActions inspect button routes plan-only planner handoff to plan tab and others to replies', () => {
+    const tWithParams = t
+    __test.inspectorStore.reset()
+    // Plan-only closed planner handoff (replies = [])
+    resetFakeState()
+    const planOnlyEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 10, time: 1_000, closeTime: 2_000, role: 'planner', prev: null, reason: 'user',
+          reviewRound: 0, plan: '# P', model: 'opus', closed: true, closedReason: 'handoff',
+          closedCard: { openSeq: 10, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [], replies: [] },
+          phase: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 2 }, phaseSteps: 1,
+        },
+      },
+    }))
+    const planBtn = propsOf(planOnlyEl, 'dsh-orc-cardAction').find(p => p['data-action'] === 'inspect')
+    assert.ok(planBtn, 'inspect button renders on plan-only handoff card')
+    ;(planBtn!.onClick as () => void)()
+    assert.deepEqual(__test.inspectorStore.snapshot(), { open: true, tab: 'plan' })
+
+    // Card with replies opens replies tab
+    __test.inspectorStore.reset()
+    resetFakeState()
+    const withReplyEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 20, time: 1_000, closeTime: 2_000, role: 'planner', prev: 'executor', reason: 'review',
+          reviewRound: 1, plan: '# P', model: 'opus', closed: true, closedReason: 'handoff',
+          closedCard: { openSeq: 20, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [], replies: [{ seq: 21, text: 'r1' }] },
+          phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 }, phaseSteps: 1,
+        },
+      },
+    }))
+    const replyBtn = propsOf(withReplyEl, 'dsh-orc-cardAction').find(p => p['data-action'] === 'inspect')
+    assert.ok(replyBtn)
+    ;(replyBtn!.onClick as () => void)()
+    assert.deepEqual(__test.inspectorStore.snapshot(), { open: true, tab: 'replies' })
+    __test.inspectorStore.reset()
+  })
+
+  it('OrchestratorDock opens OrchestratorInspector across plan, replies (with filter & fold), and activity tabs; dictionaries include all new keys', () => {
+    const tWithParams = t
+    const newKeys = [
+      'replyLiveLabel', 'cardInspect', 'cardInspectReplies', 'cardInspectPlan',
+      'dockInspect', 'dockInspectCount', 'inspectorTitle', 'inspectorClose',
+      'inspectorTabPlan', 'inspectorTabReplies', 'inspectorTabActivity',
+      'inspectorFilterAll', 'inspectorFilterPlanner', 'inspectorFilterExecutor',
+      'inspectorExpandAll', 'inspectorCollapseAll', 'inspectorEmptyReplies',
+      'inspectorPhaseNoReplies', 'inspectorLiveTag', 'inspectorFinalSummary',
+    ]
+    for (const locale of ['zh', 'en']) {
+      for (const key of newKeys) {
+        assert.ok(__test.dictionaries[locale]?.[key], `${locale}.${key}`)
+      }
+    }
+
+    const raw = {
+      role: 'planner',
+      reason: 'review',
+      plan: '# Ship it\n1. Build\n2. Test',
+      notes: 'Keep minimal',
+      reviewRound: 1,
+      selection: { provider: 'p', model: 'm' },
+      running: true,
+      switches: 2,
+      sessionSteps: 5,
+      sessionActivity: { toolCalls: 6, toolFailures: 1, reasoningBlocks: 3, byTool: {} },
+      sessionTodos: [{ no: 1, text: 'Build', status: 'completed' }],
+      history: [
+        { role: 'planner', reason: 'activate', at: 1_000 },
+        { role: 'executor', reason: 'handoff', at: 2_000 },
+      ],
+      phaseLog: [
+        { openSeq: 1, role: 'planner', openReason: 'activate', closedReason: 'handoff', reviewRound: 0, startedAt: 1_000, closedAt: 2_000, replies: [], phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1, byTool: {} } },
+        { openSeq: 2, role: 'executor', openReason: 'handoff', closedReason: 'review', reviewRound: 0, startedAt: 2_000, closedAt: 3_000, replies: [{ seq: 21, text: 'Exec done' }], phase: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 1, byTool: {} }, phaseSteps: 2 },
+      ],
+      activeCard: { openSeq: 3, role: 'planner', startedAt: 3_000, latestTool: null, asks: [], todos: [], replies: [{ seq: 31, text: 'Reviewing' }] },
+      phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+    }
+    assert.equal(__test.inspectorReplyCountOf(raw), 2)
+
+    __test.inspectorStore.reset()
+    resetFakeState()
+    const dockClosed = renderWithState(() => __test.OrchestratorDock({ t: tWithParams, useProjection: () => raw }))
+    const inspectBtn = propsOf(dockClosed, 'dsh-orc-inspectBtn')[0]
+    assert.ok(inspectBtn, 'dock renders inspect button')
+    assert.equal(classNamesOf(dockClosed).includes('dsh-orc-drawer'), false)
+
+    // Render inspector on all 3 tabs
+    resetFakeState()
+    const repliesEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'replies', onTab: () => {}, onClose: () => {} }))
+    assert.equal(propsOf(repliesEl, 'dsh-orc-phaseGroup').length, 3, 'merges 2 phaseLog entries + 1 live activeCard')
+    assert.ok(textsOf(repliesEl).some(txt => txt.includes('Exec done')))
+    assert.ok(textsOf(repliesEl).some(txt => txt.includes('Reviewing')))
+
+    // Filter to executor only (slot 0 = roleFilter)
+    resetFakeState()
+    currentFakeState[0] = 'executor'
+    const execOnlyEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'replies', onTab: () => {}, onClose: () => {} }))
+    assert.equal(propsOf(execOnlyEl, 'dsh-orc-phaseGroup').length, 1)
+
+    // Plan tab
+    resetFakeState()
+    const planEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'plan', onTab: () => {}, onClose: () => {} }))
+    assert.ok(textsOf(planEl).some(txt => txt.includes('# Ship it')))
+    assert.ok(textsOf(planEl).some(txt => txt.includes('Keep minimal')))
+
+    // Activity tab
+    resetFakeState()
+    const actEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'activity', onTab: () => {}, onClose: () => {} }))
+    assert.equal(propsOf(actEl, 'dsh-orc-tlRow').length, 2)
+    __test.inspectorStore.reset()
   })
 })

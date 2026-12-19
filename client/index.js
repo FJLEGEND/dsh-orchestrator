@@ -267,6 +267,7 @@ window.__ModuleLoader__.load({
         askPending: '待用户选择…',
         askCancelled: '已跳过/取消',
         replyLabel: 'LLM 回复',
+        replyLiveLabel: '回复中',
         replyExpand: '点击展开',
         replyCollapse: '收起',
         cardCopy: '复制',
@@ -276,6 +277,25 @@ window.__ModuleLoader__.load({
         cardBranchLive: '当前阶段尚未结束，暂不能分支',
         cardCopyTitle: '复制这张卡片的回答与内部报告（Markdown）',
         cardBranchTitle: '以这张卡片结束处为界，创建一个新会话并切换过去',
+        cardInspect: '详情',
+        cardInspectReplies: '详情 · {count} 条回复',
+        cardInspectPlan: '查看交接计划',
+        dockInspect: '详情',
+        dockInspectCount: '详情 · {count}',
+        inspectorTitle: 'Orchestrator 详情',
+        inspectorClose: '关闭',
+        inspectorTabPlan: 'Plan 计划',
+        inspectorTabReplies: 'Replies 阶段回复',
+        inspectorTabActivity: 'Activity 时间线',
+        inspectorFilterAll: '全部',
+        inspectorFilterPlanner: '仅 Planner',
+        inspectorFilterExecutor: '仅 Executor',
+        inspectorExpandAll: '全部展开',
+        inspectorCollapseAll: '全部折叠',
+        inspectorEmptyReplies: '暂无阶段回复',
+        inspectorPhaseNoReplies: '本阶段无正文回复',
+        inspectorLiveTag: '进行中',
+        inspectorFinalSummary: '最终总结',
         finalStatus: '本轮编排已完成',
         finalDirectStatus: '直接回复',
         finalSummaryMeta: '全流程汇总：{summary}',
@@ -567,6 +587,7 @@ window.__ModuleLoader__.load({
         askPending: 'Waiting…',
         askCancelled: 'Skipped',
         replyLabel: 'LLM reply',
+        replyLiveLabel: 'Streaming reply',
         replyExpand: 'Expand',
         replyCollapse: 'Collapse',
         cardCopy: 'Copy',
@@ -576,6 +597,25 @@ window.__ModuleLoader__.load({
         cardBranchLive: 'Unavailable until this phase ends',
         cardCopyTitle: 'Copy this card’s answer and internal report as Markdown',
         cardBranchTitle: 'Create a new session from this card’s end and switch to it',
+        cardInspect: 'Details',
+        cardInspectReplies: 'Details · {count} replies',
+        cardInspectPlan: 'View handoff plan',
+        dockInspect: 'Details',
+        dockInspectCount: 'Details · {count}',
+        inspectorTitle: 'Orchestrator Inspector',
+        inspectorClose: 'Close',
+        inspectorTabPlan: 'Plan',
+        inspectorTabReplies: 'Replies',
+        inspectorTabActivity: 'Activity',
+        inspectorFilterAll: 'All',
+        inspectorFilterPlanner: 'Planner',
+        inspectorFilterExecutor: 'Executor',
+        inspectorExpandAll: 'Expand all',
+        inspectorCollapseAll: 'Collapse all',
+        inspectorEmptyReplies: 'No phase replies yet',
+        inspectorPhaseNoReplies: 'No text replies in this phase',
+        inspectorLiveTag: 'Live',
+        inspectorFinalSummary: 'Final summary',
         finalStatus: 'Orchestration completed',
         finalDirectStatus: 'Direct reply',
         finalSummaryMeta: 'Summary: {summary}',
@@ -3640,7 +3680,43 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    /** Copy / branch action row rendered at the foot of phase and final cards. */
+    /** Shared open/tab state for the slide-over Orchestrator Inspector drawer. */
+    function createInspectorStore() {
+      let state = { open: false, tab: 'replies' }
+      const listeners = new Set()
+      const emit = () => { for (const fn of listeners) fn() }
+      const validTab = (tab) => (tab === 'plan' || tab === 'replies' || tab === 'activity' ? tab : 'replies')
+      return {
+        snapshot: () => state,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        open(tab) {
+          state = { open: true, tab: validTab(tab) }
+          emit()
+        },
+        close() {
+          if (!state.open) return
+          state = { ...state, open: false }
+          emit()
+        },
+        setTab(tab) {
+          const next = validTab(tab)
+          if (state.tab === next) return
+          state = { ...state, tab: next }
+          emit()
+        },
+        reset() {
+          state = { open: false, tab: 'replies' }
+          emit()
+        },
+      }
+    }
+
+    const inspectorStore = createInspectorStore()
+
+    /** Copy / branch / inspect action row rendered at the foot of phase and final cards. */
     function CardActions(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const [copied, setCopied] = useState('idle') // idle | ok | fail
@@ -3670,6 +3746,7 @@ window.__ModuleLoader__.load({
       const canBranch = props.closed === true && hasFork && Number.isInteger(props.branchSeq)
       const branchTitle = canBranch ? t('cardBranchTitle') : t('cardBranchLive')
       const copyLabel = copied === 'ok' ? t('cardCopied') : copied === 'fail' ? t('cardCopyFailed') : t('cardCopy')
+      const hasInspect = typeof props.onInspect === 'function'
       return h('div', { className: 'dsh-orc-cardActions', 'data-orchestrator-card-actions': '' },
         h('button', {
           type: 'button',
@@ -3692,6 +3769,14 @@ window.__ModuleLoader__.load({
             'aria-label': t('cardBranch'),
             onClick: canBranch ? () => { props.forkAt(props.branchSeq) } : undefined,
           }, t('cardBranch'))
+          : null,
+        hasInspect
+          ? h('button', {
+            type: 'button',
+            className: 'dsh-orc-cardAction',
+            'data-action': 'inspect',
+            onClick: () => { props.onInspect() },
+          }, props.inspectLabel || t('cardInspect'))
           : null)
     }
 
@@ -4052,11 +4137,12 @@ window.__ModuleLoader__.load({
       const data = node && node.data ? node.data : {}
       const role = data.role === 'executor' ? 'executor' : 'planner'
       const closed = data.closed === true
-      // Live planner cards mirror the host's streaming reasoning row. The
-      // projection has no reasoning text channel, so the card reads the
-      // transcript it already owns; a closed card keeps no think row (history
-      // stays calm) and the executor never shows one.
-      const wantThink = role === 'planner' && !closed
+      // Live phase cards (both Planner and Executor) mirror the host's
+      // streaming reasoning row and streaming response row. The projection
+      // carries no reasoning text and only settles replies after each step
+      // completes, so the card reads the muted transcript rows it already owns.
+      // Closed cards keep no live mirror rows so history stays calm.
+      const wantThink = !closed
       const [thinkText, setThinkText] = useState('')
       const [thinkOpen, setThinkOpen] = useState(false)
       // State-backed callback ref (passed straight to `ref`): an `activate`
@@ -4066,9 +4152,12 @@ window.__ModuleLoader__.load({
       // node into state re-runs the effect when it actually lands. Declared
       // AFTER the two think states so their hook slots stay stable.
       const [cardEl, setCardEl] = useState(null)
+      // Hook slot 6 (after cardEl) so existing test fixtures seeding slots 0..5 stay aligned.
+      const [streamReplyText, setStreamReplyText] = useState('')
       useEffect(() => {
         if (!wantThink) {
           setThinkText('')
+          setStreamReplyText('')
           return undefined
         }
         const root = cardEl
@@ -4077,10 +4166,12 @@ window.__ModuleLoader__.load({
         let scheduled = false
         const recompute = () => {
           scheduled = false
-          const next = liveThinkTextOf(cardEl)
+          const nextThink = liveThinkTextOf(cardEl)
+          const nextReply = liveResponseTextOf(cardEl)
           // Only commit on a real change: streaming deltas fire this far more
           // often than the text changes.
-          setThinkText(previous => (previous === next ? previous : next))
+          setThinkText(previous => (previous === nextThink ? previous : nextThink))
+          setStreamReplyText(previous => (previous === nextReply ? previous : nextReply))
         }
         const schedule = () => {
           if (scheduled) return
@@ -4146,9 +4237,11 @@ window.__ModuleLoader__.load({
       // report whose final reply IS its own conclusion.
       const dropLast = closed && data.closedReason === 'done' && role === 'planner'
       const shownReplies = dropLast ? replies.slice(0, -1) : replies
-      const expandLast = closed && !dropLast && shownReplies.length > 0
+      const expandLast = (closed || isExecutor) && !dropLast && shownReplies.length > 0
       const previewReplies = expandLast ? shownReplies.slice(0, -1) : shownReplies
       const expandedReply = expandLast ? shownReplies[shownReplies.length - 1] : null
+      const showStreamReply = isRunning && streamReplyText !== ''
+        && !(replies.length > 0 && sameReplyPreview(streamReplyText, replies[replies.length - 1].text))
       // Live cards read the current phase counters straight from the wired
       // projection (folded on every tool/call and assistant/message), while a
       // closed card keeps the frozen snapshot in its role record. Without
@@ -4165,12 +4258,12 @@ window.__ModuleLoader__.load({
         ? normalizeActivity(livePhaseRaw)
         : null
       const phase = closed ? phaseOf(data) : livePhase
-      // A live planner card's mirrored think row counts as body: while the
-      // planner is still reasoning there is no tool, ask, todo or reply yet,
-      // and without this the card would render no body at all — exactly the
-      // window the streaming row exists to cover.
+      // A live card's mirrored think or streaming response row counts as body:
+      // while the model is still streaming there may be no tool, ask, todo or
+      // settled reply yet, and without this the card would render no body.
       const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || phase !== null
         || (wantThink && thinkText !== '')
+        || showStreamReply
       // Hide idle pre-prompt activation cards until a turn actually starts or produces work.
       if (!closed && data.reason === 'activate' && !hasBody && !(liveView && liveView.running === true)) {
         return null
@@ -4280,6 +4373,123 @@ window.__ModuleLoader__.load({
           cell('tool', 'actTool', phase.toolCalls, isExecutor ? 'ok' : 'accent'))
       }
 
+      const thinkRowNode = wantThink && thinkText !== ''
+        ? h('button', {
+          type: 'button',
+          className: 'dsh-orc-thinkRow',
+          'data-open': thinkOpen ? '1' : '0',
+          'aria-expanded': thinkOpen ? 'true' : 'false',
+          title: t(thinkOpen ? 'thinkCollapse' : 'thinkExpand'),
+          onClick: () => setThinkOpen(prev => !prev),
+        },
+        h('span', { className: 'dsh-orc-thinkTag' }, t('thinkLabel')),
+        h('span', { className: 'dsh-orc-thinkText' }, thinkText))
+        : null
+      const tasksOrTodosNode = tasks.length > 0
+        ? h('div', { className: 'dsh-orc-taskBox' },
+          h('div', { className: 'dsh-orc-todoHead' },
+            h('span', null, t('cardTaskTitle')),
+            h('span', { className: 'dsh-orc-todoProgress' },
+              t('cardTaskProgress', { done: String(doneTaskCount), total: String(tasks.length) }),
+              runningTaskCount > 0 ? ` · ${t('cardTaskRunning', { count: String(runningTaskCount) })}` : '',
+              failedTaskCount > 0
+                ? h('span', { className: 'dsh-orc-taskFailHead' }, ` · ${t('cardTaskFailed', { count: String(failedTaskCount) })}`)
+                : null)),
+          h('ul', { className: 'dsh-orc-taskList' },
+            ...tasks.map(item => {
+              const tagKey = item.status === 'completed'
+                ? 'taskCompleted'
+                : item.status === 'running'
+                  ? 'taskRunning'
+                  : item.status === 'failed'
+                    ? 'taskFailed'
+                    : item.status === 'blocked'
+                      ? 'taskBlocked'
+                      : item.status === 'cancelled'
+                        ? 'taskCancelled'
+                        : 'taskPending'
+              const dur = formatTaskDuration(item.durationMs)
+              return h('li', {
+                key: `task-${item.id}`,
+                className: 'dsh-orc-taskItem',
+                'data-state': item.status,
+              },
+              h('div', { className: 'dsh-orc-taskMain' },
+                h('span', { className: 'dsh-orc-todoMark' }, taskMarkSvg(item.status)),
+                h('span', { className: 'dsh-orc-taskId' }, item.id),
+                h('span', { className: 'dsh-orc-todoText', title: item.title }, item.title),
+                item.mode === 'inline' ? h('span', { className: 'dsh-orc-taskInline' }, t('taskInlineBadge')) : null,
+                item.dependsOn.length > 0
+                  ? h('span', { className: 'dsh-orc-taskDep', title: item.dependsOn.join(', ') }, `← ${item.dependsOn.join(', ')}`)
+                  : null,
+                dur !== '' ? h('span', { className: 'dsh-orc-taskDur' }, dur) : null,
+                item.childSessionId !== null
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dsh-orc-taskSess',
+                    title: t('taskSessionChip', { id: item.childSessionId }),
+                    onClick: () => { void copyToClipboard(item.childSessionId) },
+                  }, item.childSessionId.slice(0, 10))
+                  : null,
+                h('span', { className: 'dsh-orc-todoTag' }, t(tagKey))),
+              item.status === 'running' && item.latestTool !== null
+                ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'tool', title: item.latestTool }, item.latestTool)
+                : item.status === 'failed' && item.error !== null
+                  ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'error', title: item.error }, item.error)
+                  : item.status === 'blocked' && item.blockedBy !== null
+                    ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'blocked' }, t('taskBlockedBy', { id: item.blockedBy }))
+                    : null)
+            })))
+        : todos.length > 0
+          ? h('div', { className: 'dsh-orc-todoBox' },
+            h('div', { className: 'dsh-orc-todoHead' },
+              h('span', null, t('cardTodoTitle')),
+              h('span', { className: 'dsh-orc-todoProgress' },
+                t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
+            h('ul', { className: 'dsh-orc-todoList' },
+              ...todos.map(item => {
+                const stateAttr = item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending'
+                const tagKey = stateAttr === 'done' ? 'todoDone' : stateAttr === 'live' ? 'todoLive' : 'todoPending'
+                return h('li', {
+                  key: `todo-${item.no}`,
+                  className: 'dsh-orc-todoItem',
+                  'data-state': stateAttr,
+                },
+                h('span', { className: 'dsh-orc-todoMark' }, todoMarkSvg(item.status)),
+                h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
+                h('span', { className: 'dsh-orc-todoText' }, item.text),
+                h('span', { className: 'dsh-orc-todoTag' }, t(tagKey)))
+              })))
+          : null
+      const latestToolNode = latestTool !== null
+        ? h('div', {
+          className: 'dsh-orc-tool',
+          'data-status': latestTool.status,
+        },
+        h('span', { className: 'dsh-orc-toolIcon', 'aria-hidden': 'true' },
+          h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+            h('polyline', { points: '4 17 10 11 4 5' }),
+            h('line', { x1: 12, y1: 19, x2: 20, y2: 19 }))),
+        h('span', { className: 'dsh-orc-toolName' }, latestTool.name),
+        h('span', { className: 'dsh-orc-toolContent', title: latestTool.content }, latestTool.content),
+        h('span', { className: 'dsh-orc-toolState' },
+          t(latestTool.status === 'error' ? 'toolFailed' : latestTool.status === 'done' ? 'toolDone' : 'toolRunning')))
+        : null
+      const streamReplyNode = showStreamReply
+        ? h('div', { className: 'dsh-orc-streamRow', 'data-role': role },
+          h('span', { className: 'dsh-orc-streamTag' }, `▸ ${t('replyLiveLabel')}`),
+          h('span', { className: 'dsh-orc-streamText' },
+            streamReplyText,
+            h('span', { className: 'dsh-orc-streamCaret', 'aria-hidden': 'true' })))
+        : null
+      const isPlanOnlyHandoff = role === 'planner' && closed && data.closedReason === 'handoff' && replies.length === 0
+      const inspectTab = isPlanOnlyHandoff ? 'plan' : 'replies'
+      const inspectLabel = isPlanOnlyHandoff
+        ? t('cardInspectPlan')
+        : replies.length > 0
+          ? t('cardInspectReplies', { count: String(replies.length) })
+          : t('cardInspect')
+
       return h('div', {
         className: 'dsh-orc-card',
         'data-role': role,
@@ -4301,108 +4511,9 @@ window.__ModuleLoader__.load({
       hasBody
         ? h('div', { className: 'dsh-orc-cardBody' },
           activityNode,
-          wantThink && thinkText !== ''
-            ? h('button', {
-              type: 'button',
-              className: 'dsh-orc-thinkRow',
-              'data-open': thinkOpen ? '1' : '0',
-              'aria-expanded': thinkOpen ? 'true' : 'false',
-              title: t(thinkOpen ? 'thinkCollapse' : 'thinkExpand'),
-              onClick: () => setThinkOpen(prev => !prev),
-            },
-            h('span', { className: 'dsh-orc-thinkTag' }, t('thinkLabel')),
-            h('span', { className: 'dsh-orc-thinkText' }, thinkText))
-            : null,
-          tasks.length > 0
-            ? h('div', { className: 'dsh-orc-taskBox' },
-              h('div', { className: 'dsh-orc-todoHead' },
-                h('span', null, t('cardTaskTitle')),
-                h('span', { className: 'dsh-orc-todoProgress' },
-                  t('cardTaskProgress', { done: String(doneTaskCount), total: String(tasks.length) }),
-                  runningTaskCount > 0 ? ` · ${t('cardTaskRunning', { count: String(runningTaskCount) })}` : '',
-                  failedTaskCount > 0
-                    ? h('span', { className: 'dsh-orc-taskFailHead' }, ` · ${t('cardTaskFailed', { count: String(failedTaskCount) })}`)
-                    : null)),
-              h('ul', { className: 'dsh-orc-taskList' },
-                ...tasks.map(item => {
-                  const tagKey = item.status === 'completed'
-                    ? 'taskCompleted'
-                    : item.status === 'running'
-                      ? 'taskRunning'
-                      : item.status === 'failed'
-                        ? 'taskFailed'
-                        : item.status === 'blocked'
-                          ? 'taskBlocked'
-                          : item.status === 'cancelled'
-                            ? 'taskCancelled'
-                            : 'taskPending'
-                  const dur = formatTaskDuration(item.durationMs)
-                  return h('li', {
-                    key: `task-${item.id}`,
-                    className: 'dsh-orc-taskItem',
-                    'data-state': item.status,
-                  },
-                  h('div', { className: 'dsh-orc-taskMain' },
-                    h('span', { className: 'dsh-orc-todoMark' }, taskMarkSvg(item.status)),
-                    h('span', { className: 'dsh-orc-taskId' }, item.id),
-                    h('span', { className: 'dsh-orc-todoText', title: item.title }, item.title),
-                    item.mode === 'inline' ? h('span', { className: 'dsh-orc-taskInline' }, t('taskInlineBadge')) : null,
-                    item.dependsOn.length > 0
-                      ? h('span', { className: 'dsh-orc-taskDep', title: item.dependsOn.join(', ') }, `← ${item.dependsOn.join(', ')}`)
-                      : null,
-                    dur !== '' ? h('span', { className: 'dsh-orc-taskDur' }, dur) : null,
-                    item.childSessionId !== null
-                      ? h('button', {
-                        type: 'button',
-                        className: 'dsh-orc-taskSess',
-                        title: t('taskSessionChip', { id: item.childSessionId }),
-                        onClick: () => { void copyToClipboard(item.childSessionId) },
-                      }, item.childSessionId.slice(0, 10))
-                      : null,
-                    h('span', { className: 'dsh-orc-todoTag' }, t(tagKey))),
-                  item.status === 'running' && item.latestTool !== null
-                    ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'tool', title: item.latestTool }, item.latestTool)
-                    : item.status === 'failed' && item.error !== null
-                      ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'error', title: item.error }, item.error)
-                      : item.status === 'blocked' && item.blockedBy !== null
-                        ? h('div', { className: 'dsh-orc-taskSub', 'data-kind': 'blocked' }, t('taskBlockedBy', { id: item.blockedBy }))
-                        : null)
-                })))
-            : todos.length > 0
-              ? h('div', { className: 'dsh-orc-todoBox' },
-                h('div', { className: 'dsh-orc-todoHead' },
-                  h('span', null, t('cardTodoTitle')),
-                  h('span', { className: 'dsh-orc-todoProgress' },
-                    t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
-                h('ul', { className: 'dsh-orc-todoList' },
-                  ...todos.map(item => {
-                    const stateAttr = item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending'
-                    const tagKey = stateAttr === 'done' ? 'todoDone' : stateAttr === 'live' ? 'todoLive' : 'todoPending'
-                    return h('li', {
-                      key: `todo-${item.no}`,
-                      className: 'dsh-orc-todoItem',
-                      'data-state': stateAttr,
-                    },
-                    h('span', { className: 'dsh-orc-todoMark' }, todoMarkSvg(item.status)),
-                    h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
-                    h('span', { className: 'dsh-orc-todoText' }, item.text),
-                    h('span', { className: 'dsh-orc-todoTag' }, t(tagKey)))
-                  })))
-              : null,
-          latestTool !== null
-            ? h('div', {
-              className: 'dsh-orc-tool',
-              'data-status': latestTool.status,
-            },
-            h('span', { className: 'dsh-orc-toolIcon', 'aria-hidden': 'true' },
-              h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
-                h('polyline', { points: '4 17 10 11 4 5' }),
-                h('line', { x1: 12, y1: 19, x2: 20, y2: 19 }))),
-            h('span', { className: 'dsh-orc-toolName' }, latestTool.name),
-            h('span', { className: 'dsh-orc-toolContent', title: latestTool.content }, latestTool.content),
-            h('span', { className: 'dsh-orc-toolState' },
-              t(latestTool.status === 'error' ? 'toolFailed' : latestTool.status === 'done' ? 'toolDone' : 'toolRunning')))
-            : null,
+          isExecutor ? tasksOrTodosNode : thinkRowNode,
+          isExecutor ? thinkRowNode : tasksOrTodosNode,
+          latestToolNode,
           ...asks.map((batch, batchIdx) => {
             const answeredCount = batch.items.filter(item => item.status === 'answered').length
             const allResolved = batch.items.every(item => item.status !== 'pending')
@@ -4424,6 +4535,7 @@ window.__ModuleLoader__.load({
                     : t('askPending')))))
           }),
           repliesNode,
+          streamReplyNode,
           renderCardMetrics(phase, data.phaseSteps, role === 'executor', t, 'dsh-orc-cardMetrics'),
           h(CardActions, {
             t,
@@ -4431,6 +4543,8 @@ window.__ModuleLoader__.load({
             closed,
             branchSeq: Number.isInteger(data.closeSeq) ? data.closeSeq : undefined,
             forkAt: typeof props.forkAt === 'function' ? props.forkAt : undefined,
+            onInspect: () => inspectorStore.open(inspectTab),
+            inspectLabel,
           }))
         : null)
     }
@@ -4483,6 +4597,8 @@ window.__ModuleLoader__.load({
           closed: true,
           branchSeq: Number.isInteger(data.seq) ? data.seq : undefined,
           forkAt: typeof props.forkAt === 'function' ? props.forkAt : undefined,
+          onInspect: () => inspectorStore.open('replies'),
+          inspectLabel: t('cardInspect'),
         })))
     }
 
@@ -4604,6 +4720,12 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-reply[data-open="1"] .dsh-orc-replyPreview{color:var(--dsw-alias-label-primary);font-weight:500}
 .dsh-orc-replyHint{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dsh-orc-replyBody{padding:9px 12px 11px 26px;border-top:1px solid var(--orc-border-soft);background:var(--orc-surface-inset);min-width:0;overflow-wrap:anywhere}
+.dsh-orc-streamRow{display:flex;align-items:flex-start;gap:7px;padding:6px 9px;border-radius:8px;border:1px solid var(--orc-accent-line);background:var(--orc-accent-soft);font-size:12.5px;line-height:18px;min-width:0}
+.dsh-orc-streamRow[data-role="executor"]{border-color:var(--orc-ok-line);background:var(--orc-ok-soft)}
+.dsh-orc-streamTag{flex:none;font-size:11px;font-weight:600;color:var(--orc-accent);white-space:nowrap}
+.dsh-orc-streamRow[data-role="executor"] .dsh-orc-streamTag{color:var(--orc-ok)}
+.dsh-orc-streamText{flex:1 1 0%;min-width:0;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;line-clamp:6;overflow:hidden}
+.dsh-orc-streamCaret{display:inline-block;width:6px;height:13px;background:currentColor;vertical-align:text-bottom;margin-left:2px;opacity:.7;animation:dsh-orc-pulse 1s steps(1) infinite}
 .dsh-orc-replyAuto{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;min-width:0}
 .dsh-orc-reportPreview{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dsh-orc-answerTag{flex:none;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
@@ -4676,7 +4798,30 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-quota[data-level="warn"]{background:var(--orc-warn-soft);border-color:var(--orc-warn-line);color:var(--orc-warn)}
 .dsh-orc-quota[data-level="err"]{background:color-mix(in srgb,var(--orc-err) 12%,transparent);border-color:color-mix(in srgb,var(--orc-err) 30%,transparent);color:var(--orc-err)}
 .dsh-orc-quota[data-stale="1"]{opacity:.55}
-@media (prefers-reduced-motion:reduce){.dsh-orc-replyChev,.dsh-orc-pulse,.dsh-orc-spinner,.dsh-orc-runDot,.dsh-orc-bar::after,.dsh-orc-modelTip,.dsh-orc-actSpark,.dsh-orc-actNum.dsh-orc-actBump{transition:none;animation:none}}
+.dsh-orc-inspectBtn{flex:none;display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 8px;font-size:11px;line-height:16px;font-weight:600;border:1px solid var(--orc-accent-line);background:var(--orc-accent-soft);color:var(--orc-accent);cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dsh-orc-inspectBtn:hover{filter:brightness(1.06)}
+.dsh-orc-inspectBtn:focus-visible{outline:2px solid var(--dsw-alias-state-focus-border);outline-offset:1px}
+.dsh-orc-drawerBackdrop{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.32)}
+.dsh-orc-drawer{position:fixed;top:0;right:0;bottom:0;z-index:901;width:min(540px,94vw);display:flex;flex-direction:column;background:var(--orc-surface);color:var(--dsw-alias-label-primary);border-left:1px solid var(--orc-border);box-shadow:-12px 0 36px rgba(0,0,0,.22);font-size:13px;line-height:20px}
+.dsh-orc-drawerHead{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub)}
+.dsh-orc-drawerTitle{margin:0;font-size:14.5px;font-weight:700;flex:1 1 auto;min-width:0}
+.dsh-orc-drawerClose{padding:3px 10px;border-radius:7px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.dsh-orc-drawerClose:hover{color:var(--dsw-alias-label-primary);border-color:var(--orc-accent-line)}
+.dsh-orc-drawerTabs{display:flex;gap:5px;padding:8px 14px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);flex-wrap:wrap}
+.dsh-orc-drawerTab{padding:4px 10px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.dsh-orc-drawerTab[aria-selected="true"]{background:var(--orc-surface);border-color:var(--orc-border);color:var(--orc-accent);font-weight:600}
+.dsh-orc-drawerBody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.dsh-orc-drawerFilters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dsh-orc-drawerPill{padding:2px 9px;border-radius:999px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer}
+.dsh-orc-drawerPill[data-active="1"]{background:var(--orc-accent-soft);border-color:var(--orc-accent-line);color:var(--orc-accent);font-weight:600}
+.dsh-orc-phaseGroup{border:1px solid var(--orc-border-soft);border-radius:10px;overflow:hidden;background:var(--orc-surface-sub)}
+.dsh-orc-phaseGroupHead{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:12px;font-weight:600;border-bottom:1px solid var(--orc-border-soft);flex-wrap:wrap}
+.dsh-orc-phaseGroupMeta{margin-left:auto;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.dsh-orc-phaseGroupBody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;background:var(--orc-surface)}
+.dsh-orc-phaseEmpty{font-size:12px;color:var(--dsw-alias-label-tertiary);padding:4px 2px}
+.dsh-orc-tlRow{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);font-size:12px;flex-wrap:wrap}
+.dsh-orc-tlTime{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary);flex:none}
+@media (prefers-reduced-motion:reduce){.dsh-orc-replyChev,.dsh-orc-pulse,.dsh-orc-spinner,.dsh-orc-runDot,.dsh-orc-bar::after,.dsh-orc-modelTip,.dsh-orc-actSpark,.dsh-orc-actNum.dsh-orc-actBump,.dsh-orc-streamCaret{transition:none;animation:none}}
 `
 
     /** Inject the dock stylesheet once. */
@@ -4787,6 +4932,51 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         if (text !== '') last = text
       }
       return last
+    }
+
+    /** Plain text of one muted `assistant-step` response row. */
+    function responseTextOf(row) {
+      if (!row || typeof row.textContent !== 'string') return ''
+      return row.textContent.replace(/\r\n/g, '\n').trim()
+    }
+
+    /**
+     * Streaming response text of the LAST `assistant-step` (`response`) row
+     * inside the span this live card owns — mirrors the muted host output so
+     * users see in-flight text before the step settles into `activeCard.replies`.
+     */
+    function liveResponseTextOf(cardEl) {
+      if (!cardEl || typeof cardEl.closest !== 'function') return ''
+      const cardRow = cardEl.closest('[data-chat-flow-kind]')
+      if (!cardRow || !cardRow.parentNode) return ''
+      const rows = typeof cardRow.parentNode.querySelectorAll === 'function'
+        ? Array.from(cardRow.parentNode.querySelectorAll('[data-chat-flow-kind]'))
+        : []
+      const start = rows.indexOf(cardRow)
+      if (start === -1) return ''
+      let last = ''
+      for (let index = start + 1; index < rows.length; index += 1) {
+        const row = rows[index]
+        const kind = flowKindOf(row)
+        if (kind !== null && THINK_SPAN_BOUNDARY_KINDS.has(kind)) break
+        if (kind !== 'assistant-step') continue
+        const part = typeof row.getAttribute === 'function' ? row.getAttribute('data-chat-group-part') : null
+        if (part !== 'response') continue
+        const text = responseTextOf(row)
+        if (text !== '') last = text
+      }
+      return last
+    }
+
+    /** Loose equality for suppressing a live mirror once the same text settles into `replies`. */
+    function sameReplyPreview(left, right) {
+      const norm = (value) => {
+        if (typeof value !== 'string') return ''
+        return (stripMarkdownLine(value) || value.replace(/\s+/g, ' ').trim())
+      }
+      const a = norm(left)
+      const b = norm(right)
+      return a !== '' && a === b
     }
 
     /**
@@ -5057,6 +5247,228 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
     }
 
     /** Whole-session single-line status dock rendered above the composer. */
+    /** Normalize `raw.phaseLog` and merge the live `raw.activeCard` (deduped by `openSeq`). */
+    function phaseLogOf(raw) {
+      const src = raw !== null && typeof raw === 'object' ? raw : {}
+      const out = []
+      const seen = new Set()
+      if (Array.isArray(src.phaseLog)) {
+        for (const item of src.phaseLog) {
+          if (!item || typeof item !== 'object') continue
+          if (item.role !== 'planner' && item.role !== 'executor') continue
+          const openSeq = Number.isInteger(item.openSeq) ? item.openSeq : out.length
+          const replies = Array.isArray(item.replies)
+            ? item.replies.filter(r => r && typeof r.text === 'string' && r.text !== '').map((r, i) => ({
+              seq: Number.isInteger(r.seq) ? r.seq : i,
+              text: r.text,
+            }))
+            : []
+          const entry = {
+            openSeq,
+            role: item.role,
+            openReason: typeof item.openReason === 'string' ? item.openReason : '',
+            closedReason: typeof item.closedReason === 'string' ? item.closedReason : '',
+            reviewRound: Number.isInteger(item.reviewRound) ? item.reviewRound : 0,
+            startedAt: typeof item.startedAt === 'number' ? item.startedAt : 0,
+            closedAt: typeof item.closedAt === 'number' ? item.closedAt : 0,
+            model: item.model && typeof item.model === 'object' ? item.model : null,
+            phase: item.phase && typeof item.phase === 'object' ? normalizeActivity(item.phase) : null,
+            phaseSteps: Number.isInteger(item.phaseSteps) ? item.phaseSteps : null,
+            replies,
+            summary: typeof item.summary === 'string' && item.summary.trim() !== '' ? item.summary.trim() : '',
+            live: false,
+          }
+          seen.add(openSeq)
+          out.push(entry)
+        }
+      }
+      const liveCard = cardOf(src.activeCard)
+      if (liveCard !== null && (liveCard.openSeq === null || !seen.has(liveCard.openSeq))) {
+        out.push({
+          openSeq: liveCard.openSeq !== null ? liveCard.openSeq : -1,
+          role: liveCard.role,
+          openReason: typeof src.reason === 'string' ? src.reason : '',
+          closedReason: '',
+          reviewRound: Number.isInteger(src.reviewRound) ? src.reviewRound : 0,
+          startedAt: typeof liveCard.startedAt === 'number' ? liveCard.startedAt : 0,
+          closedAt: 0,
+          model: src.selection && typeof src.selection === 'object' ? src.selection : null,
+          phase: src.phase && typeof src.phase === 'object' ? normalizeActivity(src.phase) : null,
+          phaseSteps: Number.isInteger(src.executorSteps) ? src.executorSteps : null,
+          replies: liveCard.replies,
+          summary: '',
+          live: true,
+        })
+      }
+      return out
+    }
+
+    /** Total reply count across completed phases and the live phase card. */
+    function inspectorReplyCountOf(raw) {
+      let total = 0
+      for (const entry of phaseLogOf(raw)) {
+        total += entry.replies.length
+      }
+      return total
+    }
+
+    /** Slide-over 3-tab Inspector drawer (`plan` / `replies` / `activity`). */
+    function OrchestratorInspector(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key
+      const raw = props.raw && typeof props.raw === 'object' ? props.raw : {}
+      const tab = props.tab === 'plan' || props.tab === 'activity' ? props.tab : 'replies'
+      const onTab = typeof props.onTab === 'function' ? props.onTab : () => {}
+      const onClose = typeof props.onClose === 'function' ? props.onClose : () => {}
+      const [roleFilter, setRoleFilter] = useState('all')
+      const [expandAll, setExpandAll] = useState(true)
+      useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const onKey = (ev) => { if (ev && ev.key === 'Escape') onClose() }
+        document.addEventListener('keydown', onKey)
+        return () => { document.removeEventListener('keydown', onKey) }
+      }, [onClose])
+
+      const entries = phaseLogOf(raw)
+      const totalReplies = entries.reduce((sum, entry) => sum + entry.replies.length, 0)
+      const todos = sessionTodosOf(raw)
+      const planText = typeof raw.plan === 'string' ? raw.plan.trim() : ''
+      const notesText = typeof raw.notes === 'string' ? raw.notes.trim() : ''
+      const sessionAct = sessionActivityOf(raw)
+      const filtered = entries.filter(entry => roleFilter === 'all' || entry.role === roleFilter)
+
+      let bodyNode = null
+      if (tab === 'plan') {
+        bodyNode = h('div', { className: 'dsh-orc-drawerBody' },
+          h('div', { className: 'dsh-orc-phaseGroup' },
+            h('div', { className: 'dsh-orc-phaseGroupHead' },
+              h('span', null, t('plan')),
+              raw.planTruncated === true ? h('span', { className: 'dsh-orc-phaseGroupMeta' }, t('truncated')) : null),
+            h('div', { className: 'dsh-orc-phaseGroupBody' },
+              planText !== ''
+                ? h(CardMarkdown, { text: planText, variant: 'compact', t })
+                : h('div', { className: 'dsh-orc-phaseEmpty' }, t('emptyPlan')))),
+          notesText !== ''
+            ? h('div', { className: 'dsh-orc-phaseGroup' },
+              h('div', { className: 'dsh-orc-phaseGroupHead' }, h('span', null, t('notes'))),
+              h('div', { className: 'dsh-orc-phaseGroupBody' },
+                h(CardMarkdown, { text: notesText, variant: 'compact', t })))
+            : null,
+          todos.length > 0
+            ? h('div', { className: 'dsh-orc-phaseGroup' },
+              h('div', { className: 'dsh-orc-phaseGroupHead' },
+                h('span', null, t('cardTodoTitle')),
+                h('span', { className: 'dsh-orc-phaseGroupMeta' },
+                  t('cardTodoProgress', { done: String(todos.filter(x => x.status === 'completed').length), total: String(todos.length) }))),
+              h('div', { className: 'dsh-orc-phaseGroupBody' },
+                ...todos.map(item => h('div', { key: `it-${item.no}`, className: 'dsh-orc-todoItem', 'data-state': item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending' },
+                  h('span', { className: 'dsh-orc-todoMark' }, todoMarkSvg(item.status)),
+                  h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
+                  h('span', { className: 'dsh-orc-todoText' }, item.text)))))
+            : null)
+      } else if (tab === 'activity') {
+        const history = Array.isArray(raw.history) ? raw.history : []
+        bodyNode = h('div', { className: 'dsh-orc-drawerBody' },
+          h('div', { className: 'dsh-orc-phaseGroup' },
+            h('div', { className: 'dsh-orc-phaseGroupHead' },
+              h('span', null, t('activityTitle')),
+              h('span', { className: 'dsh-orc-phaseGroupMeta' }, t('switches', { count: String(Number.isInteger(raw.switches) ? raw.switches : 0) }))),
+            h('div', { className: 'dsh-orc-phaseGroupBody' },
+              h('div', { className: 'dsh-orc-cardMetrics' },
+                t('activityTotal', {
+                  commands: String(sessionAct.toolCalls),
+                  failures: String(sessionAct.toolFailures),
+                  blocks: String(sessionAct.reasoningBlocks),
+                })))),
+          history.length > 0
+            ? h('div', { className: 'dsh-orc-drawerBody', style: { padding: 0, gap: '6px' } },
+              ...history.map((item, idx) => {
+                const roleName = item.role === 'executor' ? t('badgeExecutor') : item.role === 'planner' ? t('badgePlanner') : t('reasonOff')
+                const reasonKey = REASON_KEYS[item.reason]
+                return h('div', { key: `h-${idx}`, className: 'dsh-orc-tlRow' },
+                  h('span', { className: 'dsh-orc-tlTime' }, clockOf(item.at)),
+                  h('span', { className: 'dsh-orc-badge', 'data-role': item.role || 'final' }, roleName),
+                  h('span', null, reasonKey ? t(reasonKey) : String(item.reason || '')))
+              }))
+            : h('div', { className: 'dsh-orc-phaseEmpty' }, t('emptyTimeline')))
+      } else {
+        bodyNode = h('div', { className: 'dsh-orc-drawerBody' },
+          h('div', { className: 'dsh-orc-drawerFilters' },
+            ...[['all', 'inspectorFilterAll'], ['planner', 'inspectorFilterPlanner'], ['executor', 'inspectorFilterExecutor']].map(([val, key]) =>
+              h('button', {
+                key: val,
+                type: 'button',
+                className: 'dsh-orc-drawerPill',
+                'data-filter': val,
+                'data-active': roleFilter === val ? '1' : '0',
+                onClick: () => setRoleFilter(val),
+              }, t(key))),
+            h('button', {
+              type: 'button',
+              className: 'dsh-orc-drawerPill',
+              'data-action': 'toggle-expand-all',
+              style: { marginLeft: 'auto' },
+              onClick: () => setExpandAll(prev => !prev),
+            }, t(expandAll ? 'inspectorCollapseAll' : 'inspectorExpandAll'))),
+          filtered.length === 0
+            ? h('div', { className: 'dsh-orc-phaseEmpty' }, t('inspectorEmptyReplies'))
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
+              ...filtered.map(entry => {
+                const roleBadge = entry.role === 'executor' ? t('badgeExecutor') : t('badgePlanner')
+                const roundTag = entry.reviewRound > 0 || entry.role === 'executor' ? ` · ${t('reviewRound', { round: String(entry.reviewRound) })}` : ''
+                const timeText = clockOf(entry.closedAt > 0 ? entry.closedAt : entry.startedAt)
+                const phaseLabel = entry.live ? t('inspectorLiveTag') : (REASON_KEYS[entry.closedReason] ? t(REASON_KEYS[entry.closedReason]) : '')
+                return h('div', { key: `pg-${entry.openSeq}`, className: 'dsh-orc-phaseGroup', 'data-role': entry.role },
+                  h('div', { className: 'dsh-orc-phaseGroupHead' },
+                    h('span', { className: 'dsh-orc-badge', 'data-role': entry.role }, roleBadge),
+                    h('span', null, `${phaseLabel}${roundTag}`),
+                    h('span', { className: 'dsh-orc-phaseGroupMeta' }, timeText)),
+                  h('div', { className: 'dsh-orc-phaseGroupBody' },
+                    entry.replies.length === 0 && entry.summary === ''
+                      ? h('div', { className: 'dsh-orc-phaseEmpty' }, t('inspectorPhaseNoReplies'))
+                      : null,
+                    ...entry.replies.map((reply, idx) => h('div', { key: `pr-${entry.openSeq}-${reply.seq}`, className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
+                      h('div', { className: 'dsh-orc-replyAuto' },
+                        h('span', { className: 'dsh-orc-replyTag' },
+                          entry.role === 'executor' ? `${t('internalReportLabel')} #${idx + 1}` : `${t('replyLabel')} #${idx + 1}`)),
+                      expandAll
+                        ? h('div', { className: 'dsh-orc-replyBody' }, h(CardMarkdown, { text: reply.text, variant: 'compact', t }))
+                        : h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(reply.text) || reply.text.trim())))),
+                    entry.summary !== ''
+                      ? h('div', { className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
+                        h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyTag' }, t('inspectorFinalSummary'))),
+                        expandAll
+                          ? h('div', { className: 'dsh-orc-replyBody' }, h(CardMarkdown, { text: entry.summary, variant: 'compact', t }))
+                          : h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(entry.summary) || entry.summary)))
+                      : null,
+                    entry.phase !== null ? renderCardMetrics(entry.phase, entry.phaseSteps, entry.role === 'executor', t, 'dsh-orc-cardMetrics') : null))
+              })))
+      }
+
+      return h('div', { className: 'dsh-orc-drawerRoot', 'data-orchestrator-inspector': '' },
+        h('div', { className: 'dsh-orc-drawerBackdrop', onClick: onClose }),
+        h('aside', {
+          className: 'dsh-orc-drawer',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('inspectorTitle'),
+        },
+        h('div', { className: 'dsh-orc-drawerHead' },
+          h('h3', { className: 'dsh-orc-drawerTitle' }, t('inspectorTitle')),
+          h('button', { type: 'button', className: 'dsh-orc-drawerClose', 'data-action': 'close', onClick: onClose }, t('inspectorClose'))),
+        h('div', { className: 'dsh-orc-drawerTabs', role: 'tablist' },
+          ...[['plan', t('inspectorTabPlan')], ['replies', `${t('inspectorTabReplies')} (${totalReplies})`], ['activity', t('inspectorTabActivity')]].map(([id, label]) =>
+            h('button', {
+              key: id,
+              type: 'button',
+              role: 'tab',
+              className: 'dsh-orc-drawerTab',
+              'data-tab': id,
+              'aria-selected': tab === id ? 'true' : 'false',
+              onClick: () => onTab(id),
+            }, label))),
+        bodyNode))
+    }
+
     function OrchestratorDock(props) {
       ensureDockCss()
       const t = (typeof props.t === 'function' ? props.t : (key) => key)
@@ -5094,6 +5506,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       useEffect(() => (catalogStore === null
         ? undefined
         : catalogStore.subscribe(() => { setCatalog(catalogStore.snapshot()) })), [])
+      const [inspector, setInspector] = useState(() => inspectorStore.snapshot())
+      useEffect(() => inspectorStore.subscribe(() => { setInspector(inspectorStore.snapshot()) }), [])
       const quotaEnabled = (() => {
         try {
           const snapshot = formState
@@ -5151,6 +5565,10 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
           : h('span', { className: 'dsh-orc-runDot', 'aria-hidden': 'true' })
 
       const runLabel = isRunning ? t('dockRunning') : isDoneIdle ? t('dockDone') : t('dockIdle')
+      const replyCount = inspectorReplyCountOf(raw)
+      const inspectBtnLabel = replyCount > 0
+        ? t('dockInspectCount', { count: String(replyCount) })
+        : t('dockInspect')
 
       return h('div', { className: 'dsh-orc-dock', 'data-orchestrator-dock': '' },
         h('div', {
@@ -5198,7 +5616,24 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
           // carries the previous provider's quota.
           quotaEnabled === true && providerOfSelection !== ''
             ? h(QuotaChip, { key: providerOfSelection, t, provider: providerOfSelection })
-            : null)))
+            : null,
+          h('button', {
+            type: 'button',
+            className: 'dsh-orc-inspectBtn',
+            'data-action': 'inspect',
+            'aria-expanded': inspector.open ? 'true' : 'false',
+            onClick: () => { if (inspector.open) inspectorStore.close(); else inspectorStore.open('replies') },
+          }, inspectBtnLabel))),
+        inspector.open
+          ? h(OrchestratorInspector, {
+            raw,
+            t,
+            catalog,
+            tab: inspector.tab,
+            onTab: (next) => inspectorStore.setTab(next),
+            onClose: () => inspectorStore.close(),
+          })
+          : null)
     }
 
     // ---------------------------------------------------------------- model-menu toggle
@@ -5614,7 +6049,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       apply,
       __test: {
         NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
-        flowKindOf, reasoningTextOf, liveThinkTextOf, THINK_SPAN_BOUNDARY_KINDS,
+        flowKindOf, reasoningTextOf, liveThinkTextOf, responseTextOf, liveResponseTextOf, sameReplyPreview, THINK_SPAN_BOUNDARY_KINDS,
+        inspectorStore, OrchestratorInspector, phaseLogOf, inspectorReplyCountOf,
         activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
         effortIds, modelOf, displayNameOf, modelLabelOf, createCatalog, scopedOf, overridesOf, applied, workspaceOps, leafAt, LEAF_PATHS, GLOBAL_SCOPE,
         ASK_STYLE_FIXED, askStyleParts, encodeAskStyle,

@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dsh-orchestrator · Web/Desktop 对齐 TUI 的每轮回复方案</title>
+<style>
+  :root{
+    --bg:#eef0f4; --surface:#fff; --surface-sub:#f6f7f9; --surface-inset:#f2f4f8;
+    --fx:#1b1c1f; --fx-2:#4f5663; --muted:#7a8190;
+    --border:rgba(20,22,26,.12); --border-soft:rgba(20,22,26,.08);
+    --accent:#3d63e0; --accent-soft:rgba(61,99,224,.10); --accent-line:rgba(61,99,224,.28);
+    --ok:#1a8f5b; --ok-soft:rgba(26,143,91,.11); --ok-line:rgba(26,143,91,.28);
+    --warn:#b7791f; --warn-soft:rgba(183,121,31,.12); --warn-line:rgba(183,121,31,.28);
+    --err:#c53030; --chip:rgba(20,22,26,.06);
+    --new:#d95b16; --new-soft:rgba(217,91,22,.12); --new-line:rgba(217,91,22,.45);
+    --shadow:0 1px 2px rgba(16,20,30,.05),0 6px 18px rgba(16,20,30,.05);
+    --drawer-shadow:-12px 0 36px rgba(16,20,30,.14);
+  }
+  [data-theme="dark"]{
+    --bg:#0d1015; --surface:#1a1e25; --surface-sub:#21262f; --surface-inset:#14181f;
+    --fx:#e9ecf2; --fx-2:#b6bcc8; --muted:#8c93a3;
+    --border:rgba(255,255,255,.11); --border-soft:rgba(255,255,255,.08);
+    --accent:#8aa2ff; --accent-soft:rgba(138,162,255,.16); --accent-line:rgba(138,162,255,.34);
+    --ok:#66d19e; --ok-soft:rgba(102,209,158,.15); --ok-line:rgba(102,209,158,.32);
+    --warn:#ecc94b; --warn-soft:rgba(236,201,75,.15); --warn-line:rgba(236,201,75,.32);
+    --err:#fc8181; --chip:rgba(255,255,255,.08);
+    --new:#ff9248; --new-soft:rgba(255,146,72,.18); --new-line:rgba(255,146,72,.55);
+    --shadow:0 1px 3px rgba(0,0,0,.35),0 8px 22px rgba(0,0,0,.28);
+    --drawer-shadow:-12px 0 40px rgba(0,0,0,.5);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fx);padding-bottom:76px;
+    font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;cursor:pointer}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--chip);padding:1px 5px;border-radius:4px}
+  .page{max-width:1180px;margin:0 auto;padding:20px 18px 36px}
+  .head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .head h1{margin:0;font-size:19px;font-weight:700}
+  .head p{margin:4px 0 0;color:var(--muted);font-size:12.5px;max-width:720px}
+  .controls{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:6px 11px;font-size:12.5px;font-weight:500;transition:border-color .15s,background .15s}
+  .btn:hover{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .btn.active{background:var(--new-soft);border-color:var(--new-line);color:var(--new)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{filter:brightness(1.06);color:#fff}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:9px 13px;border-radius:10px;
+    background:var(--surface);border:1px solid var(--border);margin-bottom:20px;font-size:12.5px;color:var(--fx-2)}
+  .badge-num{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;
+    font-size:11px;font-weight:700;background:var(--new);color:#fff;flex:none;vertical-align:middle}
+  .mark-tag{display:none;margin-right:4px}
+  body.show-marks .mark-tag{display:inline-flex}
+  body.show-marks .is-new{outline:1.5px dashed var(--new-line);outline-offset:2px}
+  h2.sec{font-size:14.5px;font-weight:700;margin:22px 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  h2.sec small{font-weight:400;color:var(--muted);font-size:12px}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .colLabel{font-size:12px;font-weight:650;color:var(--fx-2);margin:0 0 7px;display:flex;align-items:center;gap:6px}
+  .colLabel .pill{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--chip);color:var(--muted)}
+  .colLabel .pill.new{background:var(--new-soft);color:var(--new)}
+  .stepPills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px}
+  .stepPill{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--fx-2)}
+  .stepPill.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+
+  /* Card tokens matching client/index.js */
+  .card{display:flex;flex-direction:column;border-radius:11px;border:1px solid var(--border);
+    background:var(--surface);box-shadow:var(--shadow);overflow:hidden;min-width:0}
+  .card[data-role="planner"]{border-left:3px solid var(--accent)}
+  .card[data-role="final"]{border-left:3px solid var(--ok);background:linear-gradient(180deg,var(--ok-soft) 0%,var(--surface) 52px)}
+  .card[data-closed="1"][data-role="planner"]{background:color-mix(in srgb,var(--accent-soft) 45%,var(--surface))}
+  .cardHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--border-soft);background:var(--surface-sub)}
+  .card[data-closed="1"] .cardHead{background:transparent}
+  .badge{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:650;
+    border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .badge.final{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+  .pulse{width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.3s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.28;transform:scale(.8)}}
+  .status{font-size:12px;font-weight:500;color:var(--fx-2)}
+  .meta{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .model{font-family:ui-monospace,Menlo,monospace;font-size:11px;padding:0 6px;border-radius:5px;background:var(--chip);border:1px solid var(--border-soft);color:var(--fx-2)}
+  .cardBody{padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+
+  .activity{display:flex;gap:8px;flex-wrap:wrap}
+  .actCell{position:relative;display:inline-flex;align-items:center;gap:6px;padding:3px 10px 5px;border-radius:999px;
+    border:1px solid var(--border-soft);background:var(--surface-sub);font-size:11.5px;color:var(--accent);overflow:hidden}
+  .actCell b{font-variant-numeric:tabular-nums}
+  .actCell::after{content:"";position:absolute;left:8px;right:8px;bottom:2px;height:2px;border-radius:2px;
+    background:linear-gradient(90deg,transparent,currentColor,transparent);background-size:200% 100%;animation:sweep 1.8s linear infinite}
+  @keyframes sweep{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+
+  .thinkRow,.toolRow{display:flex;align-items:flex-start;gap:7px;padding:5px 9px;border-radius:8px;
+    border:1px solid var(--border-soft);background:var(--surface-sub);font-size:12px;color:var(--fx-2);width:100%;text-align:left}
+  .thinkTag{flex:none;font-size:10.5px;font-weight:650;padding:0 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+  .thinkText{flex:1;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+  .thinkRow[data-open="1"] .thinkText{-webkit-line-clamp:6}
+  .toolRow{align-items:center}
+  .toolName{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:600;background:var(--chip);padding:0 6px;border-radius:5px;color:var(--fx)}
+  .toolArg{flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--fx-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toolState{font-size:11px;color:var(--muted)}
+  .toolState.run{color:var(--accent);font-weight:600}
+  .toolState.done{color:var(--ok)}
+
+  .mutedGap{padding:8px 10px;border-radius:8px;border:1px dashed var(--border);background:var(--surface-inset);
+    font-size:12px;color:var(--muted);line-height:1.5}
+  .streamRow{padding:6px 10px;border-radius:8px;border:1px solid var(--accent-line);background:var(--accent-soft);
+    font-size:12.5px;color:var(--fx);display:flex;align-items:flex-start;gap:7px}
+  .streamTag{flex:none;font-size:11px;font-weight:650;color:var(--accent);white-space:nowrap}
+  .streamText{flex:1;min-width:0;white-space:pre-wrap;word-break:break-word}
+  .caret{display:inline-block;width:6px;height:13px;background:var(--accent);vertical-align:text-bottom;margin-left:2px;animation:blink .9s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+
+  .replies{display:flex;flex-direction:column;gap:5px}
+  .reply{border:1px solid var(--border-soft);border-radius:8px;background:var(--surface);overflow:hidden}
+  [data-theme="dark"] .reply{background:var(--surface-sub)}
+  .replyBtn{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;text-align:left;font-size:12.5px}
+  .replyBtn:hover{background:var(--surface-inset)}
+  .chev{font-size:10px;color:var(--muted);transition:transform .15s}
+  .reply[data-open="1"] .chev{transform:rotate(90deg);color:var(--accent)}
+  .replyTag{flex:none;font-size:11px;font-weight:650;color:var(--muted)}
+  .replyPrev{flex:1;min-width:0;color:var(--fx-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .replyHint{flex:none;font-size:11px;color:var(--muted)}
+  .replyBody{padding:9px 12px 10px 24px;border-top:1px solid var(--border-soft);background:var(--surface-inset);font-size:12.5px;line-height:1.6}
+  .replyBody p{margin:0 0 6px}
+  .replyBody p:last-child{margin-bottom:0}
+  .replyBody ul{margin:4px 0 0;padding-left:18px}
+  .metrics{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .cardActions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;
+    padding:6px 12px;border-top:1px solid var(--border-soft);background:var(--surface-sub)}
+  .actBtn{padding:2px 9px;border-radius:6px;border:1px solid var(--border-soft);background:var(--chip);font-size:11.5px;color:var(--fx-2);display:inline-flex;align-items:center;gap:4px}
+  .actBtn:hover{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+  .actBtn.strong{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:600}
+  .stack{display:flex;flex-direction:column;gap:12px}
+
+  /* Bottom OrchestratorDock */
+  .dockWrap{position:fixed;left:0;right:0;bottom:10px;padding:0 16px;z-index:30;pointer-events:none}
+  .dock{pointer-events:auto;max-width:1060px;margin:0 auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+    padding:6px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--border);
+    box-shadow:0 6px 24px rgba(0,0,0,.14);font-size:12px}
+  .dockTitle{font-weight:700;color:var(--fx)}
+  .dockChip{padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .dockChip.ok{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+  .dockChip.neutral{border-color:var(--border-soft);background:var(--chip);color:var(--fx-2)}
+  .dockRight{margin-left:auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+
+  /* Slide-over 3-Tab Inspector */
+  .backdrop{position:fixed;inset:0;background:rgba(0,0,0,.32);opacity:0;pointer-events:none;transition:opacity .18s;z-index:40}
+  .backdrop.open{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,94vw);background:var(--surface);border-left:1px solid var(--border);
+    box-shadow:var(--drawer-shadow);transform:translateX(100%);transition:transform .22s ease;z-index:50;display:flex;flex-direction:column}
+  .drawer.open{transform:translateX(0)}
+  .drawerHead{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border-soft)}
+  .drawerHead h3{margin:0;font-size:15px;font-weight:700}
+  .tabs{display:flex;gap:4px;padding:8px 14px;border-bottom:1px solid var(--border-soft);background:var(--surface-sub)}
+  .tab{border:1px solid transparent;background:transparent;padding:5px 11px;border-radius:7px;font-size:12.5px;font-weight:500;color:var(--fx-2)}
+  .tab.active{background:var(--surface);border-color:var(--border);color:var(--accent);font-weight:650;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .drawerBody{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+  .filterBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .phaseGroup{border:1px solid var(--border-soft);border-radius:10px;background:var(--surface-sub);overflow:hidden}
+  .phaseGroupHead{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:12px;font-weight:650;border-bottom:1px solid var(--border-soft)}
+  .phaseGroupBody{padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--surface)}
+  .todoLine{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;background:var(--surface-sub);font-size:12.5px}
+  .todoLine.done{color:var(--muted);text-decoration:line-through}
+  .tlRow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;border:1px solid var(--border-soft);background:var(--surface-sub);font-size:12px}
+  .tlTime{font-family:ui-monospace,Menlo,monospace;color:var(--muted);font-size:11px;flex:none}
+</style>
+</head>
+<body class="show-marks">
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>dsh-orchestrator · Web/Desktop 对齐 TUI 的每轮回复方案</h1>
+      <p>交互原型对比了当前 Web/Desktop 1.8.1 与补齐 TUI（<code>dsh-tui-pi</code> / <code>dsh-opentui</code>）两项能力后的效果：卡片内流式正文预览 + 底部 Dock / 卡片打开的 3-Tab 详情抽屉。</p>
+    </div>
+    <div class="controls">
+      <button class="btn primary" id="btnReplay" type="button">重播流式过程</button>
+      <button class="btn active" id="btnMarks" type="button" aria-pressed="true">标注新增 ① ②</button>
+      <button class="btn" id="btnOpenDrawer" type="button">打开详情面板</button>
+      <button class="btn" id="btnTheme" type="button">切换深色</button>
+    </div>
+  </header>
+
+  <div class="legend">
+    <span><span class="badge-num">1</span> <b>卡片流式正文镜像 + 逐轮归档：</b>运行中不再静音空白，实时显示 <code>▸ 回复中</code>，本步结束归档为可点击的 <code>▸ 回复 #N</code>；非 <code>done</code> 封存自动展开最后一条。</span>
+    <span><span class="badge-num">2</span> <b>3-Tab Inspector 抽屉：</b>从底部 Dock 或卡片底部进入，统一查看 <code>Plan</code> / <code>Replies</code> / <code>Activity</code>，包括无正文阶段交接出去的计划。</span>
+  </div>
+
+  <!-- Section 1 -->
+  <h2 class="sec">1. 运行中对比：现状（1.8.1） vs 改造后（改动 ①）<small>点右侧步骤按钮可直跳任意轮次，或点上方「重播流式过程」</small></h2>
+  <div class="grid2">
+    <div>
+      <div class="colLabel">现状 · Web/Desktop 1.8.1 <span class="pill">无流式正文</span></div>
+      <div class="card" data-role="planner" data-closed="0">
+        <div class="cardHead">
+          <span class="badge"><span class="pulse"></span>Planner</span>
+          <span class="status">复核中</span>
+          <div class="meta"><span class="model">Claude Opus · high</span><span>复核 1</span><span>20:24:12</span></div>
+        </div>
+        <div class="cardBody">
+          <div class="activity">
+            <span class="actCell">思考块 <b>3</b></span>
+            <span class="actCell">工具 <b>4</b></span>
+          </div>
+          <button class="thinkRow" id="curThink" type="button" data-open="0" aria-expanded="false">
+            <span class="thinkTag">思考</span>
+            <span class="thinkText">检查 executor 提交的 diff：src/client.js 漏了 IME 组合输入保护，并且降级缓存没有按 scope 区分。先读测试确认覆盖范围…</span>
+          </button>
+          <div class="toolRow">
+            <span class="toolName">read_file</span>
+            <span class="toolArg">src/test/client.test.ts</span>
+            <span class="toolState done">完成</span>
+          </div>
+          <div class="mutedGap">当前轮正在生成的 LLM 正文被 <code>mutePhaseReplies</code> 静音，卡片里只有思考行和最后一个工具；用户需要干等整步 <code>assistant/message</code> 落盘后才能看见文字。</div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="colLabel">改造后 · 对齐 TUI <span class="pill new">实时流式 + 归档</span></div>
+      <div class="stepPills" id="stepPills">
+        <button class="stepPill" data-step="0" type="button">R1 读文件(无正文)</button>
+        <button class="stepPill" data-step="1" type="button">R2 流式→回复 #1</button>
+        <button class="stepPill" data-step="2" type="button">R3 流式→回复 #2</button>
+        <button class="stepPill" data-step="3" type="button">封存 handoff</button>
+      </div>
+      <div id="simCard"></div>
+    </div>
+  </div>
+
+  <!-- Section 2 -->
+  <h2 class="sec">2. 封存后的 3 种典型 Planner 卡片<small>点 <code>▸ 回复 #1</code> 可展开全文；点底部按钮可直达对应 Inspector Tab</small></h2>
+  <div class="stack" id="closedExamples"></div>
+</div>
+
+<!-- Dock -->
+<div class="dockWrap">
+  <div class="dock" role="status" aria-label="Orchestrator Dock">
+    <span class="dockTitle">Orchestrator</span>
+    <span class="dockChip">规划</span>
+    <span class="dockChip neutral">复核中</span>
+    <span class="dockChip ok">任务 3/5</span>
+    <span class="dockChip neutral">工具 14</span>
+    <span class="dockChip neutral">11 步</span>
+    <div class="dockRight">
+      <span class="model">Claude Opus · high</span>
+      <button class="actBtn strong is-new" id="dockInspectBtn" type="button">
+        <span class="badge-num mark-tag">2</span>详情 · 5 条回复 ▸
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Inspector Drawer -->
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+  <div class="drawerHead">
+    <h3 id="drawerTitle">Orchestrator 详情面板</h3>
+    <span class="badge-num mark-tag">2</span>
+    <button class="btn" id="btnCloseDrawer" type="button" style="margin-left:auto">关闭 ×</button>
+  </div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="plan" aria-selected="false" type="button">Plan 计划</button>
+    <button class="tab active" role="tab" data-tab="replies" aria-selected="true" type="button">Replies 阶段回复 (5)</button>
+    <button class="tab" role="tab" data-tab="activity" aria-selected="false" type="button">Activity 时间线</button>
+  </div>
+  <div class="drawerBody" id="drawerBody"></div>
+</aside>
+
+<script>
+(() => {
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+
+  const SIM_STEPS = [
+    {
+      closed: false, think: 1, tools: 2,
+      tool: { name: 'read_file', arg: 'src/tool-catalog-rpc.ts', state: 'run', label: '运行中' },
+      thinkText: '先读 tool-catalog-rpc.ts 的缓存键逻辑，确认多工作区切换时是否会串用旧目录。',
+      replies: [], streaming: '',
+      hint: 'R1 只输出了 reasoning + tool-call（无正文 text 块），所以不伪造空回复行。',
+    },
+    {
+      closed: false, think: 2, tools: 3,
+      tool: { name: 'read_file', arg: 'src/test/client.test.ts', state: 'done', label: '完成' },
+      thinkText: '确认了缓存键缺失 scopeId；同时看输入法组合态测试是否覆盖。',
+      replies: [],
+      streaming: '已定位两处问题：1) tool-catalog 降级缓存未按 scopeId 隔离；2) 搜索框缺少 IME compositionstart/end 保护。继续核对测试用例…',
+      archiveAs: { seq: 1, text: '已定位两处问题：\n- `tool-catalog` 降级缓存未按 `scopeId` 隔离，切换工作区会命中旧结果。\n- 搜索框缺少 IME `compositionstart/end` 保护，中文拼音未上屏时就会触发筛选。' },
+    },
+    {
+      closed: false, think: 3, tools: 4,
+      tool: { name: 'grep', arg: 'isComposing client/index.js', state: 'done', label: '完成' },
+      thinkText: '测试确认没有覆盖 IME 保护，整理清晰打回清单交给 executor 修复。',
+      replies: [
+        { seq: 1, text: '已定位两处问题：\n- `tool-catalog` 降级缓存未按 `scopeId` 隔离，切换工作区会命中旧结果。\n- 搜索框缺少 IME `compositionstart/end` 保护，中文拼音未上屏时就会触发筛选。' },
+      ],
+      streaming: '复核结论：打回 Executor 补修两项并补齐回归单测（预计影响 2 个文件）。',
+      archiveAs: { seq: 2, text: '复核结论：**打回 Executor 补修**，完成后重新跑测试：\n1. 给降级缓存 key 拼上 `scopeId`。\n2. 搜索框输入事件加 `isComposing` 保护。\n3. 补充对应单测并在回复中附上命令结果。' },
+    },
+    {
+      closed: true, think: 3, tools: 4,
+      tool: { name: 'orchestrator_handoff', arg: 'review=send-back (2 items)', state: 'done', label: '完成' },
+      thinkText: '',
+      replies: [
+        { seq: 1, text: '已定位两处问题：\n- `tool-catalog` 降级缓存未按 `scopeId` 隔离，切换工作区会命中旧结果。\n- 搜索框缺少 IME `compositionstart/end` 保护，中文拼音未上屏时就会触发筛选。' },
+        { seq: 2, text: '复核结论：**打回 Executor 补修**，完成后重新跑测试：\n1. 给降级缓存 key 拼上 `scopeId`。\n2. 搜索框输入事件加 `isComposing` 保护。\n3. 补充对应单测并在回复中附上命令结果。' },
+      ],
+      streaming: '',
+    },
+  ]
+
+  const PHASES = [
+    { id: 'p0', role: 'planner', title: 'Planner 规划 · R0', time: '20:20:04', stats: '命令 6 · 失败 0 · 思考块 5', replies: [] },
+    { id: 'e0', role: 'executor', title: 'Executor 执行 · R0', time: '20:21:18', stats: '执行 5 步 · 命令 8 · 失败 1 · 思考块 4', replies: [
+      { label: '内部报告', text: '已完成 tool-catalog 枚举与客户端输入候选框实现，运行 `pnpm test` 全部通过（共 128 项）。' },
+    ]},
+    { id: 'p1', role: 'planner', title: 'Planner 复核 · R1', time: '20:24:12', stats: '命令 4 · 失败 0 · 思考块 3', replies: [
+      { label: '回复 #1', text: '已定位两处问题：\n- `tool-catalog` 降级缓存未按 `scopeId` 隔离。\n- 搜索框缺少 IME `compositionstart/end` 保护。' },
+      { label: '回复 #2', text: '复核结论：**打回 Executor 补修**，完成后附单测结果。' },
+    ]},
+    { id: 'e1', role: 'executor', title: 'Executor 执行 · R1', time: '20:26:03', stats: '执行 3 步 · 命令 5 · 失败 0 · 思考块 2', replies: [
+      { label: '内部报告', text: '已按复核意见补上 `scopeId` 缓存键与 `isComposing` 保护，新增 2 条单测并通过。' },
+    ]},
+    { id: 'p2', role: 'planner', title: 'Planner 复核 · R2（done）', time: '20:27:41', stats: '命令 2 · 失败 0 · 思考块 2', replies: [
+      { label: '回复 #1', text: '已核对 diff 与新增单测输出，两个问题都已修复。' },
+      { label: '最终回答（已移入 Final 卡）', text: '全部改动已通过复核：`tool-catalog` 缓存已按工作区隔离，搜索框已支持中文 IME 保护，测试 130/130 通过。' },
+    ]},
+  ]
+
+  function mdSimple(text) {
+    const lines = text.split('\n')
+    let html = '', inList = false
+    for (const raw of lines) {
+      const line = esc(raw)
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      if (/^[-*] /.test(raw) || /^\d+\. /.test(raw)) {
+        if (!inList) { html += '<ul>'; inList = true }
+        html += `<li>${line.replace(/^([-*]|\d+\.)\s+/, '')}</li>`
+      } else {
+        if (inList) { html += '</ul>'; inList = false }
+        if (line.trim()) html += `<p>${line}</p>`
+      }
+    }
+    if (inList) html += '</ul>'
+    return html
+  }
+
+  let simIdx = 2, streamTimer = null, streamChars = 0, simOpen = {}, closedOpen = {}
+  let activeTab = 'replies', roleFilter = 'all', inspectorOpenAll = true
+
+  function renderSim() {
+    const s = SIM_STEPS[simIdx]
+    document.querySelectorAll('#stepPills .stepPill').forEach(b => {
+      b.classList.toggle('on', Number(b.dataset.step) === simIdx)
+    })
+    const repliesHtml = s.replies.map((r, i) => {
+      const isLastSealed = s.closed && i === s.replies.length - 1
+      const open = isLastSealed || simOpen[r.seq] === true
+      const prev = r.text.replace(/[`*#\n-]+/g, ' ').trim()
+      if (isLastSealed) {
+        return `<div class="reply" data-open="1"><div class="replyBtn" style="cursor:default"><span class="chev">▸</span><span class="replyTag">回复 #${r.seq}</span><span class="replyHint">封存后自动展开</span></div><div class="replyBody">${mdSimple(r.text)}</div></div>`
+      }
+      return `<div class="reply" data-open="${open ? 1 : 0}">
+        <button class="replyBtn" type="button" data-sim-reply="${r.seq}" aria-expanded="${open}">
+          <span class="chev">▸</span><span class="replyTag">回复 #${r.seq}</span>
+          <span class="replyPrev">${esc(prev)}</span><span class="replyHint">${open ? '收起' : '展开'}</span>
+        </button>${open ? `<div class="replyBody">${mdSimple(r.text)}</div>` : ''}</div>`
+    }).join('')
+
+    const streamShown = s.streaming ? s.streaming.slice(0, streamChars || s.streaming.length) : ''
+    const streamHtml = s.streaming ? `<div class="streamRow is-new"><span class="badge-num mark-tag">1</span><span class="streamTag">▸ 回复中</span><span class="streamText">${esc(streamShown)}<span class="caret"></span></span></div>` : ''
+    const thinkHtml = !s.closed ? `<div class="thinkRow"><span class="thinkTag">思考</span><span class="thinkText">${esc(s.thinkText)}</span></div>` : ''
+    const actHtml = !s.closed ? `<div class="activity"><span class="actCell">思考块 <b>${s.think}</b></span><span class="actCell">工具 <b>${s.tools}</b></span></div>` : `<div class="metrics">命令 ${s.tools} · 失败 0 · 思考块 ${s.think}</div>`
+    const footerHtml = s.closed ? `<div class="cardActions"><button class="actBtn" type="button">复制</button><button class="actBtn" type="button">新会话分支</button><button class="actBtn strong is-new" type="button" data-open-tab="replies"><span class="badge-num mark-tag">2</span>详情 · ${s.replies.length} 条回复</button></div>` : ''
+
+    document.getElementById('simCard').innerHTML = `
+      <div class="card" data-role="planner" data-closed="${s.closed ? 1 : 0}">
+        <div class="cardHead">
+          <span class="badge">${s.closed ? '' : '<span class="pulse"></span>'}Planner</span>
+          <span class="status">${s.closed ? '已交接（打回）' : '复核中'}</span>
+          <div class="meta"><span class="model">Claude Opus · high</span><span>复核 1</span><span>20:24:12</span></div>
+        </div>
+        <div class="cardBody">
+          ${s.closed ? '' : actHtml}
+          ${thinkHtml}
+          <div class="toolRow"><span class="toolName">${esc(s.tool.name)}</span><span class="toolArg">${esc(s.tool.arg)}</span><span class="toolState ${s.tool.state}">${esc(s.tool.label)}</span></div>
+          ${repliesHtml ? `<div class="replies">${repliesHtml}</div>` : ''}
+          ${streamHtml}
+          ${s.hint ? `<div class="mutedGap">${esc(s.hint)}</div>` : ''}
+          ${s.closed ? actHtml : ''}
+        </div>
+        ${footerHtml}
+      </div>`
+  }
+
+  function stopStream() {
+    if (streamTimer) { clearInterval(streamTimer); streamTimer = null }
+  }
+
+  function playStep(idx, animate) {
+    stopStream()
+    simIdx = idx
+    streamChars = animate && SIM_STEPS[idx].streaming ? 1 : 0
+    renderSim()
+    if (animate && SIM_STEPS[idx].streaming) {
+      const full = SIM_STEPS[idx].streaming
+      streamTimer = setInterval(() => {
+        streamChars += 3
+        if (streamChars >= full.length) {
+          streamChars = full.length
+          stopStream()
+        }
+        renderSim()
+      }, 45)
+    }
+  }
+
+  function replayAll() {
+    stopStream()
+    let step = 0
+    const run = () => {
+      playStep(step, true)
+      const wait = SIM_STEPS[step].streaming ? Math.max(2200, SIM_STEPS[step].streaming.length * 16 + 700) : 1400
+      if (step < SIM_STEPS.length - 1) {
+        streamTimer = setTimeout(() => { step += 1; run() }, wait)
+      }
+    }
+    run()
+  }
+
+  function renderClosedExamples() {
+    const r1Open = closedOpen['a1'] === true
+    const b1Open = closedOpen['b1'] === true
+    document.getElementById('closedExamples').innerHTML = `
+      <div class="card" data-role="planner" data-closed="1">
+        <div class="cardHead">
+          <span class="badge">Planner</span>
+          <span class="status">A. 复核打回（handoff）— 最后一条自动展开</span>
+          <div class="meta"><span class="model">Claude Opus · high</span><span>复核 1</span><span>20:24:12</span></div>
+        </div>
+        <div class="cardBody">
+          <div class="replies">
+            <div class="reply" data-open="${r1Open ? 1 : 0}">
+              <button class="replyBtn" type="button" data-closed-reply="a1" aria-expanded="${r1Open}">
+                <span class="chev">▸</span><span class="replyTag">回复 #1</span>
+                <span class="replyPrev">已定位两处问题：tool-catalog 降级缓存未按 scopeId 隔离…</span>
+                <span class="replyHint">${r1Open ? '收起' : '展开'}</span>
+              </button>${r1Open ? `<div class="replyBody">${mdSimple('已定位两处问题：\n- `tool-catalog` 降级缓存未按 `scopeId` 隔离。\n- 搜索框缺少 IME `compositionstart/end` 保护。')}</div>` : ''}
+            </div>
+            <div class="reply" data-open="1">
+              <div class="replyBtn" style="cursor:default"><span class="chev">▸</span><span class="replyTag">回复 #2</span><span class="replyHint">封存后自动展开</span></div>
+              <div class="replyBody">${mdSimple('复核结论：**打回 Executor 补修**，完成后附单测输出。')}</div>
+            </div>
+          </div>
+          <div class="metrics">命令 4 · 失败 0 · 思考块 3</div>
+        </div>
+        <div class="cardActions">
+          <button class="actBtn" type="button">复制</button>
+          <button class="actBtn" type="button">新会话分支</button>
+          <button class="actBtn strong is-new" type="button" data-open-tab="replies"><span class="badge-num mark-tag">2</span>详情 · 2 条回复</button>
+        </div>
+      </div>
+
+      <div class="stack" style="gap:6px">
+        <div class="card" data-role="planner" data-closed="1">
+          <div class="cardHead">
+            <span class="badge">Planner</span>
+            <span class="status">B. 复核通过（done）— <code>dropLast</code> 避免重复</span>
+            <div class="meta"><span class="model">Claude Opus · high</span><span>复核 2</span><span>20:27:41</span></div>
+          </div>
+          <div class="cardBody">
+            <div class="replies">
+              <div class="reply" data-open="${b1Open ? 1 : 0}">
+                <button class="replyBtn" type="button" data-closed-reply="b1" aria-expanded="${b1Open}">
+                  <span class="chev">▸</span><span class="replyTag">回复 #1</span>
+                  <span class="replyPrev">已核对 diff 与新增单测输出，两个问题都已修复。</span>
+                  <span class="replyHint">${b1Open ? '收起' : '展开'}</span>
+                </button>${b1Open ? `<div class="replyBody">${mdSimple('已核对 diff 与新增单测输出，两个问题都已修复。')}</div>` : ''}
+              </div>
+            </div>
+            <div class="metrics">命令 2 · 失败 0 · 思考块 2</div>
+          </div>
+          <div class="cardActions">
+            <button class="actBtn strong is-new" type="button" data-open-tab="replies"><span class="badge-num mark-tag">2</span>详情 · 全部回复</button>
+          </div>
+        </div>
+        <div class="card" data-role="final">
+          <div class="cardHead">
+            <span class="badge final">最终回答</span>
+            <span class="status">接收 #2 作为总结（不重复显示）</span>
+            <div class="meta"><span>20:27:41</span></div>
+          </div>
+          <div class="cardBody">${mdSimple('全部改动已通过复核：`tool-catalog` 缓存已按工作区隔离，搜索框已支持中文 IME 保护，测试 130/130 通过。')}</div>
+        </div>
+      </div>
+
+      <div class="card" data-role="planner" data-closed="1">
+        <div class="cardHead">
+          <span class="badge">Planner</span>
+          <span class="status">C. 纯工具无正文（<code>text = 0</code> 边界态）</span>
+          <div class="meta"><span class="model">Claude Opus · high</span><span>20:20:04</span></div>
+        </div>
+        <div class="cardBody">
+          <div class="toolRow"><span class="toolName">orchestrator_handoff</span><span class="toolArg">plan: 3 tasks (tool-catalog + IME guard + tests)</span><span class="toolState done">完成</span></div>
+          <div class="mutedGap">本阶段模型未输出正文文本（仅思考与工具调用），卡片不空白猜测；点下方按钮可直接去 Inspector 查看交接计划。</div>
+          <div class="metrics">命令 6 · 失败 0 · 思考块 5</div>
+        </div>
+        <div class="cardActions">
+          <button class="actBtn strong is-new" type="button" data-open-tab="plan"><span class="badge-num mark-tag">2</span>查看交接计划 (Plan)</button>
+        </div>
+      </div>`
+  }
+
+  function renderDrawer() {
+    document.querySelectorAll('.tab').forEach(tab => {
+      const on = tab.dataset.tab === activeTab
+      tab.classList.toggle('active', on)
+      tab.setAttribute('aria-selected', String(on))
+    })
+    const body = document.getElementById('drawerBody')
+    if (activeTab === 'plan') {
+      body.innerHTML = `
+        <div class="phaseGroup">
+          <div class="phaseGroupHead">当前计划 · v2（20:24:12）</div>
+          <div class="phaseGroupBody">
+            <div class="todoLine done">✓ 1. 枚举当前工作区可用工具并输出目录 RPC</div>
+            <div class="todoLine done">✓ 2. 前端搜索框接入候选列表</div>
+            <div class="todoLine done">✓ 3. 降级缓存按 <code>scopeId</code> 隔离</div>
+            <div class="todoLine">○ 4. 搜索框补 IME 组合输入保护</div>
+            <div class="todoLine">○ 5. 补充回归单测并提交验证输出</div>
+          </div>
+        </div>
+        <div class="phaseGroup">
+          <div class="phaseGroupHead">Notes（交接备注）</div>
+          <div class="phaseGroupBody">${mdSimple('切勿改动全局设置页表单结构；只修 `tool-catalog-rpc.ts` 与 `client/index.js` 的 IME 保护。')}</div>
+        </div>`
+      return
+    }
+    if (activeTab === 'activity') {
+      body.innerHTML = PHASES.map(p => `
+        <div class="tlRow">
+          <span class="tlTime">${p.time}</span>
+          <span class="badge ${p.role === 'executor' ? 'final' : ''}">${p.role === 'executor' ? 'Executor' : 'Planner'}</span>
+          <span style="font-weight:600">${esc(p.title.split('·')[1] || p.title)}</span>
+          <span class="metrics" style="margin-left:auto">${esc(p.stats)}</span>
+        </div>`).join('')
+      return
+    }
+    const filtered = PHASES.filter(p => roleFilter === 'all' || p.role === roleFilter)
+    body.innerHTML = `
+      <div class="filterBar">
+        <button class="stepPill ${roleFilter === 'all' ? 'on' : ''}" data-filter="all" type="button">全部</button>
+        <button class="stepPill ${roleFilter === 'planner' ? 'on' : ''}" data-filter="planner" type="button">仅 Planner</button>
+        <button class="stepPill ${roleFilter === 'executor' ? 'on' : ''}" data-filter="executor" type="button">仅 Executor</button>
+        <button class="btn" id="btnToggleAllReplies" type="button" style="margin-left:auto;padding:3px 9px;font-size:11.5px">${inspectorOpenAll ? '全部折叠' : '全部展开'}</button>
+      </div>
+      ${filtered.map(p => `
+        <div class="phaseGroup">
+          <div class="phaseGroupHead">
+            <span class="badge ${p.role === 'executor' ? 'final' : ''}">${p.role === 'executor' ? 'Executor' : 'Planner'}</span>
+            <span>${esc(p.title)}</span>
+            <span class="meta">${esc(p.time)}</span>
+          </div>
+          <div class="phaseGroupBody">
+            ${p.replies.length === 0
+              ? `<div class="mutedGap">无正文回复（${esc(p.stats)}）</div>`
+              : p.replies.map(r => inspectorOpenAll
+                ? `<div class="reply" data-open="1"><div class="replyBtn" style="cursor:default"><span class="replyTag">${esc(r.label)}</span></div><div class="replyBody">${mdSimple(r.text)}</div></div>`
+                : `<div class="reply" data-open="0"><div class="replyBtn" style="cursor:default"><span class="replyTag">${esc(r.label)}</span><span class="replyPrev">${esc(r.text.replace(/\n+/g, ' '))}</span></div></div>`
+              ).join('')}
+          </div>
+        </div>`).join('')}`
+  }
+
+  function openDrawer(tab) {
+    if (tab) activeTab = tab
+    renderDrawer()
+    document.getElementById('backdrop').classList.add('open')
+    const d = document.getElementById('drawer')
+    d.classList.add('open')
+    d.setAttribute('aria-hidden', 'false')
+  }
+  function closeDrawer() {
+    document.getElementById('backdrop').classList.remove('open')
+    const d = document.getElementById('drawer')
+    d.classList.remove('open')
+    d.setAttribute('aria-hidden', 'true')
+  }
+
+  document.getElementById('btnReplay').addEventListener('click', replayAll)
+  document.getElementById('btnMarks').addEventListener('click', (e) => {
+    const on = document.body.classList.toggle('show-marks')
+    e.currentTarget.classList.toggle('active', on)
+    e.currentTarget.setAttribute('aria-pressed', String(on))
+  })
+  document.getElementById('btnTheme').addEventListener('click', (e) => {
+    const dark = document.documentElement.getAttribute('data-theme') !== 'dark'
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+    e.currentTarget.textContent = dark ? '切换浅色' : '切换深色'
+  })
+  document.getElementById('btnOpenDrawer').addEventListener('click', () => openDrawer('replies'))
+  document.getElementById('dockInspectBtn').addEventListener('click', () => openDrawer('replies'))
+  document.getElementById('btnCloseDrawer').addEventListener('click', closeDrawer)
+  document.getElementById('backdrop').addEventListener('click', closeDrawer)
+  document.getElementById('curThink').addEventListener('click', (e) => {
+    const open = e.currentTarget.getAttribute('data-open') === '1'
+    e.currentTarget.setAttribute('data-open', open ? '0' : '1')
+    e.currentTarget.setAttribute('aria-expanded', String(!open))
+  })
+  document.getElementById('stepPills').addEventListener('click', (e) => {
+    const btn = e.target.closest('.stepPill')
+    if (btn) playStep(Number(btn.dataset.step), true)
+  })
+  document.querySelector('.tabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('.tab')
+    if (tab) { activeTab = tab.dataset.tab; renderDrawer() }
+  })
+  document.addEventListener('click', (e) => {
+    const sr = e.target.closest('[data-sim-reply]')
+    if (sr) { const k = sr.dataset.simReply; simOpen[k] = !simOpen[k]; renderSim(); return }
+    const cr = e.target.closest('[data-closed-reply]')
+    if (cr) { const k = cr.dataset.closedReply; closedOpen[k] = !closedOpen[k]; renderClosedExamples(); return }
+    const ot = e.target.closest('[data-open-tab]')
+    if (ot) { openDrawer(ot.dataset.openTab); return }
+    const fl = e.target.closest('[data-filter]')
+    if (fl) { roleFilter = fl.dataset.filter; renderDrawer(); return }
+    if (e.target.id === 'btnToggleAllReplies') { inspectorOpenAll = !inspectorOpenAll; renderDrawer() }
+  })
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer() })
+
+  renderSim()
+  renderClosedExamples()
+  renderDrawer()
+})()
+</script>
+</body>
+</html>

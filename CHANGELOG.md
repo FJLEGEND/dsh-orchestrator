@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0 (2026-12-19)
+
+### Added
+
+- **Live streaming reply mirror (`responseTextOf` / `liveResponseTextOf`)**: running Planner and Executor phase cards now mirror the muted host streaming `response` row in real time (`.dsh-orc-streamRow` with pulsing caret), deduplicating automatically once the step settles into `activeCard.replies` and hiding when stopped or closed.
+- **3-tab Orchestrator Inspector drawer (`Plan` / `Replies` / `Activity`)**: added `phaseLog` to the `orchestrator` projection (`stateVersion` 12 → 13, capped at `PHASE_LOG_CAP = 20`) and a slide-over `OrchestratorInspector` accessible from the bottom `OrchestratorDock` (`详情 · N`) and every card's footer action row (`详情 · N 条回复` / `查看交接计划`). Supports role filtering (`全部` / `仅 Planner` / `仅 Executor`), expand/collapse all, and `Escape` / backdrop close.
+- **Executor bottom think / tool / reply layout**: live Executor cards now mirror the streaming reasoning row (`.dsh-orc-thinkRow`, collapsed to 1 line / expandable to 12 lines), positioned directly below the Todos / Tasks block and above `latestTool`, and expand the latest settled reply inside `.dsh-orc-reportBody` while keeping earlier replies as previews.
+
 ## 1.8.1 (2026-12-18)
 
 ### Fixed
