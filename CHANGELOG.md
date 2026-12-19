@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.1 (2026-12-19)
+## 1.10.0 (2026-12-19)
 
 ### Fixed
 
@@ -10,6 +10,7 @@
 
 ### Added
 
+- **Four-tab config panel redesign (PR #48)**: redesigned the Web/Desktop Orchestrator settings panel (shared by main sidebar panel and plugin row page) with four persistent tabs (Models / Loop / Decision / Tools), cold palette (`PANEL_CSS`), `@container` responsive layout, inline per-field save feedback (`已保存` / slow-write indicator), write-failure alert bar with retry, inline confirmation for combo deletion and plugin upgrade, eager tool-catalog loading (60s TTL), 3-state decision metrics, combo delete rollback, and fixes for `maxReviewRounds` hint, multi-field validation error merging, and `versionLatest` label.
 - **Per-round `thoughts` for reasoning-only steps (`stateVersion` 13 → 14)**: captured trimmed reasoning summaries (capped at `THOUGHT_MAX_CHARS = 600` and `PHASE_REPLIES_CAP = 12`) onto `activeCard.thoughts` / `phaseLog.thoughts` when an assistant step emits reasoning with no text block (e.g. `minimax-m4` tool-calling rounds), keeping `replies` and `cardCopyText` untouched. Exposed as a collapsible `每轮思考 (N)` disclosure on phase cards and merged into the Inspector Replies tab.
 
 ## 1.9.0 (2026-12-19)
