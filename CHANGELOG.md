@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.1 (2026-12-19)
+
+### Fixed
+
+- **Config panel sticky tab bar floating on macOS Electron**: pinned `.dsh-orc-cfg--panel .dsh-orc-cfg__bar` flush to `top: 0` instead of `top: var(--dsh-frame-top-clearance, 0px)` so scrolled content no longer peeks out above the bar. Gated top clearance via `min(var(--dsh-frame-top-clearance, 0px), var(--dsh-frame-leading-clearance, 0px))` so macOS window-chrome padding only applies when the sidebar is collapsed, removed the double-counted `--dsh-frame-top-clearance` from `scroll-padding-top`, added a bottom border separator, lowered sticky bar `z-index` from `20` to `10` (below host `.leadingSeat`'s `15`), and observed the bar element directly in `ResizeObserver`.
+- **Config panel grid-cell input alignment & form hierarchy**: flattened `.dsh-orc-cfg__info` (`display: contents`) inside `@container dsh-orc-cell (width < 560px)` to order Label → Control → Hint → Feedback so inputs stay on the same horizontal baseline regardless of multi-line hint length. Standardized `<select>`/`<input>` control height at `36px` (`lineHeight: '20px'`, `padding: '6px 10px'`), sharpened label vs hint contrast (`13px`/`500` primary ink vs `12px`/`1.5` muted ink), and relaxed `S.grid` spacing (`14px 16px`, `minmax(200px, 1fr)`, `alignItems: 'start'`).
+
 ## 1.10.0 (2026-12-19)
 
 ### Fixed
