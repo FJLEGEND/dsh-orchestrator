@@ -1633,19 +1633,30 @@ describe('named combination editing in the config page and model-menu select', (
     assert.deepEqual(options?.map(o => o.model), ['orchestrator', 'orchestrator-ok'])
   })
 
-  it('the page opens on the loop tab and switching to decision swaps the body', () => {
+  it('opens on the models tab and keeps all four tabpanels mounted, flipping hidden', () => {
     const { render, byProp } = renderPage({ combos: {} })
     const initial = render()
     assert.ok(byProp(initial, 'data-tab').some(p => p['data-tab'] === 'loop'))
     assert.ok(byProp(initial, 'data-tab').some(p => p['data-tab'] === 'decision'))
-    assert.ok(byProp(initial, 'data-role').some(p => p['data-role'] === 'loop'), 'the loop body renders by default')
-    assert.equal(byProp(initial, 'data-role').filter(p => p['data-role'] === 'decision').length, 0)
+    // Permanent mounting (05 §2.2): every tabpanel stays in the tree and only
+    // `hidden` flips. models is the default active panel; decision is mounted
+    // but hidden instead of absent.
+    const modelsPanel = byProp(initial, 'data-role').find(p => p['data-role'] === 'models')
+    assert.ok(modelsPanel, 'the models body renders by default')
+    assert.ok(modelsPanel!['hidden'] !== true, 'the models panel is the visible one')
+    const decisionPanel = byProp(initial, 'data-role').find(p => p['data-role'] === 'decision')
+    assert.ok(decisionPanel, 'the decision tabpanel stays mounted')
+    assert.equal(decisionPanel!['hidden'], true, 'the decision panel is hidden while inactive')
 
     const decisionTab = byProp(initial, 'data-tab').find(p => p['data-tab'] === 'decision')
     ;(decisionTab?.['onClick'] as () => void)()
     const switched = render()
-    assert.ok(byProp(switched, 'data-role').some(p => p['data-role'] === 'decision'), 'the decision body renders')
-    assert.equal(byProp(switched, 'data-role').filter(p => p['data-role'] === 'loop').length, 0, 'the loop body is gone')
+    const decisionNow = byProp(switched, 'data-role').find(p => p['data-role'] === 'decision')
+    assert.ok(decisionNow, 'the decision body renders')
+    assert.ok(decisionNow!['hidden'] !== true, 'the decision panel is visible after switching')
+    const loopNow = byProp(switched, 'data-role').find(p => p['data-role'] === 'loop')
+    assert.ok(loopNow, 'the loop panel stays mounted')
+    assert.equal(loopNow!['hidden'], true, 'the loop panel is hidden while inactive')
   })
 
   it('the decision tab exposes every field, and the backend offers only native and go', () => {
@@ -1678,6 +1689,189 @@ describe('named combination editing in the config page and model-menu select', (
         'decisionModel', 'decisionReview', 'decisionReviewMode', 'decisionReviewThreshold', 'decisionTimeoutMs',
       ],
     )
+  })
+
+  it('renders the four tabs with the ARIA contract of a segmented tablist', () => {
+    const { render } = renderPage({ combos: {} })
+    const page = render()
+    const tabs = elementsWithProp(page, 'data-tab')
+    assert.deepEqual(tabs.map(el => el.props['data-tab']), ['models', 'loop', 'decision', 'tools'], 'spec order (03-ia-design-spec-v2 §2.1)')
+    const tablist = elementsWithProp(page, 'data-tab-bar')[0]
+    assert.equal(tablist?.props['role'], 'tablist')
+    assert.equal(tablist?.props['aria-label'], 'tabsLabel')
+    for (const el of tabs) {
+      const key = el.props['data-tab']
+      assert.equal(el.props['role'], 'tab', `${key} is a tab`)
+      assert.equal(el.props['id'], `dsh-orc-cfg-tab-${key}`)
+      assert.equal(el.props['aria-controls'], `dsh-orc-cfg-panel-${key}`)
+    }
+    const panelOf = (key: string) => elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === key)
+    for (const key of ['models', 'loop', 'decision', 'tools']) {
+      const panel = panelOf(key)
+      assert.ok(panel, `the ${key} tabpanel is mounted`)
+      assert.equal(panel!.props['role'], 'tabpanel')
+      assert.equal(panel!.props['id'], `dsh-orc-cfg-panel-${key}`)
+      assert.equal(panel!.props['aria-labelledby'], `dsh-orc-cfg-tab-${key}`)
+      assert.equal(panel!.props['className'], 'dsh-orc-cfg__panel')
+    }
+    assert.equal(panelOf('models')!.props['hidden'], undefined, 'models is the default active tab')
+    assert.equal(panelOf('loop')!.props['hidden'], true)
+    assert.equal(panelOf('decision')!.props['hidden'], true)
+    assert.equal(panelOf('tools')!.props['hidden'], true)
+    assert.deepEqual(tabs.map(el => el.props['aria-selected']), ['true', 'false', 'false', 'false'])
+    assert.deepEqual(tabs.map(el => el.props['tabIndex']), [0, -1, -1, -1], 'roving tabindex starts on models')
+  })
+
+  it('keeps tools-page fields rendered inside the hidden tools panel', () => {
+    const { render } = renderPage({ combos: {} })
+    const page = render()
+    const toolsPanel = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'tools')
+    const fieldsInside = elementsWithProp(toolsPanel, 'data-field').map(el => el.props['data-field'])
+    for (const key of ['quotaEnabled', 'askStyleMode', 'plannerExtraTools']) {
+      assert.ok(fieldsInside.includes(key), `${key} stays in the tree while tools is inactive`)
+    }
+  })
+
+  it('renders every config field exactly once, in the tab the spec assigns it to', () => {
+    // askStyle renders its three fixed picks only in custom mode, so seed a
+    // custom value to see the full composite.
+    const { render } = renderPage({ combos: {}, askStyle: '技术问题' })
+    const page = render()
+    // A RAW walk: elementsWithProp expands components, and the fake React does
+    // not feed `props.children` back into components, so Field-wrapped inputs
+    // would vanish. The raw children list keeps every element findable.
+    const rawEls = (node: unknown, key: string): FakeElement[] => {
+      if (node === null || node === undefined || typeof node !== 'object') return []
+      if (Array.isArray(node)) return node.flatMap(child => rawEls(child, key))
+      const el = node as FakeElement
+      const own = el.props && key in el.props ? [el] : []
+      return [...own, ...(Array.isArray(el.children) ? el.children.flatMap(child => rawEls(child, key)) : [])]
+    }
+    const fieldsOf = (tab: string): Record<string, number> => {
+      const panel = rawEls(page, 'data-role').find(el => el.props['data-role'] === tab)
+      const counts: Record<string, number> = {}
+      for (const el of rawEls(panel, 'data-field')) {
+        const key = String(el.props['data-field'])
+        counts[key] = (counts[key] ?? 0) + 1
+      }
+      return counts
+    }
+    const expectOnce = (tab: string, keys: string[]) => {
+      const counts = fieldsOf(tab)
+      for (const key of keys) assert.equal(counts[key], 1, `${key} renders exactly once in ${tab}`)
+    }
+    // models (#3–10): enabled + combos; the provider/model/effort selects live
+    // inside the unexpanded RoleSection components and are asserted below.
+    expectOnce('models', ['enabled'])
+    // loop (#12–18).
+    expectOnce('loop', [
+      'executorStepCap', 'toolFailThreshold', 'maxReviewRounds',
+      'parallelEnabled', 'maxParallelTasks', 'taskTimeoutMs', 'parallelFailurePolicy',
+    ])
+    // decision (#21–30).
+    expectOnce('decision', [
+      'decisionEnabled', 'decisionClassify', 'decisionReview', 'decisionGoal', 'decisionBackend',
+      'decisionModel', 'decisionTimeoutMs', 'decisionLogRetentionDays', 'decisionReviewMode', 'decisionReviewThreshold',
+    ])
+    // tools (#11, #19, #20): askStyle renders as mode select + 3 fixed picks + custom text.
+    const tools = fieldsOf('tools')
+    assert.equal(tools['quotaEnabled'], 1)
+    assert.equal(tools['askStyleMode'], 1)
+    for (const category of ['技术问题', '安全问题', '需求变化']) {
+      assert.equal(tools[`askStyle.${category}`], 1, `askStyle.${category} renders once`)
+    }
+    assert.equal(tools['plannerExtraTools'], 1)
+    // The moves: enabled/quotaEnabled left the old loop section for good.
+    assert.equal(fieldsOf('loop')['enabled'], undefined)
+    assert.equal(fieldsOf('loop')['quotaEnabled'], undefined)
+    assert.equal(fieldsOf('models')['quotaEnabled'], undefined)
+    // #1 workspaceScoped lives in the persistent scope bar, outside every panel.
+    const scopeBar = rawEls(page, 'data-scope-bar')[0]
+    assert.equal(rawEls(scopeBar, 'data-field').filter(el => el.props['data-field'] === 'workspaceScoped').length, 1)
+    // planner/executor route editors (smoke-script contract: two provider
+    // selects in the default tab) render inside the models tabpanel.
+    const modelsPanel = rawEls(page, 'data-role').find(el => el.props['data-role'] === 'models')
+    const roleSectionsIn = (panel: unknown): FakeElement[] =>
+      rawEls(panel, 'role').filter(el => el.type === __test.RoleSection)
+    assert.deepEqual(roleSectionsIn(modelsPanel).map(el => el.props['role']), ['planner', 'executor'])
+    assert.ok(rawEls(modelsPanel, 'data-combo').length > 0, 'the combos card is in the models tab')
+  })
+
+  it('moves the active tab with Arrow/Home/End and flips selection, tabindex and hidden', () => {
+    const { render } = renderPage({ combos: {} })
+    let prevented = 0
+    const press = (key: string) => {
+      const current = render()
+      const active = elementsWithProp(current, 'data-tab').find(el => el.props['aria-selected'] === 'true')
+      ;(active!['props']['onKeyDown'] as (e: { key: string, preventDefault: () => void }) => void)(
+        { key, preventDefault: () => { prevented += 1 } },
+      )
+    }
+    const selected = () => {
+      const current = render()
+      return elementsWithProp(current, 'data-tab').find(el => el.props['aria-selected'] === 'true')?.props['data-tab']
+    }
+    const hiddenOf = (key: string) => {
+      const current = render()
+      return elementsWithProp(current, 'data-role').find(el => el.props['data-role'] === key)?.props['hidden']
+    }
+    press('ArrowRight') // models → loop
+    assert.equal(prevented, 1, 'a handled navigation key prevents default')
+    assert.equal(selected(), 'loop')
+    assert.equal(hiddenOf('loop'), undefined)
+    assert.equal(hiddenOf('models'), true)
+    press('ArrowRight'); press('ArrowRight') // loop → decision → tools
+    assert.equal(selected(), 'tools')
+    press('ArrowRight') // wraps around to models
+    assert.equal(selected(), 'models')
+    press('ArrowLeft') // wraps back to tools
+    assert.equal(selected(), 'tools')
+    press('ArrowLeft'); press('ArrowLeft') // tools → decision → loop
+    assert.equal(selected(), 'loop')
+    press('End') // loop → last (tools)
+    assert.equal(selected(), 'tools')
+    press('Home') // tools → first (models)
+    assert.equal(selected(), 'models')
+  })
+
+  it('ships the new tab keys in both locales with the spec copy', () => {
+    for (const key of ['tabModels', 'tabTools', 'tabsLabel', 'tabLoop', 'tabDecision']) {
+      assert.ok(__test.dictionaries.zh?.[key], `missing zh key ${key}`)
+      assert.ok(__test.dictionaries.en?.[key], `missing en key ${key}`)
+    }
+    assert.equal(__test.dictionaries.zh?.tabModels, '模型')
+    assert.equal(__test.dictionaries.en?.tabModels, 'Models')
+    assert.equal(__test.dictionaries.zh?.tabTools, '工具与偏好')
+    assert.equal(__test.dictionaries.en?.tabTools, 'Tools & prefs')
+    assert.equal(__test.dictionaries.zh?.tabsLabel, '配置页签')
+    assert.equal(__test.dictionaries.en?.tabsLabel, 'Configuration sections')
+    assert.equal(__test.dictionaries.zh?.tabLoop, '循环')
+    assert.equal(__test.dictionaries.en?.tabDecision, 'Decision')
+  })
+
+  it('keeps the scope bar, warning banner, version row and footer outside the tabpanels on every tab', () => {
+    const { render, byProp } = renderPage({
+      workspaceScoped: true,
+      workspaces: { '/w': { executor: { model: 'w-cheap' } } },
+    })
+    let page = render()
+    const scopeBtn = byProp(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w')
+    assert.ok(scopeBtn)
+    ;(scopeBtn!['onClick'] as () => void)()
+    page = render()
+    const check = (tab: string) => {
+      assert.ok(byProp(page, 'data-scope-bar').length === 1, `scope bar persists on ${tab}`)
+      assert.ok(byProp(page, 'data-role').some(p => p['data-role'] === 'scope-warning'), `banner persists on ${tab}`)
+      assert.ok(byProp(page, 'data-version-row').length === 1, `version row persists on ${tab}`)
+      assert.ok(byProp(page, 'data-footer').length === 1, `footer persists on ${tab}`)
+    }
+    check('models')
+    for (const tab of ['loop', 'decision', 'tools']) {
+      const tabBtn = byProp(page, 'data-tab').find(p => p['data-tab'] === tab)
+      ;(tabBtn!['onClick'] as () => void)()
+      page = render()
+      check(tab)
+    }
   })
 })
 
@@ -4660,6 +4854,12 @@ describe('settings autosave', () => {
     const fake = fakeContext({ toolCatalogResult: catalogResult })
     mod.apply(fake.ctx)
     const mounted = mount(value)
+    // The default tab is `models` since the four-tab split, and the catalog is
+    // still fetched when the Loop tab opens (fetch-on-mount is step 5). Every
+    // catalog fixture enters the Loop tab once, exactly like its users did
+    // before the split — the per-test assertions below keep their strength.
+    const loopTab = mounted.byProp(mounted.render(), 'data-tab').find(p => p['data-tab'] === 'loop')
+    ;(loopTab!['onClick'] as () => void)()
     const settle = () => new Promise(resolve => setImmediate(resolve))
     const focus = async () => {
       let page = mounted.render()

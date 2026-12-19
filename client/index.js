@@ -329,6 +329,9 @@ window.__ModuleLoader__.load({
         quotaWinMonth: '月',
         tabLoop: '循环',
         tabDecision: '决策层',
+        tabModels: '模型',
+        tabTools: '工具与偏好',
+        tabsLabel: '配置页签',
         decisionIntro: '决策模型（Jev / Gemini Decisions）在循环的关键点给出快速判断；每处独立开关，默认全关，失败时自动回退到原有路径。',
         decisionScopeOnly: '决策层是全局配置，工作区作用域下不可编辑。',
         decisionEnabledTitle: '启用决策层',
@@ -651,6 +654,9 @@ window.__ModuleLoader__.load({
         quotaWinMonth: 'month',
         tabLoop: 'Loop',
         tabDecision: 'Decision',
+        tabModels: 'Models',
+        tabTools: 'Tools & prefs',
+        tabsLabel: 'Configuration sections',
         decisionIntro: 'A decision model (Jev / Gemini Decisions) answers fast, bounded questions at key points in the loop. Every call site has its own switch, all default off, and any failure falls back to the existing path.',
         decisionScopeOnly: 'The decision layer is global configuration; it cannot be edited under a workspace scope.',
         decisionEnabledTitle: 'Enable the decision layer',
@@ -1999,6 +2005,8 @@ window.__ModuleLoader__.load({
      */
     /** Debounce delay for number inputs and the new-combo name. */
     const AUTOSAVE_DEBOUNCE_MS = 400
+    /** Tab order of the four configuration sections (03-ia-design-spec-v2 §2). */
+    const TAB_KEYS = ['models', 'loop', 'decision', 'tools']
     // Inline write feedback (per field row): a write that settles within
     // SAVING_VISIBLE_AFTER_MS never flashes 「保存中」; 「已保存」 stays for
     // SAVED_VISIBLE_MS. The debounce window itself stays silent.
@@ -2094,9 +2102,11 @@ window.__ModuleLoader__.load({
       }
       const [scope, setScope] = useState(() => readScopeChoice() || GLOBAL_SCOPE)
       const [comboTab, setComboTab] = useState('orchestrator')
-      // The page has two top-level tabs; `loop` is the historical body and the
-      // default, so an existing user opens exactly the page they expect.
-      const [pageTab, setPageTab] = useState('loop')
+      // Four top-level tabs (03-ia-design-spec-v2 §2); `models` is the default
+      // because it answers "who is working" (routes first). All four tabpanels
+      // stay mounted and inactive ones only flip `hidden`, so the tools-page
+      // fields remain in the default render tree (05 §2.2).
+      const [pageTab, setPageTab] = useState('models')
       const [decisionStats, setDecisionStats] = useState(null)
       // Version chip: one `check` per mount (plus explicit retries via
       // `checkEpoch`), one `run` per click. `check` is only a version string
@@ -2457,6 +2467,41 @@ window.__ModuleLoader__.load({
         change(current => ({ ...current, workspaceScoped: checked }), { field: 'workspaceScoped' })
       }
 
+      // Tab switching is local navigation only (03-ia-design-spec-v2 §5): the
+      // tool-candidate popover collapses, everything else (notice, row
+      // feedback, drafts) persists across tabs because all panels stay mounted.
+      const selectTab = (key) => {
+        setSuggestOpen(false)
+        setPageTab(key)
+      }
+      // Move DOM focus to the selected tab. Fake-DOM tests and hostile hosts
+      // have neither `document` nor focusable nodes; focus movement is cosmetic.
+      const focusTabId = (key) => {
+        try {
+          const el = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+            ? document.getElementById(`dsh-orc-cfg-tab-${key}`)
+            : null
+          if (el && typeof el.focus === 'function') el.focus()
+        } catch {
+          // Focus is a nicety; never break rendering over it.
+        }
+      }
+      // Roving tabindex keyboard model of the tablist: Left/Up and Right/Down
+      // cycle, Home jumps to the first and End to the last tab (§2.2).
+      const onTabKeyDown = (event) => {
+        const key = event && event.key
+        const idx = TAB_KEYS.indexOf(pageTab)
+        let next = null
+        if (key === 'ArrowRight' || key === 'ArrowDown') next = TAB_KEYS[(idx + 1) % TAB_KEYS.length]
+        else if (key === 'ArrowLeft' || key === 'ArrowUp') next = TAB_KEYS[(idx - 1 + TAB_KEYS.length) % TAB_KEYS.length]
+        else if (key === 'Home') next = TAB_KEYS[0]
+        else if (key === 'End') next = TAB_KEYS[TAB_KEYS.length - 1]
+        if (next === null) return
+        if (event && typeof event.preventDefault === 'function') event.preventDefault()
+        selectTab(next)
+        focusTabId(next)
+      }
+
       const onRoute = (role, field, value) => {
         change(current => {
           if (comboTab === 'orchestrator') {
@@ -2549,9 +2594,8 @@ window.__ModuleLoader__.load({
           fbSpan(key),
         ),
       )
-      const decisionBody = h('div', { 'data-role': 'decision' },
+      const decisionBody = h('div', {},
         h('p', { style: S.intro }, t('decisionIntro')),
-        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
         scopedPath !== null ? h('p', { style: S.hint }, t('decisionScopeOnly')) : null,
         h('section', { style: S.section, 'data-role': 'decision-master' },
           decisionCheck('decisionEnabled', 'decisionEnabledTitle', 'decisionEnabledHint'),
@@ -2622,43 +2666,6 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
-        h('section', { style: S.section, 'data-role': 'decision-stats' },
-          h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionStatsTitle'))),
-          h('p', { style: S.hint }, t('decisionStatsHint')),
-          (() => {
-            const sites = decisionStats && decisionStats.sites && typeof decisionStats.sites === 'object' ? decisionStats.sites : null
-            const rows = sites === null ? [] : ['classify', 'review', 'goal']
-            const hasData = rows.some(site => {
-              const row = sites && sites[site]
-              return row && (row.calls > 0 || row.compared > 0)
-            })
-            if (decisionStats && decisionStats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
-            if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
-            const cell = (key, value, numeric) => h('td', {
-              style: numeric ? Object.assign({}, S.td, S.tdNum) : S.td,
-              'data-field': key,
-            }, value)
-            const pct = row => row.compared > 0 ? `${Math.round(row.agreed / row.compared * 100)}%` : '—'
-            return h('table', { style: S.table, 'data-role': 'decision-stats-table' },
-              h('thead', {}, h('tr', {},
-                h('th', { style: S.th }, t('decisionStatsSite')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsCalls')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP50')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP95')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsAgreed')),
-              )),
-              h('tbody', {}, rows.map(site => {
-                const row = (sites && sites[site]) || {}
-                const calls = Number.isFinite(row.calls) ? row.calls : 0
-                const p50 = Number.isFinite(row.p50) ? Math.round(row.p50) : '—'
-                const p95 = Number.isFinite(row.p95) ? Math.round(row.p95) : '—'
-                return h('tr', { 'data-site': site },
-                  cell('site', site), cell('calls', calls, true), cell('p50', p50, true), cell('p95', p95, true), cell('agreed', pct(row), true),
-                )
-              })),
-            )
-          })(),
-        ),
         h('section', { style: S.section, 'data-role': 'decision-review' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionReviewTitle2'))),
           h('div', { style: S.grid },
@@ -2704,37 +2711,98 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        // Read-only telemetry closes the tab (03-ia-design-spec-v2 §2.4).
+        h('section', { style: S.section, 'data-role': 'decision-stats' },
+          h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionStatsTitle'))),
+          h('p', { style: S.hint }, t('decisionStatsHint')),
+          (() => {
+            const sites = decisionStats && decisionStats.sites && typeof decisionStats.sites === 'object' ? decisionStats.sites : null
+            const rows = sites === null ? [] : ['classify', 'review', 'goal']
+            const hasData = rows.some(site => {
+              const row = sites && sites[site]
+              return row && (row.calls > 0 || row.compared > 0)
+            })
+            if (decisionStats && decisionStats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
+            if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
+            const cell = (key, value, numeric) => h('td', {
+              style: numeric ? Object.assign({}, S.td, S.tdNum) : S.td,
+              'data-field': key,
+            }, value)
+            const pct = row => row.compared > 0 ? `${Math.round(row.agreed / row.compared * 100)}%` : '—'
+            return h('table', { style: S.table, 'data-role': 'decision-stats-table' },
+              h('thead', {}, h('tr', {},
+                h('th', { style: S.th }, t('decisionStatsSite')),
+                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsCalls')),
+                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP50')),
+                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP95')),
+                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsAgreed')),
+              )),
+              h('tbody', {}, rows.map(site => {
+                const row = (sites && sites[site]) || {}
+                const calls = Number.isFinite(row.calls) ? row.calls : 0
+                const p50 = Number.isFinite(row.p50) ? Math.round(row.p50) : '—'
+                const p95 = Number.isFinite(row.p95) ? Math.round(row.p95) : '—'
+                return h('tr', { 'data-site': site },
+                  cell('site', site), cell('calls', calls, true), cell('p50', p50, true), cell('p95', p95, true), cell('agreed', pct(row), true),
+                )
+              })),
+            )
+          })(),
+        ),
       )
-      const loopBody = h('div', { 'data-role': 'loop' },
+      // Persistent scope bar, above the tab bar on both paths
+      // (03-ia-design-spec-v2 §2.3 #4): the workspaceScoped switch plus the
+      // workspace navigation buttons. Purely local navigation, no config value.
+      const scopeBar = h('section', { style: S.section, 'data-scope-bar': '' },
+        h('div', { style: S.switchRow },
+          h('input', {
+            id: 'dsh-orchestrator-workspace-scoped',
+            type: 'checkbox',
+            className: 'dsh-orc-cfg__switch',
+            style: S.switch,
+            checked: scoped,
+            disabled,
+            'data-field': 'workspaceScoped',
+            onChange: event => { toggleScoped(event.target.checked) },
+          }),
+          h('div', {},
+            h('label', { htmlFor: 'dsh-orchestrator-workspace-scoped', style: S.label }, t('workspaceScopedTitle')),
+            h('p', { style: S.hint }, t(scoped ? 'workspaceScopedOn' : 'workspaceScopedOff')),
+            fbSpan('workspaceScoped'),
+          ),
+        ),
+        scoped
+          ? h('div', { style: S.scopeGroup },
+            h('span', { style: S.scopeLabel }, t('scopeTitle')),
+            scopeButton(GLOBAL_SCOPE, t('scopeGlobal')),
+            known.map(row => scopeButton(row.path, row.title)),
+          )
+          : null,
+        scoped && known.length === 0 ? h('p', { style: S.hint }, t('noWorkspaces')) : null,
+        scoped && scopedPath !== null ? h('p', { style: S.hint }, t('workspaceOnlyHint')) : null,
+      )
+      // ---- models tab (03-ia-design-spec-v2 §2.4): intro → 「启用」 (#10) →
+      // 「组合」 (#3) → model-catalog hints → Planner (#4–6) → Executor (#7–9).
+      const modelsBody = h('div', {},
         h('p', { style: S.intro }, t('intro')),
-        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
-        h('section', { style: S.section, 'data-scope-bar': '' },
+        h('section', { style: S.section, 'data-role': 'models-enabled' },
           h('div', { style: S.switchRow },
             h('input', {
-              id: 'dsh-orchestrator-workspace-scoped',
+              id: 'dsh-orchestrator-enabled',
               type: 'checkbox',
               className: 'dsh-orc-cfg__switch',
               style: S.switch,
-              checked: scoped,
+              checked: values.enabled,
               disabled,
-              'data-field': 'workspaceScoped',
-              onChange: event => { toggleScoped(event.target.checked) },
+              'data-field': 'enabled',
+              onChange: event => { change(current => ({ ...current, enabled: event.target.checked }), { field: 'enabled' }) },
             }),
             h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-workspace-scoped', style: S.label }, t('workspaceScopedTitle')),
-              h('p', { style: S.hint }, t(scoped ? 'workspaceScopedOn' : 'workspaceScopedOff')),
-              fbSpan('workspaceScoped'),
+              h('label', { htmlFor: 'dsh-orchestrator-enabled', style: S.label }, t('enabledTitle')),
+              h('p', { style: S.hint }, t(values.enabled ? 'enabledHintOn' : 'enabledHintOff')),
+              fbSpan('enabled'),
             ),
           ),
-          scoped
-            ? h('div', { style: S.scopeGroup },
-              h('span', { style: S.scopeLabel }, t('scopeTitle')),
-              scopeButton(GLOBAL_SCOPE, t('scopeGlobal')),
-              known.map(row => scopeButton(row.path, row.title)),
-            )
-            : null,
-          scoped && known.length === 0 ? h('p', { style: S.hint }, t('noWorkspaces')) : null,
-          scoped && scopedPath !== null ? h('p', { style: S.hint }, t('workspaceOnlyHint')) : null,
         ),
         scopedPath !== null
           ? h('section', { style: S.section, 'data-role': 'combos' },
@@ -2816,45 +2884,16 @@ window.__ModuleLoader__.load({
           error: fieldErrors[`${routeErrorPrefix}executor`] ?? null,
           feedback: fbSpan(`${routeErrorPrefix}executor`, 'executor'),
         }),
-        h('section', { style: S.section, 'data-role': 'loop' },
+      )
+      // ---- loop tab (03-ia-design-spec-v2 §2.4): 「循环阈值」 (#12–14) →
+      // 「并行执行」 (#15–18). The thresholds section renames its data-role from
+      // 'loop' to 'loop-thresholds' so it cannot collide with the loop tabpanel
+      // root (05 §2.2); no test references the section-level value. The
+      // enabled / quota switches moved to the models / tools tabs.
+      const loopBody = h('div', {},
+        h('section', { style: S.section, 'data-role': 'loop-thresholds' },
           h('div', { style: S.sectionHead },
             h('h4', { style: S.sectionTitle }, t('limitsTitle')),
-          ),
-          h('div', { style: S.switchRow },
-            h('input', {
-              id: 'dsh-orchestrator-enabled',
-              type: 'checkbox',
-              className: 'dsh-orc-cfg__switch',
-              style: S.switch,
-              checked: values.enabled,
-              disabled,
-              'data-field': 'enabled',
-              onChange: event => { change(current => ({ ...current, enabled: event.target.checked }), { field: 'enabled' }) },
-            }),
-            h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-enabled', style: S.label }, t('enabledTitle')),
-              h('p', { style: S.hint }, t(values.enabled ? 'enabledHintOn' : 'enabledHintOff')),
-              fbSpan('enabled'),
-            ),
-          ),
-          h('div', { style: S.switchRow },
-            h('input', {
-              id: 'dsh-orchestrator-quota',
-              type: 'checkbox',
-              className: 'dsh-orc-cfg__switch',
-              style: S.switch,
-              checked: values.quotaEnabled,
-              disabled: disabled || scopedPath !== null,
-              'data-field': 'quotaEnabled',
-              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked }), { field: 'quotaEnabled' }) },
-            }),
-            h('div', {},
-              h('label', { htmlFor: 'dsh-orchestrator-quota', style: S.label }, t('quotaTitle')),
-              h('p', { style: S.hint },
-                t(values.quotaEnabled ? 'quotaHintOn' : 'quotaHintOff'),
-                scopedPath !== null ? ` ${t('quotaScopeOnly')}` : ''),
-              fbSpan('quotaEnabled'),
-            ),
           ),
           h('div', { style: S.grid },
             h(Field, { label: t('stepCapLabel'), hint: t('stepCapHint'), field: 'executorStepCap', feedback: fbSpan('executorStepCap') },
@@ -2970,6 +3009,31 @@ window.__ModuleLoader__.load({
               },
               h('option', { value: 'continue' }, t('failurePolicyContinue')),
               h('option', { value: 'fail-fast' }, t('failurePolicyFailFast'))),
+            ),
+          ),
+        ),
+      )
+      // ---- tools tab (03-ia-design-spec-v2 §2.4): 「显示模型额度」 (#11) →
+      // 「决策风格」 (#19) → 「Planner 额外允许的工具」 (#20).
+      const toolsBody = h('div', {},
+        h('section', { style: S.section, 'data-role': 'quota' },
+          h('div', { style: S.switchRow },
+            h('input', {
+              id: 'dsh-orchestrator-quota',
+              type: 'checkbox',
+              className: 'dsh-orc-cfg__switch',
+              style: S.switch,
+              checked: values.quotaEnabled,
+              disabled: disabled || scopedPath !== null,
+              'data-field': 'quotaEnabled',
+              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked }), { field: 'quotaEnabled' }) },
+            }),
+            h('div', {},
+              h('label', { htmlFor: 'dsh-orchestrator-quota', style: S.label }, t('quotaTitle')),
+              h('p', { style: S.hint },
+                t(values.quotaEnabled ? 'quotaHintOn' : 'quotaHintOff'),
+                scopedPath !== null ? ` ${t('quotaScopeOnly')}` : ''),
+              fbSpan('quotaEnabled'),
             ),
           ),
         ),
@@ -3276,6 +3340,34 @@ window.__ModuleLoader__.load({
         ),
       )
       const upgradeChip = upgradeChipOf(upgrade.reply)
+      // A tab of the segmented tab bar (03-ia-design-spec-v2 §2.2): roving
+      // tabindex, aria-selected, ids literal-concatenated from the tab key —
+      // the two host paths never render on the same page, so ids cannot repeat.
+      const tabButton = (key, labelKey) => h('button', {
+        key,
+        type: 'button',
+        role: 'tab',
+        id: `dsh-orc-cfg-tab-${key}`,
+        'aria-controls': `dsh-orc-cfg-panel-${key}`,
+        'aria-selected': pageTab === key ? 'true' : 'false',
+        tabIndex: pageTab === key ? 0 : -1,
+        style: pageTab === key ? Object.assign({}, S.button, S.scopeActive) : S.button,
+        'data-tab': key,
+        onKeyDown: onTabKeyDown,
+        onClick: () => { selectTab(key) },
+      }, t(labelKey))
+      // A permanently mounted tabpanel: `hidden` flips with the active tab and
+      // PANEL_CSS `.dsh-orc-cfg__panel[hidden]{display:none!important}` does
+      // the hiding, because class display rules would beat the bare attribute
+      // (05 §2.2). The root deliberately carries no inline display.
+      const tabPanel = (key, body) => h('div', {
+        role: 'tabpanel',
+        id: `dsh-orc-cfg-panel-${key}`,
+        'aria-labelledby': `dsh-orc-cfg-tab-${key}`,
+        className: 'dsh-orc-cfg__panel',
+        'data-role': key,
+        hidden: pageTab !== key ? true : undefined,
+      }, body)
       // Panel path: the outer `data-orchestrator-panel` shell already carries
       // `dsh-orc-cfg dsh-orc-cfg--panel`, so this inner body stays neutral and
       // the row-path rules (no overflow, 960 cap) cannot reach it. Row path:
@@ -3285,10 +3377,14 @@ window.__ModuleLoader__.load({
         className: layout === 'panel' ? 'dsh-orc-cfg__body' : 'dsh-orc-cfg dsh-orc-cfg--row dsh-orc-cfg__body',
         'data-orchestrator-config': '',
       },
-        // Global-only settings (quota switch, the whole Decision tab) grey out
-        // under a workspace scope; the sticky localStorage scope makes that
-        // look like a breakage, so the page opens with a visible warning and a
-        // one-click way back. Visible on both tabs, before the tab bar.
+        // Persistent area of the page, top to bottom (03-ia-design-spec-v2
+        // §2.3): read-only hint (once, not per tab) → scope warning → scope
+        // bar → tab bar → the four tabpanels → footer. Global-only settings
+        // (quota switch, the whole Decision tab) grey out under a workspace
+        // scope; the sticky localStorage scope makes that look like a
+        // breakage, so the page opens with a visible warning and a one-click
+        // way back.
+        !writable ? h('p', { style: S.hint }, t('readOnly')) : null,
         scopedPath !== null
           ? h('p', { style: S.warn, 'data-role': 'scope-warning' },
             h('span', { style: S.warnText }, t('scopeWarning', { path: scopedPath })),
@@ -3301,20 +3397,13 @@ window.__ModuleLoader__.load({
             }, t('scopeBack')),
           )
           : null,
+        scopeBar,
         h('div', { className: 'dsh-orc-cfg__bar', style: S.tabRow, 'data-version-row': '', ref: barRef },
-          h('div', { style: S.scopeGroup, 'data-tab-bar': '' },
-            h('button', {
-              type: 'button',
-              style: pageTab === 'loop' ? Object.assign({}, S.button, S.scopeActive) : S.button,
-              'data-tab': 'loop',
-              onClick: () => { setPageTab('loop') },
-            }, t('tabLoop')),
-            h('button', {
-              type: 'button',
-              style: pageTab === 'decision' ? Object.assign({}, S.button, S.scopeActive) : S.button,
-              'data-tab': 'decision',
-              onClick: () => { setPageTab('decision') },
-            }, t('tabDecision')),
+          h('div', { style: S.scopeGroup, 'data-tab-bar': '', role: 'tablist', 'aria-label': t('tabsLabel') },
+            tabButton('models', 'tabModels'),
+            tabButton('loop', 'tabLoop'),
+            tabButton('decision', 'tabDecision'),
+            tabButton('tools', 'tabTools'),
           ),
           // Top-right version chip. Hidden while the check is pending/failed
           // (an old host has no upgrade route yet — silence, not an error);
@@ -3348,7 +3437,10 @@ window.__ModuleLoader__.load({
                   )
                   : null,
         ),
-        pageTab === 'decision' ? decisionBody : loopBody,
+        tabPanel('models', modelsBody),
+        tabPanel('loop', loopBody),
+        tabPanel('decision', decisionBody),
+        tabPanel('tools', toolsBody),
         h('div', { style: S.footer, 'data-footer': 'save' },
           h('p', { style: notice && notice.kind === 'error' ? S.error : S.status, role: 'status' },
             notice
