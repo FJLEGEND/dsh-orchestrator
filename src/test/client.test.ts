@@ -1502,6 +1502,19 @@ describe('named combination editing in the config page and model-menu select', (
       assert.equal(byProp(page, 'data-action').find(p => p['data-action'] === 'upgrade-run'), undefined, 'no upgrade button when current')
     })
 
+    it('the current chip renders the translated versionLatest copy', async () => {
+      const tZh: Translate = (key) => (key === 'versionLatest' ? '已是最新' : key)
+      const { ctx } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.2', updateAvailable: false } } })
+      mod.apply(ctx)
+      const { render, byType } = renderPage({}, tZh)
+      render()
+      await flush()
+      const chip = (byType(render(), 'span') as FakeElement[]).find(el => el.props['data-role'] === 'version-chip')
+      assert.ok(chip, 'the current chip renders')
+      const text = textsOf(chip).join(' ')
+      assert.match(text, /v0\.7\.2 · 已是最新/, 'the translator reaches upgradeChipOf, so the up-to-date copy is not a bare key')
+    })
+
     it('renders the update chip with an upgrade button when npmjs has a newer release', async () => {
       const { ctx, upgradeCalls } = fakeContext({ upgradeResult: { ok: true, value: { current: '0.7.2', latest: '0.7.3', updateAvailable: true } } })
       mod.apply(ctx)
@@ -4728,6 +4741,80 @@ describe('settings autosave', () => {
     assert.ok(described, 'the error node carries the described id')
     ;((byProp(after, 'data-field').find(p => p['data-field'] === 'comboNew'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'glm' } })
     assert.equal(byProp(render(), 'data-error').some(p => p['data-error'] === 'comboNew'), false, 'typing again clears the error')
+  })
+
+  it('an invalid number marks its control aria-invalid and clears the flag with the error', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(input!['aria-invalid'], undefined, 'a valid value carries no invalid flag')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const after = render()
+    assert.equal(calls.length, 0, 'the invalid value is still never written')
+    const flagged = byProp(after, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(flagged!['aria-invalid'], true, 'the control itself is flagged aria-invalid')
+    assert.equal(flagged!['aria-describedby'], 'dsh-orc-cfg-err-executorStepCap', 'aria-describedby points at the row error node')
+    const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-err-executorStepCap')
+    assert.ok(described, 'the described error node renders')
+    assert.equal(described!['data-error'], 'executorStepCap', 'the described node is the data-error node')
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'executorStepCap'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '12' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const cleared = render()
+    assert.equal(byProp(cleared, 'data-error').some(p => p['data-error'] === 'executorStepCap'), false, 'a valid value clears the error text')
+    const unflagged = byProp(cleared, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    assert.equal(unflagged!['aria-invalid'], undefined, 'the invalid flag clears with the error')
+    assert.equal(unflagged!['aria-describedby'], undefined, 'the describedby reference clears with the error')
+  })
+
+  it('an invalid extra-tools value marks the text control aria-invalid and clears the flag with the error', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(input!['aria-invalid'], undefined, 'a valid list carries no invalid flag')
+    ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'bad name!' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const after = render()
+    assert.equal(calls.length, 0, 'an invalid tool name is never written')
+    const flagged = byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(flagged!['aria-invalid'], true, 'the text control is flagged aria-invalid')
+    assert.equal(flagged!['aria-describedby'], 'dsh-orc-cfg-err-plannerExtraTools', 'aria-describedby points at the row error node')
+    const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-err-plannerExtraTools')
+    assert.ok(described && described['data-error'] === 'plannerExtraTools', 'the described node is the data-error node')
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'read_file' } })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const cleared = render()
+    assert.equal(byProp(cleared, 'data-error').some(p => p['data-error'] === 'plannerExtraTools'), false, 'a valid value clears the error text')
+    const unflagged = byProp(cleared, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(unflagged!['aria-invalid'], undefined, 'the invalid flag clears with the error')
+    assert.equal(unflagged!['aria-describedby'], undefined, 'the describedby reference clears with the error')
+  })
+
+  it('a route error marks every route control aria-invalid via the section error node', () => {
+    const { byProp } = mount({})
+    const base = {
+      role: 'planner', t, values: { planner: route('p', 'm') }, groups: [],
+      catalogStatus: 'ready', disabled: false, onRoute: () => {}, feedback: null,
+    }
+    const clean = __test.RoleSection?.({ ...base, error: null }) as unknown as FakeElement
+    const cleanControls = byProp(clean, 'data-field').filter(p => String(p['data-field']).startsWith('planner.'))
+    assert.ok(cleanControls.length >= 3, 'the three route controls render')
+    for (const control of cleanControls) {
+      assert.equal(control['aria-invalid'], undefined, 'no route error: no invalid flag')
+      assert.equal(control['aria-describedby'], undefined)
+    }
+    const invalid = __test.RoleSection?.({
+      ...base, error: 'errRoutes', errorId: 'dsh-orc-cfg-err-planner',
+    }) as unknown as FakeElement
+    const errorNode = byProp(invalid, 'data-error').find(p => p['data-error'] === 'planner')
+    assert.ok(errorNode, 'the route error renders with its data-error key')
+    assert.equal(errorNode!['id'], 'dsh-orc-cfg-err-planner', 'the error node carries the described id')
+    const invalidControls = byProp(invalid, 'data-field').filter(p => String(p['data-field']).startsWith('planner.'))
+    assert.ok(invalidControls.length >= 3, 'the three route controls render')
+    for (const control of invalidControls) {
+      assert.equal(control['aria-invalid'], true, 'a route error flags the control invalid')
+      assert.equal(control['aria-describedby'], 'dsh-orc-cfg-err-planner', 'aria-describedby targets the section error node')
+    }
   })
 
   it('a duplicate combo name flags the input inline and a valid add clears it', () => {

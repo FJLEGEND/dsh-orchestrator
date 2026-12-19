@@ -1936,7 +1936,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error, feedback = null }) {
+    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error, errorId, feedback = null }) {
+      // A route error marks every control of the route invalid (the failure is
+      // about the route as a whole); aria-describedby targets the section's
+      // `data-error` node. Cleared together with the error (defect 2).
+      const invalidProps = error !== null && errorId !== undefined
+        ? { 'aria-invalid': true, 'aria-describedby': errorId }
+        : {}
       const route = values[role]
       const modelInfo = modelOf(groups, route.provider, route.model)
       const group = Array.isArray(groups) ? groups.find(candidate => candidate.id === route.provider) : undefined
@@ -1959,7 +1965,7 @@ window.__ModuleLoader__.load({
           h('h4', { style: S.sectionTitle }, t(role === 'planner' ? 'plannerTitle' : 'executorTitle')),
         ),
         h('p', { style: S.sectionDesc }, t(role === 'planner' ? 'plannerDesc' : 'executorDesc')),
-        error ? h('p', { style: S.error, 'data-error': `${role}` }, error) : null,
+        error ? h('p', { style: S.error, 'data-error': `${role}`, id: errorId }, error) : null,
         feedback,
         h('div', { style: S.grid },
           h(Field, { label: t('provider'), field: `${role}.provider` },
@@ -1969,6 +1975,7 @@ window.__ModuleLoader__.load({
               disabled,
               'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('provider')}`,
               'data-field': `${role}.provider`,
+              ...invalidProps,
               onChange: event => { onRoute(role, 'provider', event.target.value) },
             },
             h('option', { value: '' }, t('pickProvider')),
@@ -1988,6 +1995,7 @@ window.__ModuleLoader__.load({
                 placeholder: t('manualModel'),
                 'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('model')}`,
                 'data-field': `${role}.model`,
+                ...invalidProps,
                 onChange: event => { onRoute(role, 'model', event.target.value) },
               })
               : h('select', {
@@ -1996,6 +2004,7 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('model')}`,
                 'data-field': `${role}.model`,
+                ...invalidProps,
                 onChange: event => { onRoute(role, 'model', event.target.value) },
               },
               h('option', { value: '' }, t('pickModel')),
@@ -2012,6 +2021,7 @@ window.__ModuleLoader__.load({
               disabled,
               'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('effort')}`,
               'data-field': `${role}.effort`,
+              ...invalidProps,
               onChange: event => { onRoute(role, 'effort', event.target.value) },
             },
             h('option', { value: '' }, t('effortDefault')),
@@ -2134,6 +2144,18 @@ window.__ModuleLoader__.load({
         },
         kind === 'saved' ? t('saveSaved') : kind === 'saving' ? t('saveSaving') : t('autosaveInvalid'))
       }
+      // DOM id of a field row's inline error node (`data-error='<key>'`). The
+      // control's aria-describedby points here so a screen reader announces the
+      // failure from the control itself, not only from the inline text
+      // (10-host-render-verification defect 2).
+      const errorNodeId = (key) => `dsh-orc-cfg-err-${key}`
+      // Every writable control with a merged error advertises it:
+      // aria-invalid on the control itself + aria-describedby to the row's
+      // error node. Both clear with the error; the invalid value still stays
+      // in the draft and is never written (the 零写入 contract is unchanged).
+      const invalidProps = (key) => (fieldErrors[key] !== undefined
+        ? { 'aria-invalid': true, 'aria-describedby': errorNodeId(key) }
+        : {})
       const [scope, setScope] = useState(() => readScopeChoice() || GLOBAL_SCOPE)
       const [comboTab, setComboTab] = useState('orchestrator')
       // Four top-level tabs (03-ia-design-spec-v2 §2); `models` is the default
@@ -2826,9 +2848,10 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionTimeoutLabel'),
                 'data-field': 'decisionTimeoutMs',
+                ...invalidProps('decisionTimeoutMs'),
                 onChange: event => { onCount('decisionTimeoutMs', event.target.value) },
               }),
-              fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs' }, fieldErrors.decisionTimeoutMs) : null,
+              fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs', id: errorNodeId('decisionTimeoutMs') }, fieldErrors.decisionTimeoutMs) : null,
             ),
             h(Field, { label: t('decisionRetentionLabel'), hint: t('decisionRetentionHint'), field: 'decisionLogRetentionDays', feedback: fbSpan('decisionLogRetentionDays') },
               h('input', {
@@ -2841,9 +2864,10 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionRetentionLabel'),
                 'data-field': 'decisionLogRetentionDays',
+                ...invalidProps('decisionLogRetentionDays'),
                 onChange: event => { onCount('decisionLogRetentionDays', event.target.value) },
               }),
-              fieldErrors.decisionLogRetentionDays ? h('span', { style: S.error, 'data-error': 'decisionLogRetentionDays' }, fieldErrors.decisionLogRetentionDays) : null,
+              fieldErrors.decisionLogRetentionDays ? h('span', { style: S.error, 'data-error': 'decisionLogRetentionDays', id: errorNodeId('decisionLogRetentionDays') }, fieldErrors.decisionLogRetentionDays) : null,
             ),
           ),
         ),
@@ -2873,6 +2897,7 @@ window.__ModuleLoader__.load({
                 disabled: decisionDisabled,
                 'aria-label': t('decisionThresholdLabel'),
                 'data-field': 'decisionReviewThreshold',
+                ...invalidProps('decisionReviewThreshold'),
                 onChange: event => {
                   const raw = event.target.value
                   const next = raw === '' ? '' : Number(raw)
@@ -2887,7 +2912,7 @@ window.__ModuleLoader__.load({
                 },
               }),
               fieldErrors.decisionReviewThreshold
-                ? h('span', { style: S.error, 'data-error': 'decisionReviewThreshold' }, fieldErrors.decisionReviewThreshold)
+                ? h('span', { style: S.error, 'data-error': 'decisionReviewThreshold', id: errorNodeId('decisionReviewThreshold') }, fieldErrors.decisionReviewThreshold)
                 : null,
             ),
           ),
@@ -3083,6 +3108,7 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}planner`] ?? null,
+          errorId: errorNodeId(`${routeErrorPrefix}planner`),
           feedback: fbSpan(`${routeErrorPrefix}planner`, 'planner'),
         }),
         h(RoleSection, {
@@ -3094,6 +3120,7 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}executor`] ?? null,
+          errorId: errorNodeId(`${routeErrorPrefix}executor`),
           feedback: fbSpan(`${routeErrorPrefix}executor`, 'executor'),
         }),
       )
@@ -3119,9 +3146,10 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('stepCapLabel'),
                 'data-field': 'executorStepCap',
+                ...invalidProps('executorStepCap'),
                 onChange: event => { onCount('executorStepCap', event.target.value) },
               }),
-              fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap' }, fieldErrors.executorStepCap) : null,
+              fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap', id: errorNodeId('executorStepCap') }, fieldErrors.executorStepCap) : null,
             ),
             h(Field, { label: t('failLabel'), hint: t('failHint'), field: 'toolFailThreshold', feedback: fbSpan('toolFailThreshold') },
               h('input', {
@@ -3134,9 +3162,10 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('failLabel'),
                 'data-field': 'toolFailThreshold',
+                ...invalidProps('toolFailThreshold'),
                 onChange: event => { onCount('toolFailThreshold', event.target.value) },
               }),
-              fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold' }, fieldErrors.toolFailThreshold) : null,
+              fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold', id: errorNodeId('toolFailThreshold') }, fieldErrors.toolFailThreshold) : null,
             ),
             h(Field, { label: t('roundsLabel'), hint: t('roundsHint'), field: 'maxReviewRounds', feedback: fbSpan('maxReviewRounds') },
               h('input', {
@@ -3149,9 +3178,10 @@ window.__ModuleLoader__.load({
                 disabled,
                 'aria-label': t('roundsLabel'),
                 'data-field': 'maxReviewRounds',
+                ...invalidProps('maxReviewRounds'),
                 onChange: event => { onCount('maxReviewRounds', event.target.value) },
               }),
-              fieldErrors.maxReviewRounds ? h('span', { style: S.error, 'data-error': 'maxReviewRounds' }, fieldErrors.maxReviewRounds) : null,
+              fieldErrors.maxReviewRounds ? h('span', { style: S.error, 'data-error': 'maxReviewRounds', id: errorNodeId('maxReviewRounds') }, fieldErrors.maxReviewRounds) : null,
             ),
           ),
         ),
@@ -3188,9 +3218,10 @@ window.__ModuleLoader__.load({
                 disabled: disabled || !values.parallelEnabled,
                 'aria-label': t('maxParallelLabel'),
                 'data-field': 'maxParallelTasks',
+                ...invalidProps('maxParallelTasks'),
                 onChange: event => { onCount('maxParallelTasks', event.target.value) },
               }),
-              fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks' }, fieldErrors.maxParallelTasks) : null,
+              fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks', id: errorNodeId('maxParallelTasks') }, fieldErrors.maxParallelTasks) : null,
             ),
             h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs', feedback: fbSpan('taskTimeoutMs') },
               h('input', {
@@ -3203,9 +3234,10 @@ window.__ModuleLoader__.load({
                 disabled: disabled || !values.parallelEnabled,
                 'aria-label': t('taskTimeoutLabel'),
                 'data-field': 'taskTimeoutMs',
+                ...invalidProps('taskTimeoutMs'),
                 onChange: event => { onCount('taskTimeoutMs', event.target.value) },
               }),
-              fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs' }, fieldErrors.taskTimeoutMs) : null,
+              fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs', id: errorNodeId('taskTimeoutMs') }, fieldErrors.taskTimeoutMs) : null,
             ),
             h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy', feedback: fbSpan('parallelFailurePolicy') },
               h('select', {
@@ -3482,6 +3514,7 @@ window.__ModuleLoader__.load({
                 'aria-activedescendant': activeRow !== null ? `orc-extra-tools-opt-${activeRow.name}` : undefined,
                 'aria-label': t('plannerExtraToolsLabel'),
                 'data-field': 'plannerExtraTools',
+                ...invalidProps('plannerExtraTools'),
                 onFocus: () => {
                   setSuggestOpen(true)
                   const memo = toolCatalogMemo
@@ -3533,7 +3566,7 @@ window.__ModuleLoader__.load({
               catalogNode,
               suggestNode,
               fieldError !== null
-                ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
+                ? h('span', { style: S.error, 'data-error': 'plannerExtraTools', id: errorNodeId('plannerExtraTools') }, fieldError)
                 : null,
               scopedPath !== null
                 ? h('div', { style: S.scopeGroup },
@@ -3563,7 +3596,7 @@ window.__ModuleLoader__.load({
           })(),
         ),
       )
-      const upgradeChip = upgradeChipOf(upgrade.reply)
+      const upgradeChip = upgradeChipOf(upgrade.reply, t)
       // A tab of the segmented tab bar (03-ia-design-spec-v2 §2.2): roving
       // tabindex, aria-selected, ids literal-concatenated from the tab key —
       // the two host paths never render on the same page, so ids cannot repeat.
