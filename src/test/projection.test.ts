@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { isExecutorFailure, nextReviewRound, orchestratorView, phaseDataOf, planTodosOf, roleDataOf, roleEvent, roleEventSchema, roleProjectionDefinition, sameSelection, summarizeToolCall } from '../projection.js'
+import { assistantReasoningOf, isExecutorFailure, nextReviewRound, orchestratorView, phaseDataOf, planTodosOf, roleDataOf, roleEvent, roleEventSchema, roleProjectionDefinition, sameSelection, summarizeToolCall } from '../projection.js'
 import { PHASE_REPLIES_CAP, PHASE_RECORD, REPLY_MAX_CHARS, ROLE_RECORD, SUMMARY_MAX_CHARS, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from '../types.js'
 import { formatSummary } from '../index.js'
 import { NOTICES } from '../prompts.js'
@@ -544,7 +544,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 13)
+  assert.equal(roleProjectionDefinition.stateVersion, 14)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)
@@ -985,4 +985,36 @@ test('phaseLog captures closed phases across ROLE_RECORD and PHASE_RECORD, dedup
   assert.equal(capped.phaseLog.length, 20)
   assert.equal(capped.phaseLog[0]?.openSeq, 6)
   assert.equal(capped.phaseLog[19]?.openSeq, 25)
+})
+
+test('reasoning-only rounds fold into activeCard.thoughts and phaseLog.thoughts without polluting replies', () => {
+  let state = roleProjectionDefinition.init({} as never, 0 as never)
+  state = fold([
+    roleEv({ role: 'planner', reason: 'activate', plan: null, notes: null, reviewRound: 0, prev: null, selection: PLANNER }),
+  ], state)
+  const v0 = orchestratorView(state)
+
+  // Reasoning-only step (no text block)
+  const rOnly = ev('assistant/message', { message: { content: [{ type: 'reasoning', text: 'A'.repeat(700) }] } })
+  assert.equal(assistantReasoningOf(rOnly as never), 'A'.repeat(700))
+  state = fold([rOnly], state)
+  assert.equal(state.activeCard?.replies.length, 0)
+  assert.equal(state.activeCard?.thoughts?.length, 1)
+  assert.equal(state.activeCard?.thoughts?.[0]?.text.length, 600, 'thought summary capped at THOUGHT_MAX_CHARS')
+  assert.ok(state.activeCard?.thoughts?.[0]?.text.endsWith('…'))
+  const v1 = orchestratorView(state)
+  assert.notEqual(v1, v0, 'thoughts change must invalidate view cache')
+
+  // Step WITH text goes into replies only, not thoughts
+  state = fold([
+    ev('assistant/message', { message: { content: [{ type: 'reasoning', text: 'ignored here' }, { type: 'text', text: 'Actual reply' }] } }),
+  ], state)
+  assert.equal(state.activeCard?.replies.length, 1)
+  assert.equal(state.activeCard?.thoughts?.length, 1, 'steps with text do not duplicate into thoughts')
+
+  // Closing the phase preserves thoughts on phaseLog
+  state = roleProjectionDefinition.apply(state, roleEv(roleEvent(state, 'executor', 'handoff', { plan: '# P', selection: EXECUTOR })))
+  assert.equal(state.phaseLog.length, 1)
+  assert.equal(state.phaseLog[0]?.thoughts?.length, 1)
+  assert.deepEqual(state.phaseLog[0]?.replies.map(r => r.text), ['Actual reply'])
 })

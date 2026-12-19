@@ -2536,6 +2536,10 @@ describe('the dock displays whole-session state and phase cards live in the tran
     // header into textContent; both labels must be stripped (or the header
     // element, when present, is read instead).
     assert.equal(__test.reasoningTextOf({ textContent: 'RunningThinkthe actual reasoning' }), 'the actual reasoning')
+    // Chinese host labels (运行中 / 思考 / 思考中) are stripped cleanly too.
+    assert.equal(__test.reasoningTextOf({ textContent: '思考 1. Evidence dir' }), '1. Evidence dir')
+    assert.equal(__test.reasoningTextOf({ textContent: '运行中 思考中：先读源码' }), '先读源码')
+    assert.equal(__test.reasoningTextOf({ textContent: '思考: 检查测试' }), '检查测试')
     // Real DOM: the disclosure header holds Think<text>, the Running badge is
     // a sibling — reading the header avoids the badge entirely.
     assert.equal(__test.reasoningTextOf({
@@ -5455,14 +5459,28 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     resetFakeState()
     const repliesEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'replies', onTab: () => {}, onClose: () => {} }))
     assert.equal(propsOf(repliesEl, 'dsh-orc-phaseGroup').length, 3, 'merges 2 phaseLog entries + 1 live activeCard')
-    assert.ok(textsOf(repliesEl).some(txt => txt.includes('Exec done')))
-    assert.ok(textsOf(repliesEl).some(txt => txt.includes('Reviewing')))
+    assert.ok(textsOf(repliesEl).some(txt => txt.includes('Reviewing')), 'newest live phase is expanded by default')
+    // Oldest phase is collapsed by default; expand all (slot 1 = 'all') reveals its reply body
+    assert.equal(textsOf(repliesEl).some(txt => txt.includes('Exec done')), true, 'collapsed preview still shows one-line text')
+    assert.equal(propsOf(repliesEl, 'dsh-orc-replyBtn').length, 2, 'one clean clickable button per item, no double replyAuto')
+
+    // Newest phase renders first in the drawer (openSeq 3 -> 2 -> 1)
+    assert.deepEqual(
+      propsOf(repliesEl, 'dsh-orc-phaseGroup').map(p => p['data-role']),
+      ['planner', 'executor', 'planner'],
+    )
 
     // Filter to executor only (slot 0 = roleFilter)
     resetFakeState()
     currentFakeState[0] = 'executor'
     const execOnlyEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'replies', onTab: () => {}, onClose: () => {} }))
     assert.equal(propsOf(execOnlyEl, 'dsh-orc-phaseGroup').length, 1)
+
+    // Stylesheet safety: drawer groups and items must never shrink/crush inside flex scroll container
+    assert.match(__test.DOCK_CSS, /\.dsh-orc-phaseGroup\{[^}]*flex:none/)
+    assert.match(__test.DOCK_CSS, /\.dsh-orc-drawer \.dsh-orc-reply\{[^}]*flex:none/)
+    assert.match(__test.DOCK_CSS, /\.dsh-orc-drawer\{[^}]*z-index:1001/)
+    assert.match(__test.DOCK_CSS, /--dsh-frame-chrome-top,0px/)
 
     // Plan tab
     resetFakeState()
@@ -5475,5 +5493,47 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     const actEl = renderWithState(() => __test.OrchestratorInspector({ raw, t: tWithParams, tab: 'activity', onTab: () => {}, onClose: () => {} }))
     assert.equal(propsOf(actEl, 'dsh-orc-tlRow').length, 2)
     __test.inspectorStore.reset()
+  })
+
+  it('OrchestratorPhaseCard renders collapsible per-round thoughts without leaking into cardCopyText', () => {
+    for (const locale of ['zh', 'en']) {
+      assert.ok(__test.dictionaries[locale]?.thoughtRoundsLabel)
+      assert.ok(__test.dictionaries[locale]?.thoughtLabel)
+    }
+    const cardData = {
+      seq: 50, time: 1_000, role: 'planner', prev: null, reason: 'user',
+      reviewRound: 0, plan: '# P', model: 'minimax-m4', closed: false, closedReason: '', closedCard: null, phase: null, phaseSteps: null,
+    }
+    const proj = {
+      running: true,
+      role: 'planner',
+      activeCard: {
+        openSeq: 50, role: 'planner', startedAt: 1_000, latestTool: null, asks: [], todos: [],
+        replies: [{ seq: 53, text: 'Reply only' }],
+        thoughts: [
+          { seq: 51, text: 'Round 1 thought' },
+          { seq: 52, text: 'Round 2 thought' },
+        ],
+      },
+      phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 2, byTool: {} },
+    }
+    // Collapsed by default (slot 7 = false)
+    resetFakeState()
+    const collapsed = renderWithState(() => __test.OrchestratorPhaseCard({ t, node: { data: cardData }, useProjection: () => proj }))
+    assert.ok(classNamesOf(collapsed).includes('dsh-orc-thoughtList'))
+    assert.equal(classNamesOf(collapsed).includes('dsh-orc-thoughtItems'), false)
+
+    // Expanded when slot 7 = true
+    resetFakeState()
+    currentFakeState[7] = true
+    const expanded = renderWithState(() => __test.OrchestratorPhaseCard({ t, node: { data: cardData }, useProjection: () => proj }))
+    assert.equal(propsOf(expanded, 'dsh-orc-thoughtItem').length, 2)
+    assert.ok(textsOf(expanded).includes('Round 1 thought'))
+    assert.ok(textsOf(expanded).includes('Round 2 thought'))
+
+    // cardCopyText never includes thoughts
+    assert.equal(__test.cardCopyText({ replies: proj.activeCard.replies, thoughts: proj.activeCard.thoughts }), 'Reply only')
+    // inspectorReplyCountOf counts both replies and thoughts
+    assert.equal(__test.inspectorReplyCountOf(proj), 3)
   })
 })

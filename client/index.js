@@ -24,6 +24,11 @@ window.__ModuleLoader__.load({
     const { useEffect, useMemo, useRef, useState } = React
     let MarkdownText = null
     let Switch = null
+    let createPortal = null
+    try {
+      const reactDom = require('react-dom')
+      if (reactDom && typeof reactDom.createPortal === 'function') createPortal = reactDom.createPortal
+    } catch (_missingReactDom) { /* unit tests run without react-dom */ }
     try {
       const uiPrimitives = require('@deepseek-ai/dsh-client-ui-primitives')
       if (uiPrimitives && typeof uiPrimitives.MarkdownText === 'function' || (uiPrimitives && typeof uiPrimitives.MarkdownText === 'object' && uiPrimitives.MarkdownText !== null)) {
@@ -212,6 +217,8 @@ window.__ModuleLoader__.load({
         actThink: '思考块',
         actTool: '命令',
         thinkLabel: '思考',
+        thoughtLabel: '思考',
+        thoughtRoundsLabel: '每轮思考 ({count})',
         thinkExpand: '展开思考（最多 12 行）',
         thinkCollapse: '收起思考',
         activityTitle: '本次输入以来',
@@ -532,6 +539,8 @@ window.__ModuleLoader__.load({
         actThink: 'Thinking',
         actTool: 'Tools',
         thinkLabel: 'Think',
+        thoughtLabel: 'Thought',
+        thoughtRoundsLabel: 'Round thoughts ({count})',
         thinkExpand: 'Expand thinking (12 lines max)',
         thinkCollapse: 'Collapse thinking',
         activityTitle: 'Since your last message',
@@ -3527,6 +3536,14 @@ window.__ModuleLoader__.load({
             text: r.text,
           }))
         : []
+      const thoughts = Array.isArray(raw.thoughts)
+        ? raw.thoughts
+          .filter(r => r !== null && typeof r === 'object' && typeof r.text === 'string' && r.text !== '')
+          .map((r, idx) => ({
+            seq: Number.isInteger(r.seq) ? r.seq : idx,
+            text: r.text,
+          }))
+        : []
       const TASK_STATUSES = new Set(['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'])
       const tasks = Array.isArray(raw.tasks)
         ? raw.tasks
@@ -3554,6 +3571,7 @@ window.__ModuleLoader__.load({
         asks,
         todos,
         replies,
+        thoughts,
         tasks,
       }
     }
@@ -4154,6 +4172,8 @@ window.__ModuleLoader__.load({
       const [cardEl, setCardEl] = useState(null)
       // Hook slot 6 (after cardEl) so existing test fixtures seeding slots 0..5 stay aligned.
       const [streamReplyText, setStreamReplyText] = useState('')
+      // Hook slot 7: collapsible per-round thought summaries for reasoning-only rounds.
+      const [showThoughts, setShowThoughts] = useState(false)
       useEffect(() => {
         if (!wantThink) {
           setThinkText('')
@@ -4213,6 +4233,7 @@ window.__ModuleLoader__.load({
       const latestTool = card ? card.latestTool : null
       const asks = card ? card.asks : []
       const replies = card ? card.replies : []
+      const thoughts = card ? card.thoughts : []
       // Markdown copied from this card is assembled from the card's own prose
       // (answer body / internal report / review replies), never from the
       // metrics row or head metadata.
@@ -4261,7 +4282,7 @@ window.__ModuleLoader__.load({
       // A live card's mirrored think or streaming response row counts as body:
       // while the model is still streaming there may be no tool, ask, todo or
       // settled reply yet, and without this the card would render no body.
-      const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || phase !== null
+      const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || thoughts.length > 0 || phase !== null
         || (wantThink && thinkText !== '')
         || showStreamReply
       // Hide idle pre-prompt activation cards until a turn actually starts or produces work.
@@ -4482,12 +4503,35 @@ window.__ModuleLoader__.load({
             streamReplyText,
             h('span', { className: 'dsh-orc-streamCaret', 'aria-hidden': 'true' })))
         : null
+      const thoughtListNode = thoughts.length > 0
+        ? h('div', { className: 'dsh-orc-thoughtList', 'data-open': showThoughts ? '1' : '0' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-orc-replyBtn',
+            'data-action': 'toggle-thoughts',
+            'aria-expanded': showThoughts ? 'true' : 'false',
+            onClick: () => setShowThoughts(prev => !prev),
+          },
+          h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+            h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+              h('path', { d: 'm9 18 6-6-6-6' }))),
+          h('span', { className: 'dsh-orc-replyTag' }, t('thoughtRoundsLabel', { count: String(thoughts.length) })),
+          h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(thoughts[thoughts.length - 1].text) || thoughts[thoughts.length - 1].text.trim()),
+          h('span', { className: 'dsh-orc-replyHint' }, t(showThoughts ? 'replyCollapse' : 'replyExpand'))),
+          showThoughts
+            ? h('div', { className: 'dsh-orc-thoughtItems' },
+              ...thoughts.map((item, idx) => h('div', { key: `th-${item.seq}`, className: 'dsh-orc-thoughtItem' },
+                h('span', { className: 'dsh-orc-replyTag' }, `${t('thoughtLabel')} #${idx + 1}`),
+                h('div', { className: 'dsh-orc-thoughtItemText' }, item.text))))
+            : null)
+        : null
+      const totalInspectItems = replies.length + thoughts.length
       const isPlanOnlyHandoff = role === 'planner' && closed && data.closedReason === 'handoff' && replies.length === 0
       const inspectTab = isPlanOnlyHandoff ? 'plan' : 'replies'
       const inspectLabel = isPlanOnlyHandoff
         ? t('cardInspectPlan')
-        : replies.length > 0
-          ? t('cardInspectReplies', { count: String(replies.length) })
+        : totalInspectItems > 0
+          ? t('cardInspectReplies', { count: String(totalInspectItems) })
           : t('cardInspect')
 
       return h('div', {
@@ -4534,6 +4578,7 @@ window.__ModuleLoader__.load({
                     ? t('askCancelled')
                     : t('askPending')))))
           }),
+          thoughtListNode,
           repliesNode,
           streamReplyNode,
           renderCardMetrics(phase, data.phaseSteps, role === 'executor', t, 'dsh-orc-cardMetrics'),
@@ -4801,25 +4846,32 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-inspectBtn{flex:none;display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 8px;font-size:11px;line-height:16px;font-weight:600;border:1px solid var(--orc-accent-line);background:var(--orc-accent-soft);color:var(--orc-accent);cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dsh-orc-inspectBtn:hover{filter:brightness(1.06)}
 .dsh-orc-inspectBtn:focus-visible{outline:2px solid var(--dsw-alias-state-focus-border);outline-offset:1px}
-.dsh-orc-drawerBackdrop{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.32)}
-.dsh-orc-drawer{position:fixed;top:0;right:0;bottom:0;z-index:901;width:min(540px,94vw);display:flex;flex-direction:column;background:var(--orc-surface);color:var(--dsw-alias-label-primary);border-left:1px solid var(--orc-border);box-shadow:-12px 0 36px rgba(0,0,0,.22);font-size:13px;line-height:20px}
-.dsh-orc-drawerHead{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub)}
+.dsh-orc-drawerBackdrop{position:fixed;inset:var(--dsh-frame-chrome-top,0px) 0 0 0;z-index:1000;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.32));pointer-events:auto}
+.dsh-orc-drawer{position:fixed;top:var(--dsh-frame-chrome-top,0px);right:0;bottom:0;z-index:1001;width:min(560px,calc(100vw - 24px));max-width:100vw;box-sizing:border-box;display:flex;flex-direction:column;background:var(--orc-surface);color:var(--dsw-alias-label-primary);border-left:1px solid var(--orc-border);box-shadow:-12px 0 36px rgba(0,0,0,.22);font-size:13px;line-height:20px;pointer-events:auto;overflow:hidden}
+.dsh-orc-drawerHead{flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub)}
 .dsh-orc-drawerTitle{margin:0;font-size:14.5px;font-weight:700;flex:1 1 auto;min-width:0}
-.dsh-orc-drawerClose{padding:3px 10px;border-radius:7px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
+.dsh-orc-drawerClose{flex:none;padding:3px 10px;border-radius:7px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
 .dsh-orc-drawerClose:hover{color:var(--dsw-alias-label-primary);border-color:var(--orc-accent-line)}
-.dsh-orc-drawerTabs{display:flex;gap:5px;padding:8px 14px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);flex-wrap:wrap}
+.dsh-orc-drawerTabs{flex:none;display:flex;gap:5px;padding:8px 14px;border-bottom:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);flex-wrap:wrap}
 .dsh-orc-drawerTab{padding:4px 10px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
 .dsh-orc-drawerTab[aria-selected="true"]{background:var(--orc-surface);border-color:var(--orc-border);color:var(--orc-accent);font-weight:600}
 .dsh-orc-drawerBody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
-.dsh-orc-drawerFilters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.dsh-orc-drawerPill{padding:2px 9px;border-radius:999px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer}
+.dsh-orc-drawerFilters{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dsh-orc-drawerPill{flex:none;padding:2px 9px;border-radius:999px;border:1px solid var(--orc-border);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer}
 .dsh-orc-drawerPill[data-active="1"]{background:var(--orc-accent-soft);border-color:var(--orc-accent-line);color:var(--orc-accent);font-weight:600}
-.dsh-orc-phaseGroup{border:1px solid var(--orc-border-soft);border-radius:10px;overflow:hidden;background:var(--orc-surface-sub)}
-.dsh-orc-phaseGroupHead{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:12px;font-weight:600;border-bottom:1px solid var(--orc-border-soft);flex-wrap:wrap}
+.dsh-orc-drawerList{flex:none;display:flex;flex-direction:column;gap:10px;min-width:0}
+.dsh-orc-phaseGroup{flex:none;border:1px solid var(--orc-border-soft);border-radius:10px;overflow:hidden;background:var(--orc-surface-sub)}
+.dsh-orc-phaseGroupHead{flex:none;display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:12px;font-weight:600;border-bottom:1px solid var(--orc-border-soft);flex-wrap:wrap}
 .dsh-orc-phaseGroupMeta{margin-left:auto;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.dsh-orc-phaseGroupBody{padding:8px 10px;display:flex;flex-direction:column;gap:7px;background:var(--orc-surface)}
-.dsh-orc-phaseEmpty{font-size:12px;color:var(--dsw-alias-label-tertiary);padding:4px 2px}
-.dsh-orc-tlRow{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);font-size:12px;flex-wrap:wrap}
+.dsh-orc-phaseGroupBody{flex:none;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--orc-surface)}
+.dsh-orc-drawer .dsh-orc-reply{flex:none}
+.dsh-orc-drawer .dsh-orc-replyBody{padding:8px 10px}
+.dsh-orc-thoughtList{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface-sub);overflow:hidden;min-width:0}
+.dsh-orc-thoughtItems{padding:6px 10px 8px;border-top:1px solid var(--orc-border-soft);display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
+.dsh-orc-thoughtItem{border-left:2px solid var(--orc-accent-line);padding:2px 0 2px 8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.dsh-orc-thoughtItemText{font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word}
+.dsh-orc-phaseEmpty{flex:none;font-size:12px;color:var(--dsw-alias-label-tertiary);padding:4px 2px}
+.dsh-orc-tlRow{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;border:1px solid var(--orc-border-soft);background:var(--orc-surface-sub);font-size:12px;flex-wrap:wrap}
 .dsh-orc-tlTime{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary);flex:none}
 @media (prefers-reduced-motion:reduce){.dsh-orc-replyChev,.dsh-orc-pulse,.dsh-orc-spinner,.dsh-orc-runDot,.dsh-orc-bar::after,.dsh-orc-modelTip,.dsh-orc-actSpark,.dsh-orc-actNum.dsh-orc-actBump,.dsh-orc-streamCaret{transition:none;animation:none}}
 `
@@ -4873,7 +4925,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
     ])
 
     /** Labels the host prefixes to a reasoning row (`Running` badge + `Think` header); stripped from the mirror. */
-    const THINK_LABEL_RE = /^\s*(?:Running\s*)?Think\s*/i
+    const THINK_LABEL_RE = /^\s*(?:(?:Running|运行中)\s*)?(?:Think(?:ing)?|思考中?)\s*[:：]?\s*/i
 
     /**
      * Text of one reasoning row, without the host's `Running` badge and
@@ -5263,6 +5315,12 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
               text: r.text,
             }))
             : []
+          const thoughts = Array.isArray(item.thoughts)
+            ? item.thoughts.filter(r => r && typeof r.text === 'string' && r.text !== '').map((r, i) => ({
+              seq: Number.isInteger(r.seq) ? r.seq : i,
+              text: r.text,
+            }))
+            : []
           const entry = {
             openSeq,
             role: item.role,
@@ -5275,6 +5333,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
             phase: item.phase && typeof item.phase === 'object' ? normalizeActivity(item.phase) : null,
             phaseSteps: Number.isInteger(item.phaseSteps) ? item.phaseSteps : null,
             replies,
+            thoughts,
             summary: typeof item.summary === 'string' && item.summary.trim() !== '' ? item.summary.trim() : '',
             live: false,
           }
@@ -5296,6 +5355,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
           phase: src.phase && typeof src.phase === 'object' ? normalizeActivity(src.phase) : null,
           phaseSteps: Number.isInteger(src.executorSteps) ? src.executorSteps : null,
           replies: liveCard.replies,
+          thoughts: liveCard.thoughts,
           summary: '',
           live: true,
         })
@@ -5303,11 +5363,11 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       return out
     }
 
-    /** Total reply count across completed phases and the live phase card. */
+    /** Total reply + reasoning-round count across completed phases and the live phase card. */
     function inspectorReplyCountOf(raw) {
       let total = 0
       for (const entry of phaseLogOf(raw)) {
-        total += entry.replies.length
+        total += entry.replies.length + entry.thoughts.length
       }
       return total
     }
@@ -5320,7 +5380,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
       const onTab = typeof props.onTab === 'function' ? props.onTab : () => {}
       const onClose = typeof props.onClose === 'function' ? props.onClose : () => {}
       const [roleFilter, setRoleFilter] = useState('all')
-      const [expandAll, setExpandAll] = useState(true)
+      const [expandMode, setExpandMode] = useState('latest') // 'latest' | 'all' | 'none'
+      const [openOverrides, setOpenOverrides] = useState({})
       useEffect(() => {
         if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
         const onKey = (ev) => { if (ev && ev.key === 'Escape') onClose() }
@@ -5328,13 +5389,22 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
         return () => { document.removeEventListener('keydown', onKey) }
       }, [onClose])
 
-      const entries = phaseLogOf(raw)
-      const totalReplies = entries.reduce((sum, entry) => sum + entry.replies.length, 0)
+      const allEntries = phaseLogOf(raw).filter(entry => (
+        entry.live
+        || entry.replies.length > 0
+        || entry.thoughts.length > 0
+        || entry.summary !== ''
+        || (entry.phase !== null && (entry.phase.toolCalls > 0 || entry.phase.reasoningBlocks > 0))
+      ))
+      const totalItems = allEntries.reduce((sum, entry) => sum + entry.replies.length + entry.thoughts.length, 0)
       const todos = sessionTodosOf(raw)
       const planText = typeof raw.plan === 'string' ? raw.plan.trim() : ''
       const notesText = typeof raw.notes === 'string' ? raw.notes.trim() : ''
       const sessionAct = sessionActivityOf(raw)
-      const filtered = entries.filter(entry => roleFilter === 'all' || entry.role === roleFilter)
+      const filtered = allEntries
+        .filter(entry => roleFilter === 'all' || entry.role === roleFilter)
+        .slice()
+        .reverse()
 
       let bodyNode = null
       if (tab === 'plan') {
@@ -5380,7 +5450,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
                   blocks: String(sessionAct.reasoningBlocks),
                 })))),
           history.length > 0
-            ? h('div', { className: 'dsh-orc-drawerBody', style: { padding: 0, gap: '6px' } },
+            ? h('div', { className: 'dsh-orc-drawerList' },
               ...history.map((item, idx) => {
                 const roleName = item.role === 'executor' ? t('badgeExecutor') : item.role === 'planner' ? t('badgePlanner') : t('reasonOff')
                 const reasonKey = REASON_KEYS[item.reason]
@@ -5391,6 +5461,17 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
               }))
             : h('div', { className: 'dsh-orc-phaseEmpty' }, t('emptyTimeline')))
       } else {
+        const isAllExpanded = expandMode === 'all'
+        const isItemOpen = (itemKey, isNewestPhase) => {
+          if (Object.prototype.hasOwnProperty.call(openOverrides, itemKey)) return openOverrides[itemKey] === true
+          if (expandMode === 'all') return true
+          if (expandMode === 'none') return false
+          return isNewestPhase
+        }
+        const toggleItem = (itemKey, isNewestPhase) => {
+          const next = !isItemOpen(itemKey, isNewestPhase)
+          setOpenOverrides(prev => ({ ...prev, [itemKey]: next }))
+        }
         bodyNode = h('div', { className: 'dsh-orc-drawerBody' },
           h('div', { className: 'dsh-orc-drawerFilters' },
             ...[['all', 'inspectorFilterAll'], ['planner', 'inspectorFilterPlanner'], ['executor', 'inspectorFilterExecutor']].map(([val, key]) =>
@@ -5407,41 +5488,71 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
               className: 'dsh-orc-drawerPill',
               'data-action': 'toggle-expand-all',
               style: { marginLeft: 'auto' },
-              onClick: () => setExpandAll(prev => !prev),
-            }, t(expandAll ? 'inspectorCollapseAll' : 'inspectorExpandAll'))),
+              onClick: () => {
+                setOpenOverrides({})
+                setExpandMode(isAllExpanded ? 'none' : 'all')
+              },
+            }, t(isAllExpanded ? 'inspectorCollapseAll' : 'inspectorExpandAll'))),
           filtered.length === 0
             ? h('div', { className: 'dsh-orc-phaseEmpty' }, t('inspectorEmptyReplies'))
-            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } },
-              ...filtered.map(entry => {
+            : h('div', { className: 'dsh-orc-drawerList' },
+              ...filtered.map((entry, phaseIndex) => {
+                const isNewestPhase = phaseIndex === 0
                 const roleBadge = entry.role === 'executor' ? t('badgeExecutor') : t('badgePlanner')
                 const roundTag = entry.reviewRound > 0 || entry.role === 'executor' ? ` · ${t('reviewRound', { round: String(entry.reviewRound) })}` : ''
                 const timeText = clockOf(entry.closedAt > 0 ? entry.closedAt : entry.startedAt)
                 const phaseLabel = entry.live ? t('inspectorLiveTag') : (REASON_KEYS[entry.closedReason] ? t(REASON_KEYS[entry.closedReason]) : '')
                 const showSummary = entry.summary !== ''
                   && !(entry.replies.length > 0 && sameReplyPreview(entry.summary, entry.replies[entry.replies.length - 1].text))
+                let replySeq = 0
+                let thoughtSeq = 0
+                const mergedItems = [
+                  ...entry.replies.map(r => ({ kind: 'reply', seq: r.seq, text: r.text })),
+                  ...entry.thoughts.map(th => ({ kind: 'thought', seq: th.seq, text: th.text })),
+                ].sort((a, b) => a.seq - b.seq).map((item) => {
+                  if (item.kind === 'reply') {
+                    replySeq += 1
+                    const tag = entry.role === 'executor' ? `${t('internalReportLabel')} #${replySeq}` : `${t('replyLabel')} #${replySeq}`
+                    return { ...item, tag, key: `r-${entry.openSeq}-${item.seq}` }
+                  }
+                  thoughtSeq += 1
+                  return { ...item, tag: `${t('thoughtLabel')} #${thoughtSeq}`, key: `t-${entry.openSeq}-${item.seq}` }
+                })
+                if (showSummary) {
+                  mergedItems.push({ kind: 'summary', seq: Number.MAX_SAFE_INTEGER, text: entry.summary, tag: t('inspectorFinalSummary'), key: `s-${entry.openSeq}` })
+                }
                 return h('div', { key: `pg-${entry.openSeq}`, className: 'dsh-orc-phaseGroup', 'data-role': entry.role },
                   h('div', { className: 'dsh-orc-phaseGroupHead' },
                     h('span', { className: 'dsh-orc-badge', 'data-role': entry.role }, roleBadge),
                     h('span', null, `${phaseLabel}${roundTag}`),
                     h('span', { className: 'dsh-orc-phaseGroupMeta' }, timeText)),
                   h('div', { className: 'dsh-orc-phaseGroupBody' },
-                    entry.replies.length === 0 && !showSummary
+                    mergedItems.length === 0
                       ? h('div', { className: 'dsh-orc-phaseEmpty' }, t('inspectorPhaseNoReplies'))
                       : null,
-                    ...entry.replies.map((reply, idx) => h('div', { key: `pr-${entry.openSeq}-${reply.seq}`, className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
-                      h('div', { className: 'dsh-orc-replyAuto' },
-                        h('span', { className: 'dsh-orc-replyTag' },
-                          entry.role === 'executor' ? `${t('internalReportLabel')} #${idx + 1}` : `${t('replyLabel')} #${idx + 1}`)),
-                      expandAll
-                        ? h('div', { className: 'dsh-orc-replyBody' }, h(CardMarkdown, { text: reply.text, variant: 'compact', t }))
-                        : h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(reply.text) || reply.text.trim())))),
-                    showSummary
-                      ? h('div', { className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
-                        h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyTag' }, t('inspectorFinalSummary'))),
-                        expandAll
-                          ? h('div', { className: 'dsh-orc-replyBody' }, h(CardMarkdown, { text: entry.summary, variant: 'compact', t }))
-                          : h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(entry.summary) || entry.summary)))
-                      : null,
+                    ...mergedItems.map((item) => {
+                      const open = isItemOpen(item.key, isNewestPhase)
+                      const preview = stripMarkdownLine(item.text) || item.text.trim()
+                      return h('div', { key: item.key, className: 'dsh-orc-reply', 'data-kind': item.kind, 'data-open': open ? '1' : '0' },
+                        h('button', {
+                          type: 'button',
+                          className: 'dsh-orc-replyBtn',
+                          'aria-expanded': open ? 'true' : 'false',
+                          onClick: () => toggleItem(item.key, isNewestPhase),
+                        },
+                        h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+                          h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                            h('path', { d: 'm9 18 6-6-6-6' }))),
+                        h('span', { className: 'dsh-orc-replyTag' }, item.tag),
+                        open ? null : h('span', { className: 'dsh-orc-replyPreview' }, preview),
+                        h('span', { className: 'dsh-orc-replyHint' }, t(open ? 'replyCollapse' : 'replyExpand'))),
+                        open
+                          ? h('div', { className: 'dsh-orc-replyBody' },
+                            item.kind === 'thought'
+                              ? h('div', { className: 'dsh-orc-thoughtItemText' }, item.text)
+                              : h(CardMarkdown, { text: item.text, variant: 'compact', t }))
+                          : null)
+                    }),
                     entry.phase !== null ? renderCardMetrics(entry.phase, entry.phaseSteps, entry.role === 'executor', t, 'dsh-orc-cardMetrics') : null))
               })))
       }
@@ -5458,7 +5569,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
           h('h3', { className: 'dsh-orc-drawerTitle' }, t('inspectorTitle')),
           h('button', { type: 'button', className: 'dsh-orc-drawerClose', 'data-action': 'close', onClick: onClose }, t('inspectorClose'))),
         h('div', { className: 'dsh-orc-drawerTabs', role: 'tablist' },
-          ...[['plan', t('inspectorTabPlan')], ['replies', `${t('inspectorTabReplies')} (${totalReplies})`], ['activity', t('inspectorTabActivity')]].map(([id, label]) =>
+          ...[['plan', t('inspectorTabPlan')], ['replies', `${t('inspectorTabReplies')} (${totalItems})`], ['activity', t('inspectorTabActivity')]].map(([id, label]) =>
             h('button', {
               key: id,
               type: 'button',
@@ -5627,14 +5738,19 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
             onClick: () => { if (inspector.open) inspectorStore.close(); else inspectorStore.open('replies') },
           }, inspectBtnLabel))),
         inspector.open
-          ? h(OrchestratorInspector, {
-            raw,
-            t,
-            catalog,
-            tab: inspector.tab,
-            onTab: (next) => inspectorStore.setTab(next),
-            onClose: () => inspectorStore.close(),
-          })
+          ? (() => {
+            const drawerEl = h(OrchestratorInspector, {
+              raw,
+              t,
+              catalog,
+              tab: inspector.tab,
+              onTab: (next) => inspectorStore.setTab(next),
+              onClose: () => inspectorStore.close(),
+            })
+            return createPortal !== null && typeof document !== 'undefined' && document.body
+              ? createPortal(drawerEl, document.body)
+              : drawerEl
+          })()
           : null)
     }
 

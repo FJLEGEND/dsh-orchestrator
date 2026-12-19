@@ -141,6 +141,8 @@ export interface PhaseCardSnapshot {
   asks: PhaseAskBatch[]
   todos: PhaseTodoItem[]
   replies: PhaseReply[]
+  /** Per-round reasoning summaries captured when an assistant step emits reasoning with no text block. */
+  thoughts?: PhaseReply[]
   tasks?: PhaseTaskItem[]
 }
 
@@ -310,6 +312,7 @@ export interface PhaseLogEntry {
   phase?: RoleActivity
   phaseSteps?: number
   replies: PhaseReply[]
+  thoughts?: PhaseReply[]
   summary?: string
 }
 
@@ -378,6 +381,9 @@ export const TOOL_CONTENT_MAX_CHARS = 240
 
 /** Maximum reply text chars retained per phase reply entry. */
 export const REPLY_MAX_CHARS = 4000
+
+/** Maximum reasoning text chars retained per reasoning-only round summary. */
+export const THOUGHT_MAX_CHARS = 600
 
 /** Maximum replies retained per phase card. */
 export const PHASE_REPLIES_CAP = 12

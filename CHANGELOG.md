@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.1 (2026-12-19)
+
+### Fixed
+
+- **Inspector drawer portal & flex layout**: rendered `OrchestratorInspector` into `document.body` via `react-dom` `createPortal` (clearing the composer seat's stacking/resize context), raised overlay `z-index` to `1000/1001` respecting `--dsh-frame-chrome-top`, and added `flex: none` to all drawer headers, tabs, filter bars, phase groups, and reply rows so items never crush or clip vertically inside the scrollable body.
+- **Inspector Replies tab usability**: sorted newest phase first, filtered empty placeholder phases, merged `replies` and reasoning-only `thoughts` chronologically, replaced duplicate `.dsh-orc-replyAuto` collapsed rows with a single clickable disclosure row, and defaulted to expanding only the newest phase on open.
+- **Chinese `思考` prefix duplication**: updated `THINK_LABEL_RE` to strip Chinese `运行中` / `思考` / `思考中` prefixes alongside English `Running` / `Think` / `Thinking`.
+
+### Added
+
+- **Per-round `thoughts` for reasoning-only steps (`stateVersion` 13 → 14)**: captured trimmed reasoning summaries (capped at `THOUGHT_MAX_CHARS = 600` and `PHASE_REPLIES_CAP = 12`) onto `activeCard.thoughts` / `phaseLog.thoughts` when an assistant step emits reasoning with no text block (e.g. `minimax-m4` tool-calling rounds), keeping `replies` and `cardCopyText` untouched. Exposed as a collapsible `每轮思考 (N)` disclosure on phase cards and merged into the Inspector Replies tab.
+
 ## 1.9.0 (2026-12-19)
 
 ### Added
