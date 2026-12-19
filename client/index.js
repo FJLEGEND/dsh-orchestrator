@@ -2428,7 +2428,9 @@ window.__ModuleLoader__.load({
         : (values.combos[comboTab] || { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') })
       const usable = snapshot !== undefined && snapshot.status === 'ready'
       const writable = usable && snapshot.writable === true
-      const saving = pendingRef.current !== null
+      // Only a write in flight counts as saving; the refused/thrown payload
+      // object keeps the notice bar's Retry clickable until a Retry succeeds.
+      const saving = pendingRef.current === true
       const disabled = !writable
 
       // Targeted rollback for a failed combo deletion (09-delete-failure-decision

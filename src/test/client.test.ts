@@ -1773,6 +1773,7 @@ describe('named combination editing in the config page and model-menu select', (
         assert.ok(noticeEl, 'the notice bar renders for a thrown write')
         assert.ok(textsOf(noticeEl).some(text => text.includes('boom')), 'the failure copy names the error')
         assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
+        assert.equal(byProp(failed, 'data-action').find(p => p['data-action'] === 'retry')?.['disabled'], false, 'a thrown write leaves the Retry clickable too')
       })
 
       it('delete combo: after a failed deletion the next unrelated edit never carries the unset', async () => {
@@ -4856,9 +4857,14 @@ describe('settings autosave', () => {
     const afterRefusal = render()
     const retry = byProp(afterRefusal, 'data-action').find(p => p['data-action'] === 'retry')
     assert.ok(retry, 'a refused write must offer Retry')
+    assert.equal(retry!['disabled'], false, 'the refusal leaves the Retry clickable (only a write in flight disables it)')
     assert.equal(calls.length, 1, 'nothing re-sent until Retry is clicked')
     answer = true
     ;(retry!['onClick'] as () => void)()
+    // Synchronously after the click the retry write is in flight: the notice
+    // stays up and the Retry disables until the write settles.
+    const inFlight = render()
+    assert.equal(byProp(inFlight, 'data-action').find(p => p['data-action'] === 'retry')?.['disabled'], true, 'the Retry disables while the retry write is in flight')
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(calls.length, 2, 'Retry re-sends the write')
     assert.deepEqual(calls[1].ops, calls[0].ops, 'Retry carries the same change')
