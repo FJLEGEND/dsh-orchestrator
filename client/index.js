@@ -5417,13 +5417,15 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
                 const roundTag = entry.reviewRound > 0 || entry.role === 'executor' ? ` · ${t('reviewRound', { round: String(entry.reviewRound) })}` : ''
                 const timeText = clockOf(entry.closedAt > 0 ? entry.closedAt : entry.startedAt)
                 const phaseLabel = entry.live ? t('inspectorLiveTag') : (REASON_KEYS[entry.closedReason] ? t(REASON_KEYS[entry.closedReason]) : '')
+                const showSummary = entry.summary !== ''
+                  && !(entry.replies.length > 0 && sameReplyPreview(entry.summary, entry.replies[entry.replies.length - 1].text))
                 return h('div', { key: `pg-${entry.openSeq}`, className: 'dsh-orc-phaseGroup', 'data-role': entry.role },
                   h('div', { className: 'dsh-orc-phaseGroupHead' },
                     h('span', { className: 'dsh-orc-badge', 'data-role': entry.role }, roleBadge),
                     h('span', null, `${phaseLabel}${roundTag}`),
                     h('span', { className: 'dsh-orc-phaseGroupMeta' }, timeText)),
                   h('div', { className: 'dsh-orc-phaseGroupBody' },
-                    entry.replies.length === 0 && entry.summary === ''
+                    entry.replies.length === 0 && !showSummary
                       ? h('div', { className: 'dsh-orc-phaseEmpty' }, t('inspectorPhaseNoReplies'))
                       : null,
                     ...entry.replies.map((reply, idx) => h('div', { key: `pr-${entry.openSeq}-${reply.seq}`, className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
@@ -5433,7 +5435,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
                       expandAll
                         ? h('div', { className: 'dsh-orc-replyBody' }, h(CardMarkdown, { text: reply.text, variant: 'compact', t }))
                         : h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyPreview' }, stripMarkdownLine(reply.text) || reply.text.trim())))),
-                    entry.summary !== ''
+                    showSummary
                       ? h('div', { className: 'dsh-orc-reply', 'data-open': expandAll ? '1' : '0' },
                         h('div', { className: 'dsh-orc-replyAuto' }, h('span', { className: 'dsh-orc-replyTag' }, t('inspectorFinalSummary'))),
                         expandAll
