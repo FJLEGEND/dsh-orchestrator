@@ -362,6 +362,7 @@ window.__ModuleLoader__.load({
         decisionStatsHint: '统计来自本机 decisions.jsonl；calls = 调用次数，p50/p95 = 单次耗时分位数，一致率只算已比对事件。',
         decisionStatsEmpty: '暂无数据',
         decisionStatsDisabled: '决策层未开启',
+        decisionStatsFailed: '决策统计读取失败。',
         decisionStatsSite: '调用点',
         decisionStatsCalls: '次数',
         decisionStatsP50: 'p50',
@@ -687,6 +688,7 @@ window.__ModuleLoader__.load({
         decisionStatsHint: 'Read from the local decisions.jsonl. calls = invocations, p50/p95 = per-call latency percentiles, agreement counts compared events only.',
         decisionStatsEmpty: 'No data yet',
         decisionStatsDisabled: 'Decision layer is off',
+        decisionStatsFailed: 'Failed to read decision statistics.',
         decisionStatsSite: 'Site',
         decisionStatsCalls: 'Calls',
         decisionStatsP50: 'p50',
@@ -2107,7 +2109,10 @@ window.__ModuleLoader__.load({
       // stay mounted and inactive ones only flip `hidden`, so the tools-page
       // fields remain in the default render tree (05 §2.2).
       const [pageTab, setPageTab] = useState('models')
-      const [decisionStats, setDecisionStats] = useState(null)
+      // Decision telemetry: 'loading' until the first Decision-tab read
+      // settles, then 'ready' or 'failed'. Failures must not masquerade as
+      // “no data” (03-ia-design-spec-v2 §8.2); no old table is kept.
+      const [decisionStats, setDecisionStats] = useState({ status: 'loading', value: null })
       // Version chip: one `check` per mount (plus explicit retries via
       // `checkEpoch`), one `run` per click. `check` is only a version string
       // — the chip stays hidden while it is pending or failed, so an old host
@@ -2128,8 +2133,9 @@ window.__ModuleLoader__.load({
       // Set while an explicit reset-to-global is pending for plannerExtraTools,
       // so the override badge clears before the Host snapshot catches up.
       const [extraToolsReset, setExtraToolsReset] = useState(false)
-      // Tool catalog for the plannerExtraTools input: fetched once on entering
-      // the Loop tab, reused while fresh, refetched after a refocus when stale.
+      // Tool catalog for the plannerExtraTools input: fetched once on mount,
+      // reused while fresh (60s TTL), refetched on tab switch / refocus when
+      // stale (03-ia-design-spec-v2 §8.3).
       const [toolCatalog, setToolCatalog] = useState({ status: 'idle', reply: null })
       const [suggestOpen, setSuggestOpen] = useState(false)
       const [suggestIndex, setSuggestIndex] = useState(0)
@@ -2185,29 +2191,48 @@ window.__ModuleLoader__.load({
       useEffect(() => (workspaceStore === null
         ? undefined
         : workspaceStore.subscribe(() => { setWorkspaceRows(workspaceStore.snapshot()) })), [])
-      // Tool catalog: one read when the Loop tab opens (or on mount when it is
-      // the active tab); a live reply inside TTL is reused across mounts.
+      // Tool catalog (03-ia-design-spec-v2 §8.3, 05 §2.3): two effects so a
+      // response in flight is never dropped by a tab change.
+      // - Mount effect: one fetch on mount regardless of the active tab; the
+      //   live and in-flight flags only reset when FormBody unmounts.
+      // - Tab effect: refetches on every tab switch only after the 60s TTL —
+      //   loadToolCatalog reuses the fresh memo (no request) otherwise, and
+      //   never touches the live flag.
       useEffect(() => {
         catalogLiveRef.current = true
-        if (pageTab === 'loop') loadToolCatalog()
-        return () => { catalogLiveRef.current = false }
-      }, [pageTab])
-      // Read-only stats: one RPC when the Decision tab opens. A missing
-      // connection or a failed call leaves the table empty — never block the
-      // settings form on telemetry.
+        loadToolCatalog()
+        return () => {
+          catalogLiveRef.current = false
+          catalogInFlightRef.current = false
+        }
+      }, [])
+      useEffect(() => { loadToolCatalog() }, [pageTab])
+      // Read-only stats: one RPC when the Decision tab opens — no polling
+      // while the tab stays open (05 §2.5). `ok:false`, a malformed envelope,
+      // an exception, or a missing connection service all surface as a
+      // distinct failed state; the previous table is never kept.
       useEffect(() => {
         if (pageTab !== 'decision') return
         let live = true
         const host = pluginCtx
-        if (host === null) return
-        const connection = typeof host.get === 'function' ? host.get('connection') : host.connection
-        if (!connection || typeof connection.rpc?.call !== 'function') return
+        const connection = host === null ? null : typeof host.get === 'function' ? host.get('connection') : host.connection
+        if (!connection || typeof connection.rpc?.call !== 'function') {
+          if (live) setDecisionStats({ status: 'failed', value: null })
+          return
+        }
+        if (live) setDecisionStats({ status: 'loading', value: null })
         connection.rpc.call('/api', DECISION_STATS_RPC_METHOD, {})
           .then(result => {
+            if (!live) return
+            if (result && typeof result === 'object' && result.ok === false) {
+              setDecisionStats({ status: 'failed', value: null })
+              return
+            }
             const value = result && typeof result === 'object' && result.ok === true ? result.value : result && result.ok === undefined ? result : null
-            if (live) setDecisionStats(value && typeof value === 'object' ? value : null)
+            if (value && typeof value === 'object') setDecisionStats({ status: 'ready', value })
+            else setDecisionStats({ status: 'failed', value: null })
           })
-          .catch(() => { if (live) setDecisionStats(null) })
+          .catch(() => { if (live) setDecisionStats({ status: 'failed', value: null }) })
         return () => { live = false }
       }, [pageTab])
 
@@ -2716,13 +2741,16 @@ window.__ModuleLoader__.load({
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionStatsTitle'))),
           h('p', { style: S.hint }, t('decisionStatsHint')),
           (() => {
-            const sites = decisionStats && decisionStats.sites && typeof decisionStats.sites === 'object' ? decisionStats.sites : null
+            if (decisionStats.status === 'loading') return null
+            if (decisionStats.status === 'failed') return h('p', { style: S.hint, 'data-role': 'decision-stats-failed' }, t('decisionStatsFailed'))
+            const stats = decisionStats.value
+            const sites = stats && stats.sites && typeof stats.sites === 'object' ? stats.sites : null
             const rows = sites === null ? [] : ['classify', 'review', 'goal']
             const hasData = rows.some(site => {
               const row = sites && sites[site]
               return row && (row.calls > 0 || row.compared > 0)
             })
-            if (decisionStats && decisionStats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
+            if (stats && stats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
             if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
             const cell = (key, value, numeric) => h('td', {
               style: numeric ? Object.assign({}, S.td, S.tdNum) : S.td,

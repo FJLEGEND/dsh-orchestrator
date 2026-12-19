@@ -298,7 +298,7 @@ function loadClient(opts: { MarkdownText?: unknown } = {}): { mod: Mod, id: stri
 }
 
 /** A context whose every effect runs immediately and whose registrations are recorded. */
-function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, toolCatalogResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
+function fakeContext(services: { configForms?: { get: (entryId: string) => unknown }, uiConversation?: boolean, catalogGroups?: unknown[], catalogGroupsRef?: { current: unknown[] }, catalogDefault?: unknown, catalogSource?: 'models' | 'session' | 'none', quotaResult?: unknown, toolCatalogResult?: unknown, decisionStatsResult?: unknown, upgradeResult?: { ok: boolean, value?: unknown }, upgradeRunResult?: { ok: boolean, value?: unknown } } = {}) {
   const registrations: { options: Record<string, unknown>, Component: unknown }[] = []
   const injects: string[] = []
   const locales: string[] = []
@@ -319,7 +319,9 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
           assert.equal(channel, '/api', 'rpc channel must be /api')
           if (path === 'dsh-orchestrator/decision-stats') {
             statsCalls.push({ method: path })
-            return { ok: true, value: { sites: {}, window: { events: 0 } } }
+            const result = typeof services.decisionStatsResult === 'function' ? (services.decisionStatsResult as () => unknown)() : services.decisionStatsResult
+            if (result instanceof Error) throw result
+            return result ?? { ok: true, value: { sites: {}, window: { events: 0 } } }
           }
           if (path === 'dsh-orchestrator/tool-catalog') {
             catalogCalls.push({ method: path, payload })
@@ -401,7 +403,7 @@ function fakeContext(services: { configForms?: { get: (entryId: string) => unkno
       return typeof disposer === 'function' ? disposer : () => {}
     },
   }
-  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, catalogCalls, upgradeCalls }
+  return { ctx, registrations, injects, locales, events, registeredDefinitions, selectModelCalls, quotaCalls, catalogCalls, statsCalls, upgradeCalls }
 }
 
 const route = (provider: string, model: string, effort = ''): Route => ({ provider, model, effort })
@@ -4854,12 +4856,8 @@ describe('settings autosave', () => {
     const fake = fakeContext({ toolCatalogResult: catalogResult })
     mod.apply(fake.ctx)
     const mounted = mount(value)
-    // The default tab is `models` since the four-tab split, and the catalog is
-    // still fetched when the Loop tab opens (fetch-on-mount is step 5). Every
-    // catalog fixture enters the Loop tab once, exactly like its users did
-    // before the split — the per-test assertions below keep their strength.
-    const loopTab = mounted.byProp(mounted.render(), 'data-tab').find(p => p['data-tab'] === 'loop')
-    ;(loopTab!['onClick'] as () => void)()
+    // The catalog is fetched once on mount since step 5 (03 §8.3): no tab
+    // click is needed here. The per-test assertions below keep their strength.
     const settle = () => new Promise(resolve => setImmediate(resolve))
     const focus = async () => {
       let page = mounted.render()
@@ -5043,7 +5041,7 @@ describe('settings autosave', () => {
     let page = live.render()
     await live.settle()
     page = live.render()
-    assert.equal(live.catalogCalls.length, 1, 'one catalog read when the Loop tab opens')
+    assert.equal(live.catalogCalls.length, 1, 'one catalog read on mount')
     assert.deepEqual(live.catalogCalls[0]?.payload, {})
     let input = live.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(input!['onFocus'] as () => void)()
@@ -5174,6 +5172,179 @@ describe('settings autosave', () => {
       }
     } finally {
       Date.now = realNow
+    }
+  })
+
+  it('FormBody fetches the tool catalog once on mount, without any tab click (03 §8.3)', async () => {
+    const mounted = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    mounted.render()
+    await mounted.settle()
+    const page = mounted.render()
+    assert.equal(mounted.catalogCalls.length, 1, 'the mount fetch fires with no tab click')
+    assert.deepEqual(mounted.catalogCalls[0]?.payload, {})
+    const input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    await mounted.settle()
+    assert.equal(mounted.catalogCalls.length, 1, 'a fresh mount reply is reused on focus without a second request')
+  })
+
+  it('FormBody keeps the catalog across tab switches inside the TTL and refetches on a switch after it expires', async () => {
+    const realNow = Date.now
+    let now = 1_700_000_000_000
+    Date.now = () => now
+    try {
+      const mounted = mountToolCatalog({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+      let page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      assert.equal(mounted.catalogCalls.length, 1)
+      for (const tab of ['tools', 'decision', 'loop']) {
+        const tabBtn = mounted.byProp(page, 'data-tab').find(p => p['data-tab'] === tab)
+        ;(tabBtn!['onClick'] as () => void)()
+        page = mounted.render()
+        await mounted.settle()
+        page = mounted.render()
+        assert.equal(mounted.catalogCalls.length, 1, `switching to ${tab} inside the TTL reuses the memo without a request`)
+      }
+      now += (__test.TOOL_CATALOG_TTL_MS as number) + 1
+      // The loop above left the page on `loop`; switching to another tab now
+      // crosses the expired TTL and must refetch.
+      const modelsTab = mounted.byProp(page, 'data-tab').find(p => p['data-tab'] === 'models')
+      ;(modelsTab!['onClick'] as () => void)()
+      page = mounted.render()
+      await mounted.settle()
+      page = mounted.render()
+      assert.equal(mounted.catalogCalls.length, 2, 'a tab switch after the TTL expires refetches')
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  it('FormBody does not drop a catalog reply that is still in flight when the user switches tabs (05 §2.3 risk)', async () => {
+    let release: (result: unknown) => void = () => {}
+    const mounted = mountToolCatalog(() => new Promise(resolve => { release = resolve }))
+    mounted.render()
+    const done = mounted.settle()
+    const toolsTab = mounted.byProp(mounted.render(), 'data-tab').find(p => p['data-tab'] === 'tools')
+    ;(toolsTab!['onClick'] as () => void)()
+    mounted.render()
+    release({ ok: true, value: { source: 'live', tools: catalogTools, sessions: 1 } })
+    await done
+    await mounted.settle()
+    const page = mounted.render()
+    assert.equal(mounted.catalogCalls.length, 1, 'the in-flight reply is kept across the tab switch')
+    const input = mounted.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    ;(input!['onFocus'] as () => void)()
+    await mounted.settle()
+    assert.equal(mounted.catalogCalls.length, 1, 'the resolved memo is fresh on refocus — no extra request')
+    const focused = await mounted.focus()
+    const node = elementsWithProp(focused, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-catalog')
+    assert.equal(node?.props['data-catalog-state'], 'live', 'the catalog is live, not failed, after the tab switch')
+  })
+
+  it('FormBody decision telemetry: loading before the tab opens, one fetch per entry, no polling (03 §8.2, 05 §2.5)', async () => {
+    const fake = fakeContext({ decisionStatsResult: { ok: true, value: { enabled: true, sites: {
+      classify: { calls: 3, compared: 2, agreed: 1 }, review: { calls: 0, compared: 0 }, goal: { calls: 1, compared: 1, agreed: 1 },
+    }, window: { events: 4 } } } })
+    mod.apply(fake.ctx)
+    const mounted = mount({ combos: {} })
+    const { render, byProp } = mounted
+    let page = render()
+    const statsSection = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'decision-stats')
+    assert.ok(statsSection, 'the stats section is mounted with the decision tabpanel')
+    assert.equal(elementsWithProp(page, 'data-role').some(el => String(el.props['data-role']).startsWith('decision-stats-')), false, 'loading renders neither the empty line nor the table before the tab opens')
+    assert.equal(fake.statsCalls.length, 0, 'no RPC before the decision tab opens')
+    const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTab!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 1, 'exactly one RPC when the tab opens')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'), true, 'the table renders when data exists')
+    // Staying on the tab must not poll; leaving and re-entering refetches once.
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 1, 'no polling while the tab stays open')
+    const modelsTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'models')
+    ;(modelsTab!['onClick'] as () => void)()
+    page = render()
+    const decisionTabAgain = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTabAgain!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(fake.statsCalls.length, 2, 're-entering the tab refetches once')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-failed'), false, 'a successful refetch clears any failed state')
+  })
+
+  it('FormBody decision telemetry renders the failed node for ok:false, malformed envelopes, throws, and a missing connection', async () => {
+    const mountStats = async (decisionStatsResult: unknown, dropConnection = false) => {
+      const fake = fakeContext({ decisionStatsResult })
+      if (dropConnection) delete (fake.ctx as { connection?: unknown }).connection
+      mod.apply(fake.ctx)
+      const mounted = mount({ combos: {} })
+      const { render, byProp } = mounted
+      let page = render()
+      const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+      ;(decisionTab!['onClick'] as () => void)()
+      page = render()
+      await new Promise(resolve => setImmediate(resolve))
+      page = render()
+      const failed = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'decision-stats-failed')
+      return {
+        failed,
+        failedText: failed ? textsOf(failed).join('') : '',
+        hasTable: byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'),
+        hasEmpty: byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-empty'),
+        calls: fake.statsCalls.length,
+      }
+    }
+    const okFalse = await mountStats({ ok: false, error: { code: 'IO_ERROR' } })
+    assert.ok(okFalse.failed, 'ok:false renders the failed node')
+    assert.match(okFalse.failedText, /decisionStatsFailed/)
+    assert.equal(okFalse.hasTable, false, 'no table on failure')
+    assert.equal(okFalse.hasEmpty, false, 'a failure is not disguised as “no data”')
+
+    const malformed = await mountStats({ ok: true })
+    assert.ok(malformed.failed, 'an ok:true envelope without a value object is failed, not empty')
+
+    const thrown = await mountStats(new Error('decision-stats route missing'))
+    assert.ok(thrown.failed, 'a rejected call renders the failed node')
+    assert.equal(thrown.calls, 1)
+
+    const noConnection = await mountStats({ ok: true, value: { sites: {} } }, true)
+    assert.ok(noConnection.failed, 'a missing connection service renders the failed node')
+    assert.equal(noConnection.calls, 0)
+
+    const text = await mountStats({ ok: true, value: { enabled: true, sites: {
+      classify: { calls: 2, compared: 1, agreed: 1 }, review: { calls: 0, compared: 0 }, goal: { calls: 0, compared: 0 },
+    }, window: { events: 2 } } })
+    assert.equal(text.failed, undefined, 'a good reply has no failed node')
+  })
+
+  it('FormBody decision telemetry keeps the disabled all-zero behaviour when the decision layer is off (03 §8.2)', async () => {
+    const fake = fakeContext({ decisionStatsResult: { ok: true, value: { enabled: false, sites: {
+      classify: { calls: 0, compared: 0 }, review: { calls: 0, compared: 0 }, goal: { calls: 0, compared: 0 },
+    }, window: { events: 0 } } } })
+    mod.apply(fake.ctx)
+    const mounted = mount({ combos: {} })
+    const { render, byProp } = mounted
+    let page = render()
+    const decisionTab = byProp(page, 'data-tab').find(p => p['data-tab'] === 'decision')
+    ;(decisionTab!['onClick'] as () => void)()
+    page = render()
+    await new Promise(resolve => setImmediate(resolve))
+    page = render()
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-disabled'), true, 'the disabled line renders')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-table'), false, 'no table while disabled')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-failed'), false, 'enabled:false is ready, not failed')
+    assert.equal(byProp(page, 'data-role').some(p => p['data-role'] === 'decision-stats-empty'), false, 'disabled wins over the empty line')
+  })
+
+  it('FormBody ships the decisionStatsFailed copy in both locales (03 §10)', () => {
+    for (const [locale, expected] of [['zh', '决策统计读取失败。'], ['en', 'Failed to read decision statistics.']] as const) {
+      const dict = __test.dictionaries[locale] as Record<string, string>
+      assert.equal(dict.decisionStatsFailed, expected)
     }
   })
 })
