@@ -1706,13 +1706,15 @@ window.__ModuleLoader__.load({
       sectionHead: { display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' },
       sectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600 },
       sectionDesc: { margin: 0, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', fontSize: '12px' },
-      grid: { display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' },
-      label: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
-      hint: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', margin: 0 },
+      grid: { display: 'grid', gap: '14px 16px', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', alignItems: 'start' },
+      label: { fontSize: '13px', fontWeight: 500, color: 'var(--orc-cfg-ink, var(--dsw-alias-label-primary))' },
+      hint: { fontSize: '12px', lineHeight: 1.5, color: 'var(--orc-cfg-ink-3, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)))', margin: 0 },
       control: {
         width: '100%',
+        height: '36px',
+        lineHeight: '20px',
         boxSizing: 'border-box',
-        padding: '6px 8px',
+        padding: '6px 10px',
         borderRadius: '6px',
         border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
         background: 'var(--orc-cfg-surface, var(--dsw-alias-bg-base))',
@@ -2365,6 +2367,7 @@ window.__ModuleLoader__.load({
         const observer = new ResizeObserver(() => { measure() })
         try {
           observer.observe(bodyEl)
+          observer.observe(bar)
         } catch {
           return undefined
         }
@@ -5539,20 +5542,21 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
 /* ---- the two host paths (main slot vs plugins row) ---- */
 .dsh-orc-cfg--panel{display:flex;flex-direction:column;flex:1 1 0%;min-height:0;
   overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
-  padding:20px 24px 40px;
-  scroll-padding-top:calc(var(--dsh-frame-top-clearance,0px) + var(--orc-cfg-bar-h) + 8px)}
+  padding:calc(20px + min(var(--dsh-frame-top-clearance,0px), var(--dsh-frame-leading-clearance,0px))) 24px 40px;
+  scroll-padding-top:calc(var(--orc-cfg-bar-h) + 8px)}
 .dsh-orc-cfg--panel > *{flex-shrink:0}
 .dsh-orc-cfg--panel .dsh-orc-cfg__body{max-width:1040px;margin-inline:auto;width:100%}
-.dsh-orc-cfg--panel[data-narrow="1"]{padding:14px 16px 32px}
+.dsh-orc-cfg--panel[data-narrow="1"]{padding:calc(14px + min(var(--dsh-frame-top-clearance,0px), var(--dsh-frame-leading-clearance,0px))) 16px 32px}
 .dsh-orc-cfg--row{max-width:960px;margin-inline:auto}
 /* Both paths query this box; the row root carries it directly. */
 .dsh-orc-cfg__body{container-type:inline-size;container-name:dsh-orc-cfg;display:grid;gap:12px;min-width:0}
 /* ---- sticky tab bar (panel path only; row path never sticks) ---- */
-.dsh-orc-cfg__bar{background:var(--orc-cfg-bg);padding-bottom:8px;z-index:20;min-width:0}
+.dsh-orc-cfg__bar{background:var(--orc-cfg-bg);padding-bottom:10px;z-index:10;min-width:0}
 .dsh-orc-cfg--panel .dsh-orc-cfg__bar{position:sticky;
-  top:var(--dsh-frame-top-clearance,0px);
-  padding-top:var(--dsh-frame-top-clearance,0px);
-  z-index:20}
+  top:0;
+  padding-top:max(12px, min(var(--dsh-frame-top-clearance,0px), var(--dsh-frame-leading-clearance,0px)));
+  border-bottom:1px solid var(--orc-cfg-line);
+  z-index:10}
 .dsh-orc-cfg--row .dsh-orc-cfg__bar{position:static}
 /* hidden must win over class-declared display */
 .dsh-orc-cfg [hidden]{display:none!important}
@@ -5618,7 +5622,12 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
    viewport media queries. ---- */
 .dsh-orc-cfg__cell{container-type:inline-size;container-name:dsh-orc-cell;min-width:0}
 @container dsh-orc-cell (width < 560px){
-  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr);gap:6px 0}
+  .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr);gap:6px 0;padding-bottom:2px}
+  .dsh-orc-cfg__info{display:contents}
+  .dsh-orc-cfg__label{order:1}
+  .dsh-orc-cfg__control{order:2}
+  .dsh-orc-cfg__hint{order:3;margin:0;line-height:1.5}
+  .dsh-orc-cfg__feedback{order:4}
 }
 /* reduced motion: scoped to the panel so host-owned DOM is untouched */
 @media (prefers-reduced-motion: reduce){

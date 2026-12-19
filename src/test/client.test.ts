@@ -6630,17 +6630,21 @@ describe('panel stylesheet and the two layout paths', () => {
     assert.equal(PANEL_CSS.includes('--dsw-alias-state-warning-primary'), false)
   })
 
-  it('the panel root scrolls itself (bounded flex) and the sticky bar shares the clearance variable', () => {
+  it('the panel root scrolls itself (bounded flex) and the sticky bar pins flush to top:0 with collapsed-sidebar-gated clearance', () => {
     const panelRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel\{[^}]*\}/)?.[0] ?? ''
     assert.match(panelRule, /flex:1 1 0%/)
     assert.match(panelRule, /min-height:0/)
     assert.match(panelRule, /overflow-y:auto/)
     assert.match(panelRule, /overscroll-behavior:contain/)
-    assert.match(panelRule, /scroll-padding-top:calc\(var\(--dsh-frame-top-clearance,0px\) \+ var\(--orc-cfg-bar-h\) \+ 8px\)/)
+    assert.match(panelRule, /scroll-padding-top:calc\(var\(--orc-cfg-bar-h\) \+ 8px\)/)
+    assert.ok(panelRule.includes('min(var(--dsh-frame-top-clearance,0px), var(--dsh-frame-leading-clearance,0px))'))
     const stickyRule = PANEL_CSS.match(/\.dsh-orc-cfg--panel \.dsh-orc-cfg__bar\{[^}]*\}/)?.[0] ?? ''
     assert.match(stickyRule, /position:sticky/)
-    assert.match(stickyRule, /top:var\(--dsh-frame-top-clearance,0px\)/)
-    assert.match(stickyRule, /padding-top:var\(--dsh-frame-top-clearance,0px\)/)
+    assert.match(stickyRule, /top:0;/)
+    assert.equal(stickyRule.includes('top:var(--dsh-frame-top-clearance'), false)
+    assert.ok(stickyRule.includes('padding-top:max(12px, min(var(--dsh-frame-top-clearance,0px), var(--dsh-frame-leading-clearance,0px)))'))
+    assert.match(stickyRule, /border-bottom:1px solid var\(--orc-cfg-line\)/)
+    assert.match(stickyRule, /z-index:10/)
     assert.match(PANEL_CSS, /\.dsh-orc-cfg--row \.dsh-orc-cfg__bar\{position:static\}/)
   })
 
@@ -6729,6 +6733,12 @@ describe('panel stylesheet and the two layout paths', () => {
       cellBlock.includes('.dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)'),
       'cell rows collapse to one full-width column',
     )
+    const cellFullBlock = PANEL_CSS.slice(cellAt, PANEL_CSS.indexOf('/* reduced motion', cellAt))
+    assert.ok(cellFullBlock.includes('.dsh-orc-cfg__info{display:contents}'), 'cell info flattens so controls align horizontally')
+    assert.ok(cellFullBlock.includes('.dsh-orc-cfg__label{order:1}'), 'label comes first')
+    assert.ok(cellFullBlock.includes('.dsh-orc-cfg__control{order:2}'), 'control aligns right under the label')
+    assert.ok(cellFullBlock.includes('.dsh-orc-cfg__hint{order:3'), 'hint sits below the control so variable line counts never shift inputs')
+    assert.ok(cellFullBlock.includes('.dsh-orc-cfg__feedback{order:4}'), 'feedback stays below the hint')
     // Cascade: declared after the body narrow rules, so a row inside a narrow
     // cell stacks even when the <680px/<480px body queries match it too.
     const narrow480At = PANEL_CSS.indexOf('@container dsh-orc-cfg (width < 480px){')
