@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { ZodType } from 'zod'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
-import { ASK_RECORD, PHASE_LOG_CAP, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TASK_RECORD, TOOL_CONTENT_MAX_CHARS } from './types.js'
+import { ASK_RECORD, PHASE_LOG_CAP, PHASE_RECORD, PHASE_REPLIES_CAP, REPLY_MAX_CHARS, ROLE_RECORD, TASK_RECORD, THOUGHT_MAX_CHARS, TOOL_CONTENT_MAX_CHARS } from './types.js'
 import type {
   AskRecordPayload, OrchestratorView, PhaseAskBatch, PhaseAskItem, PhaseCardSnapshot, PhaseLogEntry, PhaseReply, PhaseSealEvent,
   PhaseTaskItem, PhaseTodoItem, PhaseToolCall, PlanTaskSpec, Role, RoleActivity, RoleEvent, RoleSelection, RoleUnitState,
@@ -130,6 +130,7 @@ export const phaseCardSchema = z.object({
   asks: z.array(phaseAskBatchSchema),
   todos: z.array(phaseTodoItemSchema),
   replies: z.array(phaseReplySchema),
+  thoughts: z.array(phaseReplySchema).optional(),
   tasks: z.array(phaseTaskItemSchema).optional(),
 })
 
@@ -145,6 +146,7 @@ const phaseLogEntrySchema = z.object({
   phase: activitySchema.optional(),
   phaseSteps: z.number().int().nonnegative().optional(),
   replies: z.array(phaseReplySchema),
+  thoughts: z.array(phaseReplySchema).optional(),
   summary: z.string().optional(),
 })
 
@@ -295,6 +297,20 @@ export function assistantTextOf(event: SessionEvent & { type: 'assistant/message
   const parts: string[] = []
   for (const block of content) {
     if (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'text') {
+      const text = (block as { text?: unknown }).text
+      if (typeof text === 'string' && text.trim() !== '') parts.push(text.trim())
+    }
+  }
+  return parts.join('\n\n')
+}
+
+/** `type === 'reasoning'` blocks inside an `assistant/message` payload, joined and trimmed. */
+export function assistantReasoningOf(event: SessionEvent & { type: 'assistant/message' }): string {
+  const content: unknown = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    if (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'reasoning') {
       const text = (block as { text?: unknown }).text
       if (typeof text === 'string' && text.trim() !== '') parts.push(text.trim())
     }
@@ -592,6 +608,13 @@ function samePhaseLog(left: PhaseLogEntry[], right: PhaseLogEntry[]): boolean {
       || a.replies.length !== b.replies.length) return false
     if ((a.phase === undefined) !== (b.phase === undefined)) return false
     if (a.phase !== undefined && b.phase !== undefined && !sameActivity(a.phase, b.phase)) return false
+    const aThoughts = a.thoughts ?? []
+    const bThoughts = b.thoughts ?? []
+    if (aThoughts.length !== bThoughts.length) return false
+    for (let j = 0; j < aThoughts.length; j++) {
+      const ta = aThoughts[j], tb = bThoughts[j]
+      if (!ta || !tb || ta.seq !== tb.seq || ta.text !== tb.text) return false
+    }
     for (let j = 0; j < a.replies.length; j++) {
       const ra = a.replies[j], rb = b.replies[j]
       if (!ra || !rb || ra.seq !== rb.seq || ra.text !== rb.text) return false
@@ -622,6 +645,13 @@ function sameCard(left: PhaseCardSnapshot | null, right: PhaseCardSnapshot | nul
       const ia = a.items[j], ib = b.items[j]
       if (!ia || !ib || ia.id !== ib.id || ia.status !== ib.status || ia.answer !== ib.answer) return false
     }
+  }
+  const leftThoughts = left.thoughts ?? []
+  const rightThoughts = right.thoughts ?? []
+  if (leftThoughts.length !== rightThoughts.length) return false
+  for (let i = 0; i < leftThoughts.length; i++) {
+    const a = leftThoughts[i], b = rightThoughts[i]
+    if (!a || !b || a.seq !== b.seq || a.text !== b.text) return false
   }
   for (let i = 0; i < left.replies.length; i++) {
     const a = left.replies[i], b = right.replies[i]
@@ -753,7 +783,8 @@ export const roleProjectionDefinition = {
   // 11 → 12: structured DAG tasks (`tasks`, `parallelizable`, `taskItems`,
   // `lastTaskResults`) and `plugin:dsh-orchestrator/task` join the fold.
   // 12 → 13: `phaseLog` joins the state for the client 3-tab Inspector.
-  stateVersion: 13,
+  // 13 → 14: optional per-round `thoughts` on `PhaseCardSnapshot` and `PhaseLogEntry` for reasoning-only rounds.
+  stateVersion: 14,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -841,6 +872,7 @@ export const roleProjectionDefinition = {
       const closingCard = record.closedCard ?? state.activeCard
       const shouldLogClosing = closingCard !== null && (
         closingCard.replies.length > 0
+        || (closingCard.thoughts?.length ?? 0) > 0
         || closingCard.latestTool !== null
         || closingCard.asks.length > 0
         || closingCard.todos.length > 0
@@ -867,6 +899,7 @@ export const roleProjectionDefinition = {
           phase: record.phase ?? state.phase,
           phaseSteps: record.phaseSteps ?? state.executorSteps,
           replies: fitReplies(closingCard.replies),
+          ...(closingCard.thoughts !== undefined && closingCard.thoughts.length > 0 ? { thoughts: closingCard.thoughts } : {}),
           ...(trimmedSummary === undefined ? {} : { summary: trimmedSummary }),
         })
         : state.phaseLog
@@ -935,6 +968,7 @@ export const roleProjectionDefinition = {
         phase: state.phase,
         phaseSteps: state.executorSteps,
         replies: fitReplies(seal.card.replies),
+        ...(seal.card.thoughts !== undefined && seal.card.thoughts.length > 0 ? { thoughts: seal.card.thoughts } : {}),
       })
       if (state.activeCard !== null && state.activeCard.openSeq === seal.openSeq) {
         return { ...state, activeCard: null, phaseLog: nextLog }
@@ -1220,6 +1254,18 @@ export const roleProjectionDefinition = {
             activeCard = {
               ...activeCard,
               replies: fitReplies([...activeCard.replies, { seq, text }]),
+            }
+          }
+        } else if (text === '' && activeCard !== null) {
+          const reasoning = assistantReasoningOf(event)
+          if (reasoning !== '') {
+            const seq = Number(event.seq)
+            const prevThoughts = activeCard.thoughts ?? []
+            if (!prevThoughts.some(t => t.seq === seq)) {
+              activeCard = {
+                ...activeCard,
+                thoughts: [...prevThoughts, { seq, text: capReplyText(reasoning, THOUGHT_MAX_CHARS) }].slice(-PHASE_REPLIES_CAP),
+              }
             }
           }
         }
