@@ -131,7 +131,7 @@ window.__ModuleLoader__.load({
         failHint: '1–20，默认 2',
         roundsLabel: 'plan 最多 send-back 轮数',
         roundsShort: '复核轮数',
-        roundsHint: '1–10，默认 2',
+        roundsHint: '1–20，默认 10',
         askStyleTitle: '决策风格（需要用户拍板的类别）',
         askStyleHint: '留空 = 未配置：首次会话询问一次并记录；none = 全部由 agent 自行决策；否则勾选类别或填写自定义类别（逗号/顿号分隔）。工作区留空表示继承全局。',
         askStyleMode: '模式',
@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
         failHint: '1–20, default 2',
         roundsLabel: 'Maximum plan send-backs',
         roundsShort: 'review rounds',
-        roundsHint: '1–10, default 2',
+        roundsHint: '1–20, default 10',
         askStyleTitle: 'Decision style (categories needing your sign-off)',
         askStyleHint: 'Empty = not configured: ask once on the first session and save it; none = decide everything without asking; otherwise tick categories or type custom ones (comma-separated). An empty workspace value inherits the global one.',
         askStyleMode: 'Mode',
@@ -1996,6 +1996,26 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState(null)
       const [fieldErrors, setFieldErrors] = useState({})
       const [notice, setNotice] = useState(null)
+      // Field errors merge per key: a whole-map replace would hide every error
+      // but the last one when several fields are invalid at once. `comboNew`
+      // (the create-combo input) is managed locally, not by validate(), so it
+      // survives both a failed and a successful write.
+      const setFieldError = (key, error) => {
+        setFieldErrors(prev => {
+          const next = { ...prev }
+          if (error === null) delete next[key]
+          else next[key] = error
+          return next
+        })
+      }
+      // Replace all config-field keys with validate()'s result, keeping the
+      // local create-combo error untouched.
+      const applyValidateErrors = (fields) => {
+        setFieldErrors(prev => {
+          const next = Object.hasOwn(prev, 'comboNew') ? { comboNew: prev.comboNew } : {}
+          return Object.assign(next, fields)
+        })
+      }
       const [scope, setScope] = useState(() => readScopeChoice() || GLOBAL_SCOPE)
       const [comboTab, setComboTab] = useState('orchestrator')
       // The page has two top-level tabs; `loop` is the historical body and the
@@ -2203,13 +2223,14 @@ window.__ModuleLoader__.load({
         if (!mutate || !writable) { if (after) after(); return }
         const errors = validate(next, t)
         if (errors.length > 0) {
-          setFieldErrors(errorsToFields(errors, t))
-          setNotice({ kind: 'error', text: t('autosaveInvalid') })
+          // Validation feedback lives on the field rows only: the notice bar
+          // is reserved for writes that were sent and refused/threw.
+          applyValidateErrors(errorsToFields(errors, t))
           pendingRef.current = null
           if (after) after()
           return
         }
-        setFieldErrors({})
+        applyValidateErrors({})
         const ops = scopePath === null
           ? diffOps(base, next)
           : workspaceOps(globalDraft, scopePath, next, previousOverride, unsetLeaves === null ? undefined : { unset: unsetLeaves })
@@ -2315,14 +2336,17 @@ window.__ModuleLoader__.load({
 
       const addCombo = () => {
         const name = newComboName.trim()
+        // Name problems are local input errors: they show under the input and
+        // never reach the notice bar or the store.
         if (!COMBO_NAME_RE.test(name) || name === 'orchestrator') {
-          setNotice({ kind: 'error', text: t('errComboName') })
+          setFieldError('comboNew', t('errComboName'))
           return
         }
         if (Object.hasOwn(combosOf(values), name)) {
-          setNotice({ kind: 'error', text: t('errComboExists') })
+          setFieldError('comboNew', t('errComboExists'))
           return
         }
+        setFieldError('comboNew', null)
         change(current => ({
           ...current,
           combos: { ...current.combos, [name]: { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') } },
@@ -2346,7 +2370,9 @@ window.__ModuleLoader__.load({
         change(current => ({ ...current, [key]: value }), { debounce: true })
         const limit = LIMITS[key]
         if (value === '' || !Number.isInteger(value) || value < limit.min || value > limit.max) {
-          setFieldErrors({ [key]: t('errRange', { min: limit.min, max: limit.max }) })
+          setFieldError(key, t('errRange', { min: limit.min, max: limit.max }))
+        } else {
+          setFieldError(key, null)
         }
       }
 
@@ -2525,7 +2551,9 @@ window.__ModuleLoader__.load({
                   // what was typed; it is simply not written until it is valid.
                   change(current => ({ ...current, decisionReviewThreshold: next }), { debounce: true })
                   if (next === '' || !Number.isFinite(next) || next < 0 || next > 1) {
-                    setFieldErrors({ decisionReviewThreshold: t('errThreshold') })
+                    setFieldError('decisionReviewThreshold', t('errThreshold'))
+                  } else {
+                    setFieldError('decisionReviewThreshold', null)
                   }
                 },
               }),
@@ -2606,7 +2634,9 @@ window.__ModuleLoader__.load({
                 placeholder: t('comboNewPlaceholder'),
                 'aria-label': t('comboNewPlaceholder'),
                 'data-field': 'comboNew',
-                onChange: event => { setNewComboName(event.target.value) },
+                'aria-invalid': fieldErrors.comboNew !== undefined ? true : undefined,
+                'aria-describedby': fieldErrors.comboNew !== undefined ? 'dsh-orc-cfg-combo-new-error' : undefined,
+                onChange: event => { setNewComboName(event.target.value); setFieldError('comboNew', null) },
               }),
               h('button', {
                 type: 'button',
@@ -2614,7 +2644,10 @@ window.__ModuleLoader__.load({
                 disabled,
                 'data-action': 'comboNew',
                 onClick: addCombo,
-              }, t('comboNew')))),
+              }, t('comboNew'))),
+              fieldErrors.comboNew !== undefined
+                ? h('p', { style: S.error, id: 'dsh-orc-cfg-combo-new-error', 'data-error': 'comboNew' }, fieldErrors.comboNew)
+                : null),
         catalog.status === 'loading' ? h('p', { style: S.hint }, t('catalogLoading')) : null,
         catalog.status === 'error' ? h('p', { style: S.hint }, t('catalogError')) : null,
         h(RoleSection, {
