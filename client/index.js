@@ -3669,9 +3669,9 @@ window.__ModuleLoader__.load({
           // grey when current; amber with an Upgrade button when a newer
           // npmjs release exists; green/red result chips after a run.
           upgrade.phase === 'done' && upgrade.upgradedTo !== undefined
-            ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
+            ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip', 'data-chip-state': 'done' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
             : upgrade.phase === 'failed'
-              ? h('span', { style: S.chipFailed, 'data-role': 'version-chip' },
+              ? h('span', { style: S.chipFailed, 'data-role': 'version-chip', 'data-chip-state': 'failed' },
                 t('upgradeFailed'),
                 h('button', {
                   type: 'button',
@@ -3681,7 +3681,7 @@ window.__ModuleLoader__.load({
                 }, t('retry')),
               )
               : upgrade.phase === 'running'
-                ? h('span', { style: S.chipIdle, 'data-role': 'version-chip' }, t('upgrading'))
+                ? h('span', { style: S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': 'running' }, t('upgrading'))
                 : upgradeChip !== null
                   ? h('span', { style: upgradeChip.button ? S.chipUpdate : S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': upgradeChip.state },
                     upgradeChip.text,

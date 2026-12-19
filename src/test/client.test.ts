@@ -1568,6 +1568,7 @@ describe('named combination editing in the config page and model-menu select', (
       const text = textsOf(upgraded).join(' ')
       assert.ok(text.includes('versionUpgraded'), 'the upgraded message renders')
       assert.ok(text.includes('0.7.3'), 'the message names the installed version')
+      assert.equal((upgraded!.props as Record<string, unknown>)['data-chip-state'], 'done', 'the done chip names its state')
     })
 
     it('shows a failed chip with retry when the run errors', async () => {
@@ -1596,6 +1597,7 @@ describe('named combination editing in the config page and model-menu select', (
       const failed = render()
       const chip = byProp(failed, 'data-role').find(p => p['data-role'] === 'version-chip')
       assert.ok(chip, 'the failed state still shows a chip')
+      assert.equal(chip!['data-chip-state'], 'failed', 'the failed chip names its state')
       assert.ok(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-retry'), 'the retry button renders')
       assert.equal(byProp(failed, 'data-action').find(p => p['data-action'] === 'upgrade-confirm'), undefined, 'the ask collapses on settle — the ask never carries the failure')
     })
@@ -1857,6 +1859,7 @@ describe('named combination editing in the config page and model-menu select', (
         ;(confirmButton['onClick'] as () => void)()
         ;(confirmButton['onClick'] as () => void)()
         const running = render()
+        assert.equal(byProp(running, 'data-role').find(p => p['data-role'] === 'version-chip')?.['data-chip-state'], 'running', 'the running chip names its state')
         const confirmProps = byProp(running, 'data-action').find(p => p['data-action'] === 'upgrade-confirm')
         assert.equal(confirmProps?.['aria-disabled'], 'true', 'the confirm button is aria-disabled while the run is in flight')
         await flush()
