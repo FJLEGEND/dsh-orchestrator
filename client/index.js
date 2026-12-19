@@ -1698,7 +1698,6 @@ window.__ModuleLoader__.load({
       sectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600 },
       sectionDesc: { margin: 0, color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', fontSize: '12px' },
       grid: { display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' },
-      field: { display: 'grid', gap: '4px', minWidth: 0 },
       label: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))' },
       hint: { fontSize: '12px', color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))', margin: 0 },
       control: {
@@ -1792,7 +1791,6 @@ window.__ModuleLoader__.load({
         opacity: 0.7,
         whiteSpace: 'nowrap',
       },
-      actions: { display: 'flex', gap: '8px', marginLeft: 'auto' },
       button: {
         padding: '5px 12px',
         borderRadius: '6px',
@@ -1899,30 +1897,6 @@ window.__ModuleLoader__.load({
         border: '1px solid color-mix(in srgb, var(--orc-cfg-danger, var(--dsw-alias-state-error-primary)) 30%, transparent)',
         whiteSpace: 'nowrap',
       },
-      table: {
-        width: '100%',
-        borderCollapse: 'separate',
-        borderSpacing: 0,
-        border: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
-        borderRadius: '8px',
-        overflow: 'hidden',
-        fontSize: '12.5px',
-      },
-      th: {
-        textAlign: 'left',
-        fontWeight: 600,
-        padding: '6px 10px',
-        borderBottom: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
-        color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
-        whiteSpace: 'nowrap',
-      },
-      td: {
-        padding: '6px 10px',
-        borderBottom: '1px solid var(--orc-cfg-line, var(--dsw-alias-border-l2))',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      thNum: { textAlign: 'right' },
-      tdNum: { textAlign: 'right' },
     }
 
     // ---------------------------------------------------------------- components
@@ -2478,13 +2452,13 @@ window.__ModuleLoader__.load({
             if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
             if (field !== null) setFieldFeedbackKind(field, null)
             pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
-            setNotice({ kind: 'error', text: t('refused'), retry: true })
+            setNotice({ text: t('refused') })
           }
         } catch (error) {
           if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
           if (field !== null) setFieldFeedbackKind(field, null)
           pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
-          setNotice({ kind: 'error', text: t('failed', { error: String(error && error.message ? error.message : error) }), retry: true })
+          setNotice({ text: t('failed', { error: String(error && error.message ? error.message : error) }) })
         } finally {
           if (savingTimer !== null) clearTimeout(savingTimer)
           if (after) after()
@@ -2891,18 +2865,22 @@ window.__ModuleLoader__.load({
             })
             if (stats && stats.enabled === false) return h('p', { style: S.hint, 'data-role': 'decision-stats-disabled' }, t('decisionStatsDisabled'))
             if (!hasData) return h('p', { style: S.hint, 'data-role': 'decision-stats-empty' }, t('decisionStatsEmpty'))
+            // Layout lives in PANEL_CSS `.dsh-orc-cfg__table` (classes, so the
+            // container queries can retighten it at 400/480/640); the wrap is
+            // the overflow guard (§9.5).
             const cell = (key, value, numeric) => h('td', {
-              style: numeric ? Object.assign({}, S.td, S.tdNum) : S.td,
+              className: numeric ? 'num' : 'site',
               'data-field': key,
             }, value)
             const pct = row => row.compared > 0 ? `${Math.round(row.agreed / row.compared * 100)}%` : '—'
-            return h('table', { style: S.table, 'data-role': 'decision-stats-table' },
+            return h('div', { className: 'dsh-orc-cfg__table-wrap' },
+              h('table', { className: 'dsh-orc-cfg__table', 'data-role': 'decision-stats-table' },
               h('thead', {}, h('tr', {},
-                h('th', { style: S.th }, t('decisionStatsSite')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsCalls')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP50')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsP95')),
-                h('th', { style: Object.assign({}, S.th, S.thNum) }, t('decisionStatsAgreed')),
+                h('th', { className: 'site' }, t('decisionStatsSite')),
+                h('th', { className: 'num' }, t('decisionStatsCalls')),
+                h('th', { className: 'num' }, t('decisionStatsP50')),
+                h('th', { className: 'num' }, t('decisionStatsP95')),
+                h('th', { className: 'num' }, t('decisionStatsAgreed')),
               )),
               h('tbody', {}, rows.map(site => {
                 const row = (sites && sites[site]) || {}
@@ -2913,6 +2891,7 @@ window.__ModuleLoader__.load({
                   cell('site', site), cell('calls', calls, true), cell('p50', p50, true), cell('p95', p95, true), cell('agreed', pct(row), true),
                 )
               })),
+              ),
             )
           })(),
         ),
@@ -3256,20 +3235,22 @@ window.__ModuleLoader__.load({
                 askStyle: encodeAskStyle('custom', fixed, parts.custom),
               }), { field: 'askStyle' })
             }
-            const modeRow = h('div', { style: S.field, 'data-field-row': 'askStyle' },
-              h('label', { style: S.label }, t('askStyleMode')),
-              h('select', {
-                style: S.control,
-                value: mode,
-                disabled,
-                'aria-label': t('askStyleMode'),
-                'data-field': 'askStyleMode',
-                onChange: event => { setMode(event.target.value) },
-              },
-              h('option', { value: scopedPath !== null ? 'inherit' : 'unset' },
-                t(scopedPath !== null ? 'askStyleInherit' : 'askStyleUnset')),
-              h('option', { value: 'none' }, t('askStyleNone')),
-              h('option', { value: 'custom' }, t('askStyleCustom'))),
+            const modeRow = h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': 'askStyle' },
+              h('div', { className: 'dsh-orc-cfg__info' },
+                h('label', { className: 'dsh-orc-cfg__label', style: S.label }, t('askStyleMode'))),
+              h('div', { className: 'dsh-orc-cfg__control' },
+                h('select', {
+                  style: S.control,
+                  value: mode,
+                  disabled,
+                  'aria-label': t('askStyleMode'),
+                  'data-field': 'askStyleMode',
+                  onChange: event => { setMode(event.target.value) },
+                },
+                h('option', { value: scopedPath !== null ? 'inherit' : 'unset' },
+                  t(scopedPath !== null ? 'askStyleInherit' : 'askStyleUnset')),
+                h('option', { value: 'none' }, t('askStyleNone')),
+                h('option', { value: 'custom' }, t('askStyleCustom')))),
               fbSpan('askStyle'),
             )
             const fixedRows = ASK_STYLE_FIXED.map(category => h('div', { key: category, style: S.switchRow },
@@ -3435,8 +3416,10 @@ window.__ModuleLoader__.load({
                   }, t('toolsSuggestDidYouMean', { name: matched.didYouMean }))
                   : h('div', { style: S.hint, 'data-role': 'planner-extra-tools-suggest-empty' }, t('toolsSuggestEmpty'))]))
               : null
-            return h('div', { style: S.field, 'data-field-row': 'plannerExtraTools' },
-              h('label', { style: S.label }, t('plannerExtraToolsLabel')),
+            return h('div', { className: 'dsh-orc-cfg__row', 'data-field-row': 'plannerExtraTools' },
+              h('div', { className: 'dsh-orc-cfg__info' },
+                h('label', { className: 'dsh-orc-cfg__label', style: S.label }, t('plannerExtraToolsLabel'))),
+              h('div', { className: 'dsh-orc-cfg__control' },
               h('input', {
                 style: S.control,
                 type: 'text',
@@ -3502,7 +3485,6 @@ window.__ModuleLoader__.load({
               fieldError !== null
                 ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
                 : null,
-              fbSpan('plannerExtraTools'),
               scopedPath !== null
                 ? h('div', { style: S.scopeGroup },
                   h('span', { style: S.hint }, t(hasOverride ? 'plannerExtraToolsOverridden' : 'plannerExtraToolsInherited')),
@@ -3525,6 +3507,8 @@ window.__ModuleLoader__.load({
                 ? h('p', { style: S.warn, 'data-role': 'planner-extra-tools-warn' },
                   t('plannerExtraToolsWarnDangerous', { tools: risky.join(', ') }))
                 : null,
+              ),
+              fbSpan('plannerExtraTools'),
             )
           })(),
         ),
@@ -3627,6 +3611,23 @@ window.__ModuleLoader__.load({
                   )
                   : null,
         ),
+        // The notice bar (03-ia-design-spec-v2 §6.6): the only failure surface
+        // for a write that was sent and refused/threw. Full row under the tab
+        // bar, role=alert, never auto-dismissed — it stays until Retry
+        // succeeds, the user edits any field again, or the scope changes.
+        // The Retry button here is the tree's only `data-action="retry"`.
+        notice !== null
+          ? h('div', { className: 'dsh-orc-cfg__notice', 'data-role': 'notice', role: 'alert' },
+            h('span', { className: 'dsh-orc-cfg__notice-text' }, notice.text),
+            h('button', {
+              type: 'button',
+              style: S.primary,
+              disabled: disabled || saving,
+              'data-action': 'retry',
+              onClick: retry,
+            }, t('retry')),
+          )
+          : null,
         // Inline upgrade confirmation on its own full row under the tab bar;
         // it never replaces the chip's entry button. Collapses on cancel or
         // once the run settles; a failed run is owned by the chip's failed
@@ -3654,21 +3655,10 @@ window.__ModuleLoader__.load({
         tabPanel('decision', decisionBody),
         tabPanel('tools', toolsBody),
         h('div', { style: S.footer, 'data-footer': 'save' },
-          h('p', { style: notice && notice.kind === 'error' ? S.error : S.status, role: 'status' },
-            notice
-              ? notice.text
-              : `${t('currentTitle')}: ${snapshot.value && snapshot.value.enabled === true ? '' : `${t('currentOff')} · `}${routeText(activeRoutes.planner, t)} → ${routeText(activeRoutes.executor, t)} · ${t('comboCurrent')}: ${comboTab === 'orchestrator' ? 'orchestrator' : `orchestrator-${comboTab}`}${scopedPath === null ? '' : ` · ${scopedPath}`}`),
-          h('div', { style: S.actions },
-            notice && notice.retry
-              ? h('button', {
-                type: 'button',
-                style: S.primary,
-                disabled: disabled || saving,
-                'data-action': 'retry',
-                onClick: retry,
-              }, t('retry'))
-              : null,
-          ),
+          // Read-only "currently effective" line (§2.3 #8). role=status with
+          // live=off: failures announce through the notice bar, not here.
+          h('p', { style: S.status, role: 'status', 'aria-live': 'off' },
+            `${t('currentTitle')}: ${snapshot.value && snapshot.value.enabled === true ? '' : `${t('currentOff')} · `}${routeText(activeRoutes.planner, t)} → ${routeText(activeRoutes.executor, t)} · ${t('comboCurrent')}: ${comboTab === 'orchestrator' ? 'orchestrator' : `orchestrator-${comboTab}`}${scopedPath === null ? '' : ` · ${scopedPath}`}`),
         ),
       )
     }
@@ -5440,6 +5430,22 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
 .dsh-orc-cfg__hint{font-size:var(--orc-cfg-fs-xs);color:var(--orc-cfg-ink-3);margin:2px 0 0}
 .dsh-orc-cfg__control{min-width:0;display:flex;flex-direction:column;gap:6px}
 .dsh-orc-cfg__feedback{font-size:var(--orc-cfg-fs-xs);min-height:20px;min-width:0;overflow-wrap:break-word}
+/* ---- notice bar + Retry (03-ia-design-spec-v2 §6.6: full row under the tab
+   bar, role=alert, no auto-dismiss; the Retry button renders inline) ---- */
+.dsh-orc-cfg__notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px;
+  background:var(--orc-cfg-danger-bg);color:var(--orc-cfg-danger);border-radius:var(--orc-cfg-r-md);
+  padding:10px 12px;font-size:var(--orc-cfg-fs-sm);min-width:0}
+.dsh-orc-cfg__notice-text{min-width:0;overflow-wrap:break-word}
+/* ---- decision telemetry table (03-ia-design-spec-v2 §9.5): the wrap keeps
+   any extreme content inside the card; container queries retighten padding
+   so the five columns fit 400px without scrolling or one-char-per-line ---- */
+.dsh-orc-cfg__table-wrap{overflow-x:auto;min-width:0}
+.dsh-orc-cfg__table{width:100%;border-collapse:separate;border-spacing:0;min-width:0;
+  border:1px solid var(--orc-cfg-line);border-radius:var(--orc-cfg-r-lg);overflow:hidden;font-size:12.5px}
+.dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:6px 10px;border-bottom:1px solid var(--orc-cfg-line);
+  text-align:left;white-space:nowrap}
+.dsh-orc-cfg__table th{font-weight:600;color:var(--orc-cfg-ink-2);font-size:var(--orc-cfg-fs-xs)}
+.dsh-orc-cfg__table .num{text-align:right;font-variant-numeric:tabular-nums}
 /* ---- checkbox switches redrawn (input[type=checkbox] stays; user decision) ---- */
 .dsh-orc-cfg__switch{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:24px;margin:0;
   border-radius:999px;border:1px solid var(--orc-cfg-line-strong);background:var(--orc-cfg-surface-2);
@@ -5457,6 +5463,8 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
 @container dsh-orc-cfg (width < 680px){
   .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr) minmax(120px,40%)}
   .dsh-orc-cfg__info{grid-column:1 / -1}
+  .dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:5px 6px}
+  .dsh-orc-cfg__table .site{min-width:72px}
 }
 @container dsh-orc-cfg (width < 480px){
   .dsh-orc-cfg__row{grid-template-columns:minmax(0,1fr)}

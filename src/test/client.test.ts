@@ -1669,7 +1669,7 @@ describe('named combination editing in the config page and model-menu select', (
       })
 
       it('delete combo: a refused write reports through the notice bar while the ask collapses', async () => {
-        const { render, byProp, byType } = renderPage({ combos: comboValue }, t, async () => false)
+        const { render, byProp } = renderPage({ combos: comboValue }, t, async () => false)
         const initial = render()
         ;((byProp(initial, 'data-combo-delete').find(p => p['data-combo-delete'] === 'glm'))!['onClick'] as (event: { stopPropagation: () => void }) => void)({ stopPropagation() {} })
         const asked = render()
@@ -1682,8 +1682,18 @@ describe('named combination editing in the config page and model-menu select', (
           undefined,
           'the ask collapses on a refused write too',
         )
-        const noticeEl = (byType(refused, 'p') as FakeElement[]).find(el => el.props.role === 'status')
-        assert.ok(noticeEl, 'the notice line renders')
+        const noticeEls: FakeElement[] = []
+        const walkNotice = (node: unknown): void => {
+          if (node === null || node === undefined || typeof node !== 'object') return
+          if (Array.isArray(node)) { node.forEach(walkNotice); return }
+          const el = node as FakeElement
+          if (el.props?.['data-role'] === 'notice') noticeEls.push(el)
+          if (Array.isArray(el.children)) el.children.forEach(walkNotice)
+        }
+        walkNotice(refused)
+        const noticeEl = noticeEls[0]
+        assert.ok(noticeEl, 'the notice bar renders')
+        assert.equal(noticeEl!.props.role, 'alert', 'the notice announces through role=alert (03 §6.6)')
         assert.ok(textsOf(noticeEl).includes('refused'), 'the refusal copy owns the failure, not the ask')
         assert.ok(byProp(refused, 'data-action').find(p => p['data-action'] === 'retry'), 'the notice carries the Retry button')
       })
@@ -4677,6 +4687,53 @@ describe('settings autosave', () => {
     assert.equal(calls[1].revision, undefined, 'Retry must not re-send a stale revision')
   })
 
+  it('the notice bar is a full row under the tab bar; the footer keeps only the current-effective line', async () => {
+    const { render, byProp } = mount({}, async () => false)
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    const refused = render()
+    // DOM order (03 §2.3): version row → notice → tabpanels → footer.
+    const order: string[] = []
+    const els: FakeElement[] = []
+    const walk = (node: unknown): void => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      const el = node as FakeElement
+      els.push(el)
+      const props = el.props ?? {}
+      if (props['data-version-row'] !== undefined) order.push('bar')
+      if (props['data-role'] === 'notice') order.push('notice')
+      if (props['role'] === 'tabpanel') order.push('panel')
+      if (props['data-footer'] !== undefined) order.push('footer')
+      if (Array.isArray(el.children)) el.children.forEach(walk)
+    }
+    walk(refused)
+    const barAt = order.indexOf('bar')
+    const noticeAt = order.indexOf('notice')
+    const panelAt = order.indexOf('panel')
+    const footerAt = order.indexOf('footer')
+    assert.ok(barAt !== -1 && noticeAt > barAt, 'the notice renders below the tab bar')
+    assert.ok(panelAt !== -1 && noticeAt < panelAt, 'the notice renders above the tabpanels')
+    assert.ok(footerAt !== -1 && noticeAt < footerAt, 'the notice renders above the footer')
+    assert.equal(byProp(refused, 'data-action').filter(p => p['data-action'] === 'retry').length, 1, 'Retry stays unique in the tree')
+    // The footer keeps the read-only current line (live=off) and never shows
+    // the failure copy; the notice owns it through role=alert.
+    const footerEl = els.find(el => el.props['data-footer'] !== undefined)!
+    const footerTexts = textsOf(footerEl)
+    assert.ok(footerTexts.join(' ').includes('currentTitle'), 'the footer still shows the current-effective line')
+    assert.equal(footerTexts.join(' ').includes('refused'), false, 'the footer no longer carries the failure copy')
+    const statusLine = (byProp(refused, 'role') as unknown as Record<string, unknown>[]).find(p => p['role'] === 'status')
+    assert.ok(statusLine, 'the footer line keeps role=status')
+    assert.equal(statusLine!['aria-live'], 'off', 'the current line is deliberately not live')
+    // Switching tabs is local navigation: the notice stays.
+    const loopTab = byProp(refused, 'data-tab').find(p => p['data-tab'] === 'loop')
+    ;(loopTab!['onClick'] as () => void)()
+    const onLoop = render()
+    assert.ok(byProp(onLoop, 'data-role').some(p => p['data-role'] === 'notice'), 'the notice persists across a tab switch')
+  })
+
   // Inline write feedback per field row (03-ia-design-spec-v2 §6.2, 05 §3.3-5).
   const fbOf = (page: unknown, key: string): FakeElement | undefined => {
     const walk = (node: unknown): FakeElement[] => {
@@ -6276,6 +6333,26 @@ describe('panel stylesheet and the two layout paths', () => {
     }
     assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 680px\)/)
     assert.match(PANEL_CSS, /@container dsh-orc-cfg \(width < 480px\)/)
+  })
+
+  it('PANEL_CSS owns the notice bar and the narrow telemetry table (03 §6.6, §9.5)', () => {
+    // Notice bar: danger-tinted full row; the Retry button renders inside it.
+    const noticeRule = PANEL_CSS.match(/\.dsh-orc-cfg__notice\{[^}]*\}/)?.[0] ?? ''
+    assert.match(noticeRule, /flex-wrap:wrap/)
+    assert.match(noticeRule, /var\(--orc-cfg-danger-bg\)/)
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__notice-text\{min-width:0;overflow-wrap:break-word\}/)
+    // Telemetry table: the wrap is the overflow guard; cells keep nowrap so
+    // narrow widths never collapse into one character per line.
+    assert.match(PANEL_CSS, /\.dsh-orc-cfg__table-wrap\{overflow-x:auto;min-width:0\}/)
+    const cellRule = PANEL_CSS.match(/\.dsh-orc-cfg__table th,\.dsh-orc-cfg__table td\{[^}]*\}/)?.[0] ?? ''
+    assert.match(cellRule, /white-space:nowrap/)
+    // The <680px container query retightens padding and flexes the site
+    // column so five columns fit a 400px container without scrolling.
+    const narrowAt = PANEL_CSS.indexOf('@container dsh-orc-cfg (width < 680px){')
+    assert.notEqual(narrowAt, -1, 'the 680px container query exists')
+    const narrow = PANEL_CSS.slice(narrowAt, PANEL_CSS.indexOf('/* reduced motion', narrowAt))
+    assert.ok(narrow.includes('.dsh-orc-cfg__table th,.dsh-orc-cfg__table td{padding:5px 6px}'), 'narrow containers retighten the table padding')
+    assert.ok(narrow.includes('.dsh-orc-cfg__table .site{min-width:72px}'), 'the site column stays legible at 400px')
   })
 
   it('PANEL_CSS keeps the host clearance, the measured bar-height variable, the :where reset and the [hidden] guard', () => {
