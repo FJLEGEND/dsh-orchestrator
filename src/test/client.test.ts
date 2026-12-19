@@ -4273,6 +4273,121 @@ describe('settings autosave', () => {
     assert.equal(calls[1].revision, undefined, 'Retry must not re-send a stale revision')
   })
 
+  // Inline write feedback per field row (03-ia-design-spec-v2 §6.2, 05 §3.3-5).
+  const fbOf = (page: unknown, key: string): FakeElement | undefined => {
+    const walk = (node: unknown): FakeElement[] => {
+      if (node === null || node === undefined || typeof node !== 'object') return []
+      if (Array.isArray(node)) return node.flatMap(child => walk(child))
+      const el = node as FakeElement
+      const own = el.props['data-feedback'] === key ? [el] : []
+      return [...own, ...(Array.isArray(el.children) ? el.children.flatMap(child => walk(child)) : [])]
+    }
+    return walk(page)[0]
+  }
+  const tick = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+  it('a successful write shows 已保存 on the edited row and clears it after 2.5s', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 1)
+    const after = render()
+    const fb = fbOf(after, 'enabled')
+    assert.ok(fb, 'the edited row carries the feedback slot')
+    assert.equal(fb!.props['data-feedback-state'], 'saved')
+    assert.equal(fb!.children[0], 'saveSaved', 'the row shows the saved copy')
+    assert.equal(fb!.props['aria-live'], undefined, 'row success feedback is deliberately not a live region')
+    assert.equal(fb!.props['role'], undefined, 'row success feedback announces nothing')
+    assert.equal(fbOf(after, 'quotaEnabled'), undefined, 'no feedback leaks onto untouched rows')
+    await tick(2600)
+    assert.equal(fbOf(render(), 'enabled'), undefined, 'the saved feedback disappears after 2.5s')
+  })
+
+  it('a write that settles within 150ms never flashes 保存中', async () => {
+    const { render, byProp } = mount({})
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(80)
+    const after = render()
+    assert.equal(byProp(after, 'data-feedback').some(p => p['data-feedback-state'] === 'saving'), false, 'no saving flash on a fast write')
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved')
+  })
+
+  it('a write still in flight after 150ms shows 保存中, then 已保存', async () => {
+    const { render, byProp } = mount({}, async () => { await tick(300); return true })
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(250)
+    const during = render()
+    assert.equal(fbOf(during, 'enabled')?.props['data-feedback-state'], 'saving', 'a slow write shows the saving state')
+    await tick(150)
+    assert.equal(fbOf(render(), 'enabled')?.props['data-feedback-state'], 'saved')
+  })
+
+  it('Retry success shows 已保存 on the pending field row and clears the notice and its Retry', async () => {
+    let answer = false
+    const { render, byProp, calls } = mount({}, async () => answer)
+    const page = render()
+    const checkbox = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(fbOf(render(), 'enabled'), undefined, 'a refused write leaves no row success feedback')
+    const retry = byProp(render(), 'data-action').find(p => p['data-action'] === 'retry')
+    assert.ok(retry, 'a refused write offers Retry')
+    answer = true
+    ;(retry!['onClick'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 2)
+    const after = render()
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved', 'Retry success lands on the pending field row')
+    assert.equal(byProp(after, 'data-action').some(p => p['data-action'] === 'retry'), false, 'the notice (and its unique Retry) is gone')
+  })
+
+  it('a legal field blocked by another invalid field shows the autosaveInvalid warning on its own row', async () => {
+    const { render, byProp, calls } = mount({})
+    const page = render()
+    const cap = byProp(page, 'data-field').find(p => p['data-field'] === 'executorStepCap')
+    ;(cap!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '9999' } })
+    await tick(500)
+    assert.equal(calls.length, 0, 'the invalid edit never reaches mutate')
+    const checkbox = byProp(render(), 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(checkbox!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 0, 'the blocked write never reaches mutate either')
+    const after = render()
+    const warn = fbOf(after, 'enabled')
+    assert.ok(warn, 'the blocked legal row carries a feedback slot')
+    assert.equal(warn!.props['data-feedback-state'], 'warn')
+    assert.equal(warn!.children[0], 'autosaveInvalid', 'the shared warning copy shows on the blocked row')
+    assert.equal(warn!.props['aria-invalid'], undefined, 'the blocked field is not flagged invalid')
+    assert.ok(byProp(after, 'data-error').some(p => p['data-error'] === 'executorStepCap'), 'the invalid field keeps its own red error')
+  })
+
+  it('queued and settled writes keep each field feedback on its own row (no cross-talk)', async () => {
+    const { render, byProp } = mount({ quotaEnabled: true }, async () => { await tick(40); return true })
+    const page = render()
+    const enabled = byProp(page, 'data-field').find(p => p['data-field'] === 'enabled')
+    ;(enabled!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    const quota = byProp(page, 'data-field').find(p => p['data-field'] === 'quotaEnabled')
+    ;(quota!['onChange'] as (e: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+    await tick(300)
+    const after = render()
+    assert.equal(fbOf(after, 'enabled')?.props['data-feedback-state'], 'saved')
+    assert.equal(fbOf(after, 'quotaEnabled')?.props['data-feedback-state'], 'saved', 'the queued change reports on its own row')
+    assert.equal(byProp(after, 'data-feedback').filter(p => p['data-feedback-state'] === 'saved').length, 2, 'exactly the two edited rows show saved')
+  })
+
+  it('adds the saveSaving/saveSaved pair to both locales', () => {
+    assert.equal(__test.dictionaries.zh.saveSaving, '保存中…')
+    assert.equal(__test.dictionaries.zh.saveSaved, '已保存')
+    assert.equal(__test.dictionaries.en.saveSaving, 'Saving…')
+    assert.equal(__test.dictionaries.en.saveSaved, 'Saved')
+  })
+
   const field = (page: unknown, name: string) => {
     const found = byPropOf(page, 'data-field').find(p => p['data-field'] === name)
     assert.ok(found, `${name} must render`)

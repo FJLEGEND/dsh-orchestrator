@@ -168,6 +168,8 @@ window.__ModuleLoader__.load({
         toolsSuggestAriaLabel: '工具名候选',
         errExtraToolName: '工具名 "{name}" 格式无效（仅允许字母/数字开头，包含字母、数字、_ . : / -，长度 1–128）。',
         autosaveInvalid: '有字段无效，未写入。',
+        saveSaving: '保存中…',
+        saveSaved: '已保存',
         retry: '重试',
         refused: 'Host 拒绝了这次写入（配置可能已在别处修改），请重试。',
         failed: '写入失败：{error}',
@@ -488,6 +490,8 @@ window.__ModuleLoader__.load({
         toolsSuggestAriaLabel: 'Tool name suggestions',
         errExtraToolName: 'Invalid tool name "{name}" (must start with a letter or digit and use only letters, digits, _, ., :, /, -; 1–128 chars).',
         autosaveInvalid: 'Some fields are invalid; not saved.',
+        saveSaving: 'Saving…',
+        saveSaved: 'Saved',
         retry: 'Retry',
         refused: 'The Host refused the write (the configuration may have changed elsewhere). Retry.',
         failed: 'Write failed: {error}',
@@ -1696,7 +1700,9 @@ window.__ModuleLoader__.load({
       footer: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
       status: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', flex: '1 1 220px' },
       error: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-state-error-primary)' },
-      saved: { margin: 0, fontSize: '12px', color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))' },
+      feedback: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', minWidth: 0 },
+      feedbackOk: { margin: 0, fontSize: '12px', fontWeight: 550, color: 'var(--orc-ok, var(--dsw-alias-state-success-primary))', minWidth: 0 },
+      feedbackWarn: { margin: 0, fontSize: '12px', color: 'var(--orc-warn, var(--dsw-alias-state-warn-primary))', minWidth: 0 },
       warn: {
         display: 'flex',
         alignItems: 'center',
@@ -1879,15 +1885,16 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- components
 
-    function Field({ label, hint, children, field }) {
+    function Field({ label, hint, children, field, feedback = null }) {
       return h('div', { style: S.field, 'data-field-row': field },
         h('label', { style: S.label }, label),
         children,
         hint ? h('p', { style: S.hint }, hint) : null,
+        feedback,
       )
     }
 
-    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error }) {
+    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error, feedback = null }) {
       const route = values[role]
       const modelInfo = modelOf(groups, route.provider, route.model)
       const group = Array.isArray(groups) ? groups.find(candidate => candidate.id === route.provider) : undefined
@@ -1911,6 +1918,7 @@ window.__ModuleLoader__.load({
         ),
         h('p', { style: S.sectionDesc }, t(role === 'planner' ? 'plannerDesc' : 'executorDesc')),
         error ? h('p', { style: S.error, 'data-error': `${role}` }, error) : null,
+        feedback,
         h('div', { style: S.grid },
           h(Field, { label: t('provider'), field: `${role}.provider` },
             h('select', {
@@ -1989,12 +1997,23 @@ window.__ModuleLoader__.load({
      */
     /** Debounce delay for number inputs and the new-combo name. */
     const AUTOSAVE_DEBOUNCE_MS = 400
+    // Inline write feedback (per field row): a write that settles within
+    // SAVING_VISIBLE_AFTER_MS never flashes 「保存中」; 「已保存」 stays for
+    // SAVED_VISIBLE_MS. The debounce window itself stays silent.
+    const SAVING_VISIBLE_AFTER_MS = 150
+    const SAVED_VISIBLE_MS = 2500
 
     function FormBody({ t, state, mutate }) {
       const snapshot = state
       const [catalog, setCatalog] = useState(() => (catalogStore !== null ? catalogStore.snapshot() : { status: 'idle', groups: [], error: null }))
       const [draft, setDraft] = useState(null)
       const [fieldErrors, setFieldErrors] = useState({})
+      // Inline write feedback per field row: 'saving' | 'saved' | 'warn'
+      // (blocked by another field's validation error). Success feedback is
+      // deliberately NOT a live region: with every field autosaving, per-row
+      // announcements would be noise (03-ia-design-spec-v2 §6.2).
+      const [fieldFeedback, setFieldFeedback] = useState({})
+      const savedTimersRef = useRef({})
       const [notice, setNotice] = useState(null)
       // Field errors merge per key: a whole-map replace would hide every error
       // but the last one when several fields are invalid at once. `comboNew`
@@ -2015,6 +2034,49 @@ window.__ModuleLoader__.load({
           const next = Object.hasOwn(prev, 'comboNew') ? { comboNew: prev.comboNew } : {}
           return Object.assign(next, fields)
         })
+      }
+      const clearSavedTimer = (field) => {
+        const timer = savedTimersRef.current[field]
+        if (timer !== undefined) { clearTimeout(timer); delete savedTimersRef.current[field] }
+      }
+      const setFieldFeedbackKind = (field, kind) => {
+        setFieldFeedback(prev => {
+          const next = { ...prev }
+          if (kind === null) delete next[field]
+          else next[field] = kind
+          return next
+        })
+      }
+      // 「已保存」 for 2.5s; re-saving the same field resets its timer.
+      const showSavedFeedback = (field) => {
+        clearSavedTimer(field)
+        setFieldFeedbackKind(field, 'saved')
+        savedTimersRef.current[field] = setTimeout(() => {
+          delete savedTimersRef.current[field]
+          setFieldFeedback(prev => {
+            if (prev[field] !== 'saved') return prev
+            const next = { ...prev }
+            delete next[field]
+            return next
+          })
+        }, SAVED_VISIBLE_MS)
+      }
+      const clearAllFeedback = () => {
+        for (const timer of Object.values(savedTimersRef.current)) clearTimeout(timer)
+        savedTimersRef.current = {}
+        setFieldFeedback({})
+      }
+      // The inline feedback slot of a field row (`data-feedback`). Deliberately
+      // no aria-live/role: failures go through the notice bar's role=alert.
+      const fbSpan = (key, slotKey = key) => {
+        const kind = fieldFeedback[key]
+        if (kind === undefined) return null
+        return h('span', {
+          style: kind === 'saved' ? S.feedbackOk : kind === 'warn' ? S.feedbackWarn : S.feedback,
+          'data-feedback': slotKey,
+          'data-feedback-state': kind,
+        },
+        kind === 'saved' ? t('saveSaved') : kind === 'saving' ? t('saveSaving') : t('autosaveInvalid'))
       }
       const [scope, setScope] = useState(() => readScopeChoice() || GLOBAL_SCOPE)
       const [comboTab, setComboTab] = useState('orchestrator')
@@ -2218,15 +2280,23 @@ window.__ModuleLoader__.load({
       // the Host's fence chain (`expectedRevision ?? pendingRevision ??
       // snapshot.revision`) so a Retry after a conflict never re-sends a stale
       // revision. `after` runs once this write settles, so a queued change
-      // never overlaps it.
-      const commit = async (next, scopePath, base, after, unsetLeaves = null) => {
+      // never overlaps it. `field` is the edited field's key: it routes the
+      // inline row feedback (03-ia-design-spec-v2 §6.2, 05 §3.2-2).
+      const commit = async (next, scopePath, base, after, unsetLeaves = null, field = null) => {
         if (!mutate || !writable) { if (after) after(); return }
         const errors = validate(next, t)
         if (errors.length > 0) {
           // Validation feedback lives on the field rows only: the notice bar
           // is reserved for writes that were sent and refused/threw.
-          applyValidateErrors(errorsToFields(errors, t))
+          const invalidFields = errorsToFields(errors, t)
+          applyValidateErrors(invalidFields)
           pendingRef.current = null
+          // A legal field blocked by another field's error shows the shared
+          // warning on its own row; the invalid fields keep their own red text.
+          if (field !== null && !Object.hasOwn(invalidFields, field)) {
+            clearSavedTimer(field)
+            setFieldFeedbackKind(field, 'warn')
+          }
           if (after) after()
           return
         }
@@ -2241,6 +2311,12 @@ window.__ModuleLoader__.load({
           if (after) after()
           return
         }
+        // 「保存中」 only once the write is actually in flight and still
+        // unsettled after SAVING_VISIBLE_AFTER_MS — fast writes skip it.
+        let savingTimer = null
+        if (field !== null) {
+          savingTimer = setTimeout(() => { savingTimer = null; setFieldFeedbackKind(field, 'saving') }, SAVING_VISIBLE_AFTER_MS)
+        }
         pendingRef.current = true
         try {
           const ok = await mutate(ops)
@@ -2249,23 +2325,33 @@ window.__ModuleLoader__.load({
             setDraft(null)
             setNotice(null)
             pendingRef.current = null
+            // Success lands on the edited field's row; the notice stays gone.
+            if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+            if (field !== null) showSavedFeedback(field)
           } else {
             // Host refused (e.g. a concurrent edit): keep the latest values so
             // Retry re-commits them; the revision is resolved by the Host.
-            pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
+            if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+            if (field !== null) setFieldFeedbackKind(field, null)
+            pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
             setNotice({ kind: 'error', text: t('refused'), retry: true })
           }
         } catch (error) {
-          pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves }
+          if (savingTimer !== null) { clearTimeout(savingTimer); savingTimer = null }
+          if (field !== null) setFieldFeedbackKind(field, null)
+          pendingRef.current = { values: next, scope: effectiveScope, unsetLeaves, field }
           setNotice({ kind: 'error', text: t('failed', { error: String(error && error.message ? error.message : error) }), retry: true })
         } finally {
+          if (savingTimer !== null) clearTimeout(savingTimer)
           if (after) after()
         }
       }
 
       // Apply a local change and autosave it. `debounce` defers the write for
-      // keystroke-driven fields; all other controls write immediately.
-      const change = (transform, { debounce = false, unsetLeaves = null } = {}) => {
+      // keystroke-driven fields; all other controls write immediately. `field`
+      // is the edited field's key — it rides through the queue and the pending
+      // write so the row feedback always lands on the edited row.
+      const change = (transform, { field = null, debounce = false, unsetLeaves = null } = {}) => {
         const base = baseRef.current !== null && baseRef.current.scope === effectiveScope
           ? baseRef.current : { values: accepted }
         const next = transform(values)
@@ -2274,7 +2360,7 @@ window.__ModuleLoader__.load({
         // A write is in flight: park this change and commit it once the
         // previous one settles, so two writes never share a revision window.
         if (pendingRef.current === true) {
-          queuedRef.current = { transform, unsetLeaves }
+          queuedRef.current = { transform, unsetLeaves, field }
           return
         }
         const run = () => {
@@ -2284,8 +2370,8 @@ window.__ModuleLoader__.load({
             if (queued === null) return
             // Re-run the parked change against the state the settled write left.
             const latest = baseRef.current !== null && baseRef.current.scope === effectiveScope ? baseRef.current.values : serverAccepted
-            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves)
-          }, unsetLeaves)
+            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves, queued.field)
+          }, unsetLeaves, field)
         }
         if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
         if (debounce) timerRef.current = setTimeout(() => { timerRef.current = null; run() }, AUTOSAVE_DEBOUNCE_MS)
@@ -2297,13 +2383,14 @@ window.__ModuleLoader__.load({
         if (pending === null || typeof pending !== 'object') return
         const base = baseRef.current !== null && baseRef.current.scope === pending.scope ? baseRef.current.values : serverAccepted
         pendingRef.current = null
-        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null)
+        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null, pending.field ?? null)
       }
 
       const selectScope = (next) => {
         // Scope changes are local navigation only; no config value changes.
         setDraft(null)
         setNotice(null)
+        clearAllFeedback()
         setComboTab('orchestrator')
         setAskMode('auto')
         setExtraToolsText(null)
@@ -2315,7 +2402,7 @@ window.__ModuleLoader__.load({
       const toggleScoped = (checked) => {
         setScope(GLOBAL_SCOPE)
         writeScopeChoice(GLOBAL_SCOPE)
-        change(current => ({ ...current, workspaceScoped: checked }))
+        change(current => ({ ...current, workspaceScoped: checked }), { field: 'workspaceScoped' })
       }
 
       const onRoute = (role, field, value) => {
@@ -2331,7 +2418,7 @@ window.__ModuleLoader__.load({
           if (field === 'provider') updated.model = ''
           if (field === 'provider' || field === 'model') updated.effort = ''
           return { ...current, combos: { ...current.combos, [comboTab]: { ...combo, [role]: updated } } }
-        })
+        }, { field: `${routeErrorPrefix}${role}` })
       }
 
       const addCombo = () => {
@@ -2350,7 +2437,7 @@ window.__ModuleLoader__.load({
         change(current => ({
           ...current,
           combos: { ...current.combos, [name]: { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') } },
-        }))
+        }), { field: 'comboNew' })
         setComboTab(name)
         setNewComboName('')
       }
@@ -2360,14 +2447,14 @@ window.__ModuleLoader__.load({
           const combos = { ...current.combos }
           delete combos[name]
           return { ...current, combos }
-        })
+        }, { field: 'combos' })
         if (comboTab === name) setComboTab('orchestrator')
       }
 
       const onCount = (key, text) => {
         // Invalid numbers are kept in the draft and flagged but NOT written.
         const value = text === '' ? '' : Number(text)
-        change(current => ({ ...current, [key]: value }), { debounce: true })
+        change(current => ({ ...current, [key]: value }), { field: key, debounce: true })
         const limit = LIMITS[key]
         if (value === '' || !Number.isInteger(value) || value < limit.min || value > limit.max) {
           setFieldError(key, t('errRange', { min: limit.min, max: limit.max }))
@@ -2401,11 +2488,12 @@ window.__ModuleLoader__.load({
           checked: values[key] === true,
           disabled: decisionDisabled,
           'data-field': key,
-          onChange: event => { change(current => ({ ...current, [key]: event.target.checked })) },
+          onChange: event => { change(current => ({ ...current, [key]: event.target.checked }), { field: key }) },
         }),
         h('div', {},
           h('label', { htmlFor: `dsh-orchestrator-${key}`, style: S.label }, t(label)),
           h('p', { style: S.hint }, t(hint)),
+          fbSpan(key),
         ),
       )
       const decisionBody = h('div', { 'data-role': 'decision' },
@@ -2425,19 +2513,19 @@ window.__ModuleLoader__.load({
         h('section', { style: S.section, 'data-role': 'decision-backend' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionBackendTitle'))),
           h('div', { style: S.grid },
-            h(Field, { label: t('decisionBackendLabel'), hint: t('decisionBackendHint'), field: 'decisionBackend' },
+            h(Field, { label: t('decisionBackendLabel'), hint: t('decisionBackendHint'), field: 'decisionBackend', feedback: fbSpan('decisionBackend') },
               h('select', {
                 style: S.control,
                 value: values.decisionBackend,
                 disabled: decisionDisabled,
                 'aria-label': t('decisionBackendLabel'),
                 'data-field': 'decisionBackend',
-                onChange: event => { change(current => ({ ...current, decisionBackend: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionBackend: event.target.value }), { field: 'decisionBackend' }) },
               },
               h('option', { value: 'native' }, t('decisionBackendNative')),
               h('option', { value: 'go' }, t('decisionBackendGo'))),
             ),
-            h(Field, { label: t('decisionModelLabel'), hint: t('decisionModelHint'), field: 'decisionModel' },
+            h(Field, { label: t('decisionModelLabel'), hint: t('decisionModelHint'), field: 'decisionModel', feedback: fbSpan('decisionModel') },
               h('input', {
                 style: S.control,
                 type: 'text',
@@ -2446,10 +2534,10 @@ window.__ModuleLoader__.load({
                 placeholder: t('decisionModelPlaceholder'),
                 'aria-label': t('decisionModelLabel'),
                 'data-field': 'decisionModel',
-                onChange: event => { change(current => ({ ...current, decisionModel: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionModel: event.target.value }), { field: 'decisionModel' }) },
               }),
             ),
-            h(Field, { label: t('decisionTimeoutLabel'), hint: t('decisionTimeoutHint'), field: 'decisionTimeoutMs' },
+            h(Field, { label: t('decisionTimeoutLabel'), hint: t('decisionTimeoutHint'), field: 'decisionTimeoutMs', feedback: fbSpan('decisionTimeoutMs') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2464,7 +2552,7 @@ window.__ModuleLoader__.load({
               }),
               fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs' }, fieldErrors.decisionTimeoutMs) : null,
             ),
-            h(Field, { label: t('decisionRetentionLabel'), hint: t('decisionRetentionHint'), field: 'decisionLogRetentionDays' },
+            h(Field, { label: t('decisionRetentionLabel'), hint: t('decisionRetentionHint'), field: 'decisionLogRetentionDays', feedback: fbSpan('decisionLogRetentionDays') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2521,19 +2609,19 @@ window.__ModuleLoader__.load({
         h('section', { style: S.section, 'data-role': 'decision-review' },
           h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('decisionReviewTitle2'))),
           h('div', { style: S.grid },
-            h(Field, { label: t('decisionReviewModeLabel'), hint: t('decisionReviewModeHint'), field: 'decisionReviewMode' },
+            h(Field, { label: t('decisionReviewModeLabel'), hint: t('decisionReviewModeHint'), field: 'decisionReviewMode', feedback: fbSpan('decisionReviewMode') },
               h('select', {
                 style: S.control,
                 value: values.decisionReviewMode,
                 disabled: decisionDisabled,
                 'aria-label': t('decisionReviewModeLabel'),
                 'data-field': 'decisionReviewMode',
-                onChange: event => { change(current => ({ ...current, decisionReviewMode: event.target.value })) },
+                onChange: event => { change(current => ({ ...current, decisionReviewMode: event.target.value }), { field: 'decisionReviewMode' }) },
               },
               h('option', { value: 'hint' }, t('decisionReviewModeHintOption')),
               h('option', { value: 'gate' }, t('decisionReviewModeGateOption'))),
             ),
-            h(Field, { label: t('decisionThresholdLabel'), hint: t('decisionThresholdHint'), field: 'decisionReviewThreshold' },
+            h(Field, { label: t('decisionThresholdLabel'), hint: t('decisionThresholdHint'), field: 'decisionReviewThreshold', feedback: fbSpan('decisionReviewThreshold') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2549,7 +2637,7 @@ window.__ModuleLoader__.load({
                   const next = raw === '' ? '' : Number(raw)
                   // An out-of-range ratio stays in the draft so the field shows
                   // what was typed; it is simply not written until it is valid.
-                  change(current => ({ ...current, decisionReviewThreshold: next }), { debounce: true })
+                  change(current => ({ ...current, decisionReviewThreshold: next }), { field: 'decisionReviewThreshold', debounce: true })
                   if (next === '' || !Number.isFinite(next) || next < 0 || next > 1) {
                     setFieldError('decisionReviewThreshold', t('errThreshold'))
                   } else {
@@ -2581,6 +2669,7 @@ window.__ModuleLoader__.load({
             h('div', {},
               h('label', { htmlFor: 'dsh-orchestrator-workspace-scoped', style: S.label }, t('workspaceScopedTitle')),
               h('p', { style: S.hint }, t(scoped ? 'workspaceScopedOn' : 'workspaceScopedOff')),
+              fbSpan('workspaceScoped'),
             ),
           ),
           scoped
@@ -2598,7 +2687,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle'))),
             h('p', { style: S.hint }, t('comboScopeHint')))
           : h('section', { style: S.section, 'data-role': 'combos' },
-            h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle'))),
+            h('div', { style: S.sectionHead }, h('h4', { style: S.sectionTitle }, t('combosTitle')), fbSpan('combos')),
             h('div', { style: S.scopeGroup },
               h('button', {
                 key: 'orchestrator',
@@ -2647,7 +2736,8 @@ window.__ModuleLoader__.load({
               }, t('comboNew'))),
               fieldErrors.comboNew !== undefined
                 ? h('p', { style: S.error, id: 'dsh-orc-cfg-combo-new-error', 'data-error': 'comboNew' }, fieldErrors.comboNew)
-                : null),
+                : null,
+              fbSpan('comboNew')),
         catalog.status === 'loading' ? h('p', { style: S.hint }, t('catalogLoading')) : null,
         catalog.status === 'error' ? h('p', { style: S.hint }, t('catalogError')) : null,
         h(RoleSection, {
@@ -2659,6 +2749,7 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}planner`] ?? null,
+          feedback: fbSpan(`${routeErrorPrefix}planner`, 'planner'),
         }),
         h(RoleSection, {
           role: 'executor',
@@ -2669,6 +2760,7 @@ window.__ModuleLoader__.load({
           disabled,
           onRoute,
           error: fieldErrors[`${routeErrorPrefix}executor`] ?? null,
+          feedback: fbSpan(`${routeErrorPrefix}executor`, 'executor'),
         }),
         h('section', { style: S.section, 'data-role': 'loop' },
           h('div', { style: S.sectionHead },
@@ -2682,11 +2774,12 @@ window.__ModuleLoader__.load({
               checked: values.enabled,
               disabled,
               'data-field': 'enabled',
-              onChange: event => { change(current => ({ ...current, enabled: event.target.checked })) },
+              onChange: event => { change(current => ({ ...current, enabled: event.target.checked }), { field: 'enabled' }) },
             }),
             h('div', {},
               h('label', { htmlFor: 'dsh-orchestrator-enabled', style: S.label }, t('enabledTitle')),
               h('p', { style: S.hint }, t(values.enabled ? 'enabledHintOn' : 'enabledHintOff')),
+              fbSpan('enabled'),
             ),
           ),
           h('div', { style: S.switchRow },
@@ -2697,17 +2790,18 @@ window.__ModuleLoader__.load({
               checked: values.quotaEnabled,
               disabled: disabled || scopedPath !== null,
               'data-field': 'quotaEnabled',
-              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked })) },
+              onChange: event => { change(current => ({ ...current, quotaEnabled: event.target.checked }), { field: 'quotaEnabled' }) },
             }),
             h('div', {},
               h('label', { htmlFor: 'dsh-orchestrator-quota', style: S.label }, t('quotaTitle')),
               h('p', { style: S.hint },
                 t(values.quotaEnabled ? 'quotaHintOn' : 'quotaHintOff'),
                 scopedPath !== null ? ` ${t('quotaScopeOnly')}` : ''),
+              fbSpan('quotaEnabled'),
             ),
           ),
           h('div', { style: S.grid },
-            h(Field, { label: t('stepCapLabel'), hint: t('stepCapHint'), field: 'executorStepCap' },
+            h(Field, { label: t('stepCapLabel'), hint: t('stepCapHint'), field: 'executorStepCap', feedback: fbSpan('executorStepCap') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2722,7 +2816,7 @@ window.__ModuleLoader__.load({
               }),
               fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap' }, fieldErrors.executorStepCap) : null,
             ),
-            h(Field, { label: t('failLabel'), hint: t('failHint'), field: 'toolFailThreshold' },
+            h(Field, { label: t('failLabel'), hint: t('failHint'), field: 'toolFailThreshold', feedback: fbSpan('toolFailThreshold') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2737,7 +2831,7 @@ window.__ModuleLoader__.load({
               }),
               fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold' }, fieldErrors.toolFailThreshold) : null,
             ),
-            h(Field, { label: t('roundsLabel'), hint: t('roundsHint'), field: 'maxReviewRounds' },
+            h(Field, { label: t('roundsLabel'), hint: t('roundsHint'), field: 'maxReviewRounds', feedback: fbSpan('maxReviewRounds') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2766,15 +2860,16 @@ window.__ModuleLoader__.load({
               checked: values.parallelEnabled,
               disabled,
               'data-field': 'parallelEnabled',
-              onChange: event => { change(current => ({ ...current, parallelEnabled: event.target.checked })) },
+              onChange: event => { change(current => ({ ...current, parallelEnabled: event.target.checked }), { field: 'parallelEnabled' }) },
             }),
             h('div', {},
               h('label', { htmlFor: 'dsh-orchestrator-parallel', style: S.label }, t('parallelTitle')),
               h('p', { style: S.hint }, t(values.parallelEnabled ? 'parallelHintOn' : 'parallelHintOff')),
+              fbSpan('parallelEnabled'),
             ),
           ),
           h('div', { style: S.grid },
-            h(Field, { label: t('maxParallelLabel'), hint: t('maxParallelHint'), field: 'maxParallelTasks' },
+            h(Field, { label: t('maxParallelLabel'), hint: t('maxParallelHint'), field: 'maxParallelTasks', feedback: fbSpan('maxParallelTasks') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2789,7 +2884,7 @@ window.__ModuleLoader__.load({
               }),
               fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks' }, fieldErrors.maxParallelTasks) : null,
             ),
-            h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs' },
+            h(Field, { label: t('taskTimeoutLabel'), hint: t('taskTimeoutHint'), field: 'taskTimeoutMs', feedback: fbSpan('taskTimeoutMs') },
               h('input', {
                 style: S.control,
                 type: 'number',
@@ -2804,7 +2899,7 @@ window.__ModuleLoader__.load({
               }),
               fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs' }, fieldErrors.taskTimeoutMs) : null,
             ),
-            h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy' },
+            h(Field, { label: t('failurePolicyLabel'), hint: t('failurePolicyHint'), field: 'parallelFailurePolicy', feedback: fbSpan('parallelFailurePolicy') },
               h('select', {
                 style: S.control,
                 value: values.parallelFailurePolicy,
@@ -2813,7 +2908,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'parallelFailurePolicy',
                 onChange: event => {
                   const next = event.target.value === 'fail-fast' ? 'fail-fast' : 'continue'
-                  change(current => ({ ...current, parallelFailurePolicy: next }))
+                  change(current => ({ ...current, parallelFailurePolicy: next }), { field: 'parallelFailurePolicy' })
                 },
               },
               h('option', { value: 'continue' }, t('failurePolicyContinue')),
@@ -2839,7 +2934,7 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 askStyle: encodeAskStyle(next, parts.fixed, parts.custom),
-              }))
+              }), { field: 'askStyle' })
             }
             const toggleFixed = (category, checked) => {
               const fixed = checked
@@ -2848,7 +2943,7 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 askStyle: encodeAskStyle('custom', fixed, parts.custom),
-              }))
+              }), { field: 'askStyle' })
             }
             const modeRow = h('div', { style: S.field, 'data-field-row': 'askStyle' },
               h('label', { style: S.label }, t('askStyleMode')),
@@ -2864,6 +2959,7 @@ window.__ModuleLoader__.load({
                 t(scopedPath !== null ? 'askStyleInherit' : 'askStyleUnset')),
               h('option', { value: 'none' }, t('askStyleNone')),
               h('option', { value: 'custom' }, t('askStyleCustom'))),
+              fbSpan('askStyle'),
             )
             const fixedRows = ASK_STYLE_FIXED.map(category => h('div', { key: category, style: S.switchRow },
               h('input', {
@@ -2892,7 +2988,7 @@ window.__ModuleLoader__.load({
                   change(current => ({
                     ...current,
                     askStyle: encodeAskStyle('custom', parts.fixed, custom),
-                  }), { debounce: true })
+                  }), { field: 'askStyle', debounce: true })
                 },
               }),
             )
@@ -2921,12 +3017,13 @@ window.__ModuleLoader__.load({
               change(current => ({
                 ...current,
                 plannerExtraTools: parseExtraToolsText(raw),
-              }), { debounce: true })
+              }), { field: 'plannerExtraTools', debounce: true })
             }
             const resetToGlobal = () => {
               setExtraToolsText(null)
               setExtraToolsReset(true)
               change(current => ({ ...current, plannerExtraTools: globalDraft.plannerExtraTools }), {
+                field: 'plannerExtraTools',
                 unsetLeaves: [['plannerExtraTools']],
               })
             }
@@ -3093,6 +3190,7 @@ window.__ModuleLoader__.load({
               fieldError !== null
                 ? h('span', { style: S.error, 'data-error': 'plannerExtraTools' }, fieldError)
                 : null,
+              fbSpan('plannerExtraTools'),
               scopedPath !== null
                 ? h('div', { style: S.scopeGroup },
                   h('span', { style: S.hint }, t(hasOverride ? 'plannerExtraToolsOverridden' : 'plannerExtraToolsInherited')),
@@ -3186,7 +3284,7 @@ window.__ModuleLoader__.load({
         ),
         pageTab === 'decision' ? decisionBody : loopBody,
         h('div', { style: S.footer, 'data-footer': 'save' },
-          h('p', { style: notice && notice.kind === 'error' ? S.error : notice && notice.kind === 'saved' ? S.saved : S.status, role: 'status' },
+          h('p', { style: notice && notice.kind === 'error' ? S.error : S.status, role: 'status' },
             notice
               ? notice.text
               : `${t('currentTitle')}: ${snapshot.value && snapshot.value.enabled === true ? '' : `${t('currentOff')} · `}${routeText(activeRoutes.planner, t)} → ${routeText(activeRoutes.executor, t)} · ${t('comboCurrent')}: ${comboTab === 'orchestrator' ? 'orchestrator' : `orchestrator-${comboTab}`}${scopedPath === null ? '' : ` · ${scopedPath}`}`),
