@@ -293,6 +293,24 @@ export interface RoleUnitState extends RoleEvent {
   taskItems: PhaseTaskItem[]
   /** Authoritative task result summaries for the current/latest review cycle. */
   lastTaskResults: TaskResultSummary[]
+  /** Completed phase summaries & replies, oldest first, capped at `PHASE_LOG_CAP`. */
+  phaseLog: PhaseLogEntry[]
+}
+
+/** One completed phase retained in `RoleUnitState.phaseLog` for the client Inspector. */
+export interface PhaseLogEntry {
+  openSeq: number
+  role: Role
+  openReason: RoleReason
+  closedReason: RoleReason | 'direct'
+  reviewRound: number
+  startedAt: number
+  closedAt: number
+  model?: RoleSelection | null
+  phase?: RoleActivity
+  phaseSteps?: number
+  replies: PhaseReply[]
+  summary?: string
 }
 
 /**
@@ -363,6 +381,9 @@ export const REPLY_MAX_CHARS = 4000
 
 /** Maximum replies retained per phase card. */
 export const PHASE_REPLIES_CAP = 12
+
+/** Maximum completed phase entries retained in `RoleUnitState.phaseLog`. */
+export const PHASE_LOG_CAP = 20
 
 /** Maximum number of structured tasks allowed in one plan DAG. */
 export const MAX_PLAN_TASKS = 20
