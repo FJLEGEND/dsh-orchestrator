@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.2 (Unreleased)
+
+### Fixed
+
+- **Config page autosave no longer interrupts typing**: every text and number input on the Orchestrator configuration page now only updates the local draft while typing; the single save is issued when the input loses focus (blur). Previously text fields wrote on every keystroke and number/ratio fields wrote after a 400 ms debounce, so the post-write state refresh could interrupt input. Checkboxes and selects keep saving immediately. An uncommitted typed draft is flushed once when switching scope, page tab or combination tab, or when the page unmounts; a blur that arrives while another write is in flight is parked behind it, and a newer draft typed during an in-flight write survives that write settling. Invalid numbers are still flagged in place and never written.
+
 ## 1.10.1 (2026-12-19)
 
 ### Fixed

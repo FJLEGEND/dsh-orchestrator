@@ -27,7 +27,7 @@ Planner and executor on the same provider + model + effort means nothing to orch
 
 ## Autosave
 
-Every change in the settings page is written immediately (number fields after a 400 ms debounce); there is no Save button. Invalid numbers are flagged in place and are not written. If a write is refused, the page keeps the value and offers **Retry**.
+There is no Save button. Checkboxes and selects write immediately. Text and number inputs (manual model id, decision model id, extra planner tools, custom ask-style text, loop/decision limits and ratios) only update the local draft while typing — nothing is written per keystroke and no timer fires while the field stays focused. The single write happens when the input loses focus (blur); switching scope, page tab or combination tab, or unmounting the page, flushes an uncommitted typed draft first. Invalid numbers are flagged in place and are not written (not even on blur). If a write is refused, the page keeps the value and offers **Retry**; a newer draft made while a write is in flight is queued behind it and survives the write settling.
 
 ## Tool catalog RPC
 
