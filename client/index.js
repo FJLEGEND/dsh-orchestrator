@@ -1947,7 +1947,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, error, errorId, feedback = null }) {
+    function RoleSection({ role, t, values, groups, catalogStatus, disabled, onRoute, onRouteCommit = null, onRouteType = null, error, errorId, feedback = null }) {
       // A route error marks every control of the route invalid (the failure is
       // about the route as a whole); aria-describedby targets the section's
       // `data-error` node. Cleared together with the error (defect 2).
@@ -2007,7 +2007,10 @@ window.__ModuleLoader__.load({
                 'aria-label': `${role === 'planner' ? 'Planner' : 'Executor'} ${t('model')}`,
                 'data-field': `${role}.model`,
                 ...invalidProps,
-                onChange: event => { onRoute(role, 'model', event.target.value) },
+                // Free-text model id: typing only updates the draft; the write
+                // fires on blur (or when the route changes / the page is left).
+                onChange: event => { (onRouteType || onRoute)(role, 'model', event.target.value) },
+                onBlur: () => { if (onRouteCommit !== null) onRouteCommit() },
               })
               : h('select', {
                 style: S.control,
@@ -2058,13 +2061,12 @@ window.__ModuleLoader__.load({
      *   workspace scope is selected. `workspaceScoped` (default on) decides
      *   whether the Host applies them.
      */
-    /** Debounce delay for number inputs and the new-combo name. */
-    const AUTOSAVE_DEBOUNCE_MS = 400
     /** Tab order of the four configuration sections (03-ia-design-spec-v2 §2). */
     const TAB_KEYS = ['models', 'loop', 'decision', 'tools']
     // Inline write feedback (per field row): a write that settles within
     // SAVING_VISIBLE_AFTER_MS never flashes 「保存中」; 「已保存」 stays for
-    // SAVED_VISIBLE_MS. The debounce window itself stays silent.
+    // SAVED_VISIBLE_MS. Typing in a text/number field writes nothing until
+    // the field loses focus, so the typing window stays silent too.
     const SAVING_VISIBLE_AFTER_MS = 150
     const SAVED_VISIBLE_MS = 2500
 
@@ -2222,8 +2224,18 @@ window.__ModuleLoader__.load({
       // pending write, and a change parked behind an in-flight write.
       const baseRef = useRef(null)
       const pendingRef = useRef(null)
-      const timerRef = useRef(null)
       const queuedRef = useRef(null)
+      // Typed-but-uncommitted draft (text/number inputs write on blur, never
+      // per keystroke). `dirty` marks a draft that still has to be handed to
+      // the write path; `values` is the latest draft, and `field` its
+      // row-feedback key. Comparing `values` by reference on a write's success
+      // lets it clear only the draft it actually saved — a newer draft typed
+      // while that write was in flight survives.
+      const dirtyRef = useRef(false)
+      const draftValuesRef = useRef(null)
+      const draftFieldRef = useRef(null)
+      // Latest `flushTyped`, for the unmount cleanup registered once on mount.
+      const flushRef = useRef(null)
       const catalogLiveRef = useRef(false)
       const catalogInFlightRef = useRef(false)
       const loadToolCatalog = () => {
@@ -2270,6 +2282,12 @@ window.__ModuleLoader__.load({
       useEffect(() => (workspaceStore === null
         ? undefined
         : workspaceStore.subscribe(() => { setWorkspaceRows(workspaceStore.snapshot()) })), [])
+      // Leaving the page (panel closed, host unmounted the body): commit an
+      // uncommitted typed draft instead of dropping it. `flushRef` always
+      // points at the latest render's flushTyped.
+      useEffect(() => () => {
+        if (flushRef.current !== null) flushRef.current()
+      }, [])
       // Tool catalog (03-ia-design-spec-v2 §8.3, 05 §2.3): two effects so a
       // response in flight is never dropped by a tab change.
       // - Mount effect: one fetch on mount regardless of the active tab; the
@@ -2478,6 +2496,7 @@ window.__ModuleLoader__.load({
       const commit = async (next, scopePath, base, after, unsetLeaves = null, field = null) => {
         if (!mutate || !writable) { if (after) after(); return }
         const errors = validate(next, t)
+
         if (errors.length > 0) {
           // Validation feedback lives on the field rows only: the notice bar
           // is reserved for writes that were sent and refused/threw.
@@ -2498,7 +2517,9 @@ window.__ModuleLoader__.load({
           ? diffOps(base, next)
           : workspaceOps(globalDraft, scopePath, next, previousOverride, unsetLeaves === null ? undefined : { unset: unsetLeaves })
         if (ops.length === 0) {
-          setDraft(null)
+          // Nothing to write: only the draft that produced these ops may be
+          // dropped; a newer draft typed meanwhile stays on screen.
+          clearDraftIfSaved(next)
           setNotice(null)
           pendingRef.current = null
           if (after) after()
@@ -2515,7 +2536,10 @@ window.__ModuleLoader__.load({
           const ok = await mutate(ops)
           if (ok) {
             baseRef.current = { values: next, scope: effectiveScope }
-            setDraft(null)
+            // Clear the draft only when it is still exactly what was saved.
+            // A newer draft (typed while this write was in flight, or parked
+            // behind it) survives so in-progress input is never wiped.
+            clearDraftIfSaved(next)
             setNotice(null)
             pendingRef.current = null
             // Success lands on the edited field's row; the notice stays gone.
@@ -2544,35 +2568,104 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // Apply a local change and autosave it. `debounce` defers the write for
-      // keystroke-driven fields; all other controls write immediately. `field`
-      // is the edited field's key — it rides through the queue and the pending
-      // write so the row feedback always lands on the edited row.
-      const change = (transform, { field = null, debounce = false, unsetLeaves = null } = {}) => {
+      // A successful (or no-op) write drops the draft only when it is still
+      // exactly what was saved: `next === draftValuesRef.current` is the saved
+      // draft itself. An immediate control change made while this write was in
+      // flight supersedes the draft with its own `next` (dirtyRef false, change
+      // parked in queuedRef); an uncommitted typed draft keeps dirtyRef true
+      // and is flushed by the settle path instead.
+      const clearDraftIfSaved = (next) => {
+        const sameDraft = draftValuesRef.current === next
+        const superseded = !dirtyRef.current && queuedRef.current === null && draftValuesRef.current !== null
+        if (!sameDraft && !superseded) return
+        draftValuesRef.current = null
+        draftFieldRef.current = null
+        setDraft(null)
+      }
+
+      // One write pass. `after` runs once the write settles, so a queued
+      // immediate change never overlaps it; then a draft that is still dirty
+      // (typed, not yet handed to a write — e.g. its blur arrived while this
+      // write was in flight) is flushed next.
+      const run = (next, baseValues, unsetLeaves, field) => {
+        void commit(next, scopedPath, baseValues, () => {
+          const queued = queuedRef.current
+          if (queued !== null) {
+            queuedRef.current = null
+            // Re-run the parked immediate change against the state the settled write left.
+            const latest = baseRef.current !== null && baseRef.current.scope === effectiveScope ? baseRef.current.values : serverAccepted
+            run(queued.transform(latest), latest, queued.unsetLeaves, queued.field)
+            return
+          }
+          flushTyped()
+        }, unsetLeaves, field)
+      }
+
+      // Hand the latest typed draft to the write path, at most once. Called on
+      // blur and as a fallback when navigation or unmount would drop the
+      // draft. An invalid draft never reaches mutate (commit validates and
+      // flags the field rows); an unchanged draft yields zero ops and no
+      // write. While any write is unsettled (in flight, or refused awaiting
+      // Retry) the draft stays dirty and the settle path flushes it later.
+      // Returns 'clean' (nothing pending), 'pending' (a write is in flight;
+      // still dirty), 'invalid' (validation failed; nothing was sent) or
+      // 'flushed' (handed to the write path).
+      const flushTyped = () => {
+        if (!dirtyRef.current) return 'clean'
+        const draftValues = draftValuesRef.current
+        if (draftValues === null) { dirtyRef.current = false; return 'clean' }
+        // A write is in flight: stay dirty; its settle path flushes us next.
+        if (pendingRef.current === true) return 'pending'
+        // A previously refused write no longer offers Retry once a newer edit
+        // happened (the notice was cleared); this newer draft supersedes it.
+        pendingRef.current = null
+        dirtyRef.current = false
+        if (!mutate || !writable) return 'clean'
+        const invalid = validate(draftValues, t).length > 0
+        const base = baseRef.current !== null && baseRef.current.scope === effectiveScope
+          ? baseRef.current.values : accepted
+        run(draftValues, base, null, draftFieldRef.current)
+        return invalid ? 'invalid' : 'flushed'
+      }
+      flushRef.current = flushTyped
+
+      // Apply an immediate control change (checkbox, select, button) and
+      // autosave it at once. `field` is the edited field's key — it rides
+      // through the queue and the pending write so the row feedback always
+      // lands on the edited row.
+      const change = (transform, { field = null, unsetLeaves = null } = {}) => {
         const base = baseRef.current !== null && baseRef.current.scope === effectiveScope
           ? baseRef.current : { values: accepted }
         const next = transform(values)
+        draftValuesRef.current = next
+        draftFieldRef.current = field
         setDraft({ values: next })
         setNotice(null)
         // A write is in flight: park this change and commit it once the
         // previous one settles, so two writes never share a revision window.
+        // A typed draft that is still uncommitted stays dirty and is flushed
+        // after the parked change lands (the parked transform only carries
+        // the immediate delta, not the typed text).
         if (pendingRef.current === true) {
           queuedRef.current = { transform, unsetLeaves, field }
           return
         }
-        const run = () => {
-          queuedRef.current = null
-          void commit(next, scopedPath, base.values, () => {
-            const queued = queuedRef.current
-            if (queued === null) return
-            // Re-run the parked change against the state the settled write left.
-            const latest = baseRef.current !== null && baseRef.current.scope === effectiveScope ? baseRef.current.values : serverAccepted
-            void commit(queued.transform(latest), scopedPath, latest, undefined, queued.unsetLeaves, queued.field)
-          }, unsetLeaves, field)
-        }
-        if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null }
-        if (debounce) timerRef.current = setTimeout(() => { timerRef.current = null; run() }, AUTOSAVE_DEBOUNCE_MS)
-        else run()
+        // Written now: `next` was built from the on-screen draft, so it
+        // already carries any uncommitted typed edits.
+        dirtyRef.current = false
+        run(next, base.values, unsetLeaves, field)
+      }
+
+      // Typing in a text/number field: update only the local draft. No write
+      // fires and no timer is armed — the single write happens on blur
+      // (`flushTyped`), or on a navigation/unmount fallback.
+      const typeChange = (transform, { field = null, unsetLeaves = null } = {}) => {
+        const next = transform(values)
+        draftValuesRef.current = next
+        draftFieldRef.current = field
+        dirtyRef.current = true
+        setDraft({ values: next })
+        setNotice(null)
       }
 
       const retry = () => {
@@ -2580,11 +2673,13 @@ window.__ModuleLoader__.load({
         if (pending === null || typeof pending !== 'object') return
         const base = baseRef.current !== null && baseRef.current.scope === pending.scope ? baseRef.current.values : serverAccepted
         pendingRef.current = null
-        void commit(pending.values, scopedPath, base, undefined, pending.unsetLeaves ?? null, pending.field ?? null)
+        void commit(pending.values, scopedPath, base, () => { flushTyped() }, pending.unsetLeaves ?? null, pending.field ?? null)
       }
 
       const selectScope = (next) => {
-        // Scope changes are local navigation only; no config value changes.
+        // Leaving this scope: commit an uncommitted typed draft (for the
+        // scope being left) instead of silently dropping it.
+        flushTyped()
         setDraft(null)
         setNotice(null)
         clearAllFeedback()
@@ -2606,6 +2701,9 @@ window.__ModuleLoader__.load({
       // tool-candidate popover collapses, everything else (notice, row
       // feedback, drafts) persists across tabs because all panels stay mounted.
       const selectTab = (key) => {
+        // Switching tabs unmounts/hides the edited input; commit any pending
+        // typed draft first so nothing is lost.
+        flushTyped()
         setSuggestOpen(false)
         setPageTab(key)
       }
@@ -2637,20 +2735,26 @@ window.__ModuleLoader__.load({
         focusTabId(next)
       }
 
+      const routeTransform = (role, field, value) => (current) => {
+        if (comboTab === 'orchestrator') {
+          const next = { ...current, [role]: { ...current[role], [field]: value } }
+          if (field === 'provider') next[role].model = ''
+          if (field === 'provider' || field === 'model') next[role].effort = ''
+          return next
+        }
+        const combo = current.combos[comboTab] || { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') }
+        const updated = { ...combo[role], [field]: value }
+        if (field === 'provider') updated.model = ''
+        if (field === 'provider' || field === 'model') updated.effort = ''
+        return { ...current, combos: { ...current.combos, [comboTab]: { ...combo, [role]: updated } } }
+      }
+      // Route controls: selects write immediately; the free-text manual model
+      // input only drafts while typing (`onRouteType`) and writes on blur.
       const onRoute = (role, field, value) => {
-        change(current => {
-          if (comboTab === 'orchestrator') {
-            const next = { ...current, [role]: { ...current[role], [field]: value } }
-            if (field === 'provider') next[role].model = ''
-            if (field === 'provider' || field === 'model') next[role].effort = ''
-            return next
-          }
-          const combo = current.combos[comboTab] || { planner: routeOf(null, 'planner'), executor: routeOf(null, 'executor') }
-          const updated = { ...combo[role], [field]: value }
-          if (field === 'provider') updated.model = ''
-          if (field === 'provider' || field === 'model') updated.effort = ''
-          return { ...current, combos: { ...current.combos, [comboTab]: { ...combo, [role]: updated } } }
-        }, { field: `${routeErrorPrefix}${role}` })
+        change(routeTransform(role, field, value), { field: `${routeErrorPrefix}${role}` })
+      }
+      const onRouteType = (role, field, value) => {
+        typeChange(routeTransform(role, field, value), { field: `${routeErrorPrefix}${role}` })
       }
 
       const addCombo = () => {
@@ -2767,8 +2871,9 @@ window.__ModuleLoader__.load({
 
       const onCount = (key, text) => {
         // Invalid numbers are kept in the draft and flagged but NOT written.
+        // Typing only updates the draft; the write happens on blur.
         const value = text === '' ? '' : Number(text)
-        change(current => ({ ...current, [key]: value }), { field: key, debounce: true })
+        typeChange(current => ({ ...current, [key]: value }), { field: key })
         const limit = LIMITS[key]
         if (value === '' || !Number.isInteger(value) || value < limit.min || value > limit.max) {
           setFieldError(key, t('errRange', { min: limit.min, max: limit.max }))
@@ -2848,7 +2953,8 @@ window.__ModuleLoader__.load({
                 placeholder: t('decisionModelPlaceholder'),
                 'aria-label': t('decisionModelLabel'),
                 'data-field': 'decisionModel',
-                onChange: event => { change(current => ({ ...current, decisionModel: event.target.value }), { field: 'decisionModel' }) },
+                onChange: event => { typeChange(current => ({ ...current, decisionModel: event.target.value }), { field: 'decisionModel' }) },
+                onBlur: () => { flushTyped() },
               }),
             ),
             h(Field, { label: t('decisionTimeoutLabel'), hint: t('decisionTimeoutHint'), field: 'decisionTimeoutMs', feedback: fbSpan('decisionTimeoutMs') },
@@ -2864,6 +2970,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'decisionTimeoutMs',
                 ...invalidProps('decisionTimeoutMs'),
                 onChange: event => { onCount('decisionTimeoutMs', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.decisionTimeoutMs ? h('span', { style: S.error, 'data-error': 'decisionTimeoutMs', id: errorNodeId('decisionTimeoutMs') }, fieldErrors.decisionTimeoutMs) : null,
             ),
@@ -2880,6 +2987,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'decisionLogRetentionDays',
                 ...invalidProps('decisionLogRetentionDays'),
                 onChange: event => { onCount('decisionLogRetentionDays', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.decisionLogRetentionDays ? h('span', { style: S.error, 'data-error': 'decisionLogRetentionDays', id: errorNodeId('decisionLogRetentionDays') }, fieldErrors.decisionLogRetentionDays) : null,
             ),
@@ -2917,13 +3025,14 @@ window.__ModuleLoader__.load({
                   const next = raw === '' ? '' : Number(raw)
                   // An out-of-range ratio stays in the draft so the field shows
                   // what was typed; it is simply not written until it is valid.
-                  change(current => ({ ...current, decisionReviewThreshold: next }), { field: 'decisionReviewThreshold', debounce: true })
+                  typeChange(current => ({ ...current, decisionReviewThreshold: next }), { field: 'decisionReviewThreshold' })
                   if (next === '' || !Number.isFinite(next) || next < 0 || next > 1) {
                     setFieldError('decisionReviewThreshold', t('errThreshold'))
                   } else {
                     setFieldError('decisionReviewThreshold', null)
                   }
                 },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.decisionReviewThreshold
                 ? h('span', { style: S.error, 'data-error': 'decisionReviewThreshold', id: errorNodeId('decisionReviewThreshold') }, fieldErrors.decisionReviewThreshold)
@@ -3045,7 +3154,7 @@ window.__ModuleLoader__.load({
                 style: comboTab === 'orchestrator' ? Object.assign({}, S.button, S.scopeActive) : S.button,
                 disabled,
                 'data-combo': 'orchestrator',
-                onClick: () => { setComboTab('orchestrator') },
+                onClick: () => { flushTyped(); setComboTab('orchestrator') },
               }, t('comboDefault')),
               Object.keys(values.combos).map(name => h('div', { key: name },
                 h('button', {
@@ -3053,7 +3162,7 @@ window.__ModuleLoader__.load({
                   style: comboTab === name ? Object.assign({}, S.button, S.scopeActive) : S.button,
                   disabled,
                   'data-combo': name,
-                  onClick: () => { setComboTab(name) },
+                  onClick: () => { flushTyped(); setComboTab(name) },
                 }, `orchestrator-${name}`),
                 h('button', {
                   type: 'button',
@@ -3121,6 +3230,8 @@ window.__ModuleLoader__.load({
           catalogStatus: catalog.status,
           disabled,
           onRoute,
+          onRouteType,
+          onRouteCommit: flushTyped,
           error: fieldErrors[`${routeErrorPrefix}planner`] ?? null,
           errorId: errorNodeId(`${routeErrorPrefix}planner`),
           feedback: fbSpan(`${routeErrorPrefix}planner`, 'planner'),
@@ -3133,6 +3244,8 @@ window.__ModuleLoader__.load({
           catalogStatus: catalog.status,
           disabled,
           onRoute,
+          onRouteType,
+          onRouteCommit: flushTyped,
           error: fieldErrors[`${routeErrorPrefix}executor`] ?? null,
           errorId: errorNodeId(`${routeErrorPrefix}executor`),
           feedback: fbSpan(`${routeErrorPrefix}executor`, 'executor'),
@@ -3162,6 +3275,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'executorStepCap',
                 ...invalidProps('executorStepCap'),
                 onChange: event => { onCount('executorStepCap', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.executorStepCap ? h('span', { style: S.error, 'data-error': 'executorStepCap', id: errorNodeId('executorStepCap') }, fieldErrors.executorStepCap) : null,
             ),
@@ -3178,6 +3292,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'toolFailThreshold',
                 ...invalidProps('toolFailThreshold'),
                 onChange: event => { onCount('toolFailThreshold', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.toolFailThreshold ? h('span', { style: S.error, 'data-error': 'toolFailThreshold', id: errorNodeId('toolFailThreshold') }, fieldErrors.toolFailThreshold) : null,
             ),
@@ -3194,6 +3309,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'maxReviewRounds',
                 ...invalidProps('maxReviewRounds'),
                 onChange: event => { onCount('maxReviewRounds', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.maxReviewRounds ? h('span', { style: S.error, 'data-error': 'maxReviewRounds', id: errorNodeId('maxReviewRounds') }, fieldErrors.maxReviewRounds) : null,
             ),
@@ -3234,6 +3350,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'maxParallelTasks',
                 ...invalidProps('maxParallelTasks'),
                 onChange: event => { onCount('maxParallelTasks', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.maxParallelTasks ? h('span', { style: S.error, 'data-error': 'maxParallelTasks', id: errorNodeId('maxParallelTasks') }, fieldErrors.maxParallelTasks) : null,
             ),
@@ -3250,6 +3367,7 @@ window.__ModuleLoader__.load({
                 'data-field': 'taskTimeoutMs',
                 ...invalidProps('taskTimeoutMs'),
                 onChange: event => { onCount('taskTimeoutMs', event.target.value) },
+                onBlur: () => { flushTyped() },
               }),
               fieldErrors.taskTimeoutMs ? h('span', { style: S.error, 'data-error': 'taskTimeoutMs', id: errorNodeId('taskTimeoutMs') }, fieldErrors.taskTimeoutMs) : null,
             ),
@@ -3367,11 +3485,12 @@ window.__ModuleLoader__.load({
                 'data-field': 'askStyle.custom',
                 onChange: event => {
                   const custom = event.target.value
-                  change(current => ({
+                  typeChange(current => ({
                     ...current,
                     askStyle: encodeAskStyle('custom', parts.fixed, custom),
-                  }), { field: 'askStyle', debounce: true })
+                  }), { field: 'askStyle' })
                 },
+                onBlur: () => { flushTyped() },
               }),
             )
             return h('div', {}, modeRow, mode === 'custom'
@@ -3396,10 +3515,15 @@ window.__ModuleLoader__.load({
             const onTextChange = (raw) => {
               setExtraToolsReset(false)
               setExtraToolsText(raw)
-              change(current => ({
+              const nextTools = parseExtraToolsText(raw)
+              // Typing only drafts the change; validation feedback still
+              // updates live on the row, the write waits for blur.
+              const rowError = errorsToFields(validate({ ...values, plannerExtraTools: nextTools }, t), t).plannerExtraTools ?? null
+              setFieldError('plannerExtraTools', rowError)
+              typeChange(current => ({
                 ...current,
-                plannerExtraTools: parseExtraToolsText(raw),
-              }), { field: 'plannerExtraTools', debounce: true })
+                plannerExtraTools: nextTools,
+              }), { field: 'plannerExtraTools' })
             }
             const resetToGlobal = () => {
               setExtraToolsText(null)
@@ -3541,7 +3665,10 @@ window.__ModuleLoader__.load({
                   onTextChange(event.target.value)
                 },
                 onBlur: () => {
-                  if (fieldErrors.plannerExtraTools === undefined) setExtraToolsText(null)
+                  // Commit the typed list; keep the raw keystrokes when the
+                  // list is invalid so the user sees exactly what to fix.
+                  const outcome = flushTyped()
+                  if (outcome !== 'invalid' && outcome !== 'pending') setExtraToolsText(null)
                   setSuggestOpen(false)
                 },
                 onKeyDown: event => {

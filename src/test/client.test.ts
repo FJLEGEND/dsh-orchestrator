@@ -4679,7 +4679,14 @@ describe('settings autosave', () => {
         ...(Array.isArray(el.children) ? el.children.flatMap(child => rolesOf(child)) : []),
       ]
     }
-    return { render, byProp, rolesOf, calls }
+    // Simulate the host unmounting FormBody: run every registered effect cleanup.
+    const unmount = () => {
+      for (const effect of currentFakeEffects) {
+        effect.cleanup?.()
+        effect.cleanup = undefined
+      }
+    }
+    return { render, byProp, rolesOf, calls, unmount }
   }
 
   it('changing the enabled checkbox writes exactly once and leaves revision to the Host', async () => {
@@ -4790,7 +4797,8 @@ describe('settings autosave', () => {
     const described = byProp(after, 'id').find(p => p['id'] === 'dsh-orc-cfg-err-plannerExtraTools')
     assert.ok(described && described['data-error'] === 'plannerExtraTools', 'the described node is the data-error node')
     ;((byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools'))!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'read_file' } })
-    await new Promise(resolve => setTimeout(resolve, 500))
+    ;((byProp(after, 'data-field').find(p => p['data-field'] === 'plannerExtraTools'))!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
     const cleared = render()
     assert.equal(byProp(cleared, 'data-error').some(p => p['data-error'] === 'plannerExtraTools'), false, 'a valid value clears the error text')
     const unflagged = byProp(cleared, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
@@ -4841,16 +4849,22 @@ describe('settings autosave', () => {
     assert.equal(byProp(render(), 'data-error').some(p => p['data-error'] === 'comboNew'), false, 'a valid add clears the error')
   })
 
-  it('a valid number is written after the 400ms debounce (not before)', async () => {
+  it('a valid number is NOT written while typing and is written once on blur', async () => {
     const { render, byProp, calls } = mount({})
     const page = render()
     const input = byProp(page, 'data-field').find(p => p['data-field'] === 'maxReviewRounds')
     ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '8' } })
-    await new Promise(resolve => setTimeout(resolve, 150))
-    assert.equal(calls.length, 0, 'must not write before the debounce elapses')
-    await new Promise(resolve => setTimeout(resolve, 350))
-    assert.equal(calls.length, 1)
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 0, 'typing must never write, even after the old debounce window')
+    const typed = byProp(render(), 'data-field').find(p => p['data-field'] === 'maxReviewRounds')
+    assert.equal(typed!['value'], 8, 'the typed value stays in the draft')
+    ;(typed!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 1, 'blur issues exactly one write')
     assert.deepEqual(calls[0].ops, [{ op: 'set', path: ['maxReviewRounds'], value: 8 }])
+    ;(typed!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 1, 'a second blur without edits writes nothing')
   })
 
   it('a refused write shows a persistent error with Retry, and Retry re-sends the latest revision', async () => {
@@ -5076,6 +5090,9 @@ describe('settings autosave', () => {
     const custom = byProp(page3, 'data-field').find(p => p['data-field'] === 'askStyle.custom')
     ;(custom!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: '发布节奏' } })
     await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 2, 'typing a custom category writes nothing')
+    ;(custom!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(calls[2].ops, [{ op: 'set', path: ['askStyle'], value: '技术问题、发布节奏' }])
   })
 
@@ -5154,6 +5171,340 @@ describe('settings autosave', () => {
     assert.equal(calls[1].ops.some(op => op.path.join('.') === 'enabled'), false, 'the queued write builds on the settled value')
   })
 
+  // ---- typing only drafts; the write happens on blur -----------------------
+  const fire = (props: Record<string, unknown> | undefined, name: string, event?: unknown) => {
+    const handler = props?.[name] as ((e: unknown) => void) | undefined
+    assert.equal(typeof handler, 'function', `${name} handler must exist`)
+    handler!(event)
+  }
+  const typed = (page: unknown, name: string) => byPropOf(page, 'data-field').find(p => p['data-field'] === name)
+  const settle = async () => { for (let i = 0; i < 3; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+
+  it('typing multiple characters into every text/number field issues zero writes, even after idling past the old debounce', async () => {
+    const { render, calls, rolesOf } = mount({ decisionModel: '', askStyle: 'none', plannerExtraTools: [] })
+    let page = render()
+    for (const chunk of ['j', 'je', 'jev', 'jev-1.14']) {
+      fire(typed(page, 'decisionModel'), 'onChange', { target: { value: chunk } })
+      page = render()
+      fire(typed(page, 'maxReviewRounds'), 'onChange', { target: { value: chunk.length === 1 ? '1' : chunk.length === 2 ? '12' : '12' } })
+      page = render()
+      fire(typed(page, 'decisionReviewThreshold'), 'onChange', { target: { value: '0.8' } })
+      page = render()
+      fire(typed(page, 'plannerExtraTools'), 'onChange', { target: { value: chunk } })
+      page = render()
+      const planner = rolesOf(page)[0]!
+      ;(planner['onRouteType'] as (role: string, field: string, value: string) => void)('planner', 'model', chunk)
+      page = render()
+    }
+    assert.equal(typed(page, 'decisionModel')?.['value'], 'jev-1.14', 'the draft shows the final typed text')
+    await new Promise(resolve => setTimeout(resolve, 520))
+    assert.equal(calls.length, 0, 'no write may fire while typing, even after 520ms of idle')
+  })
+
+  it('blurring each typed field writes its final value exactly once', async () => {
+    const { render, calls, rolesOf } = mount({ decisionModel: '', askStyle: 'none', plannerExtraTools: [], maxReviewRounds: 10 })
+    let page = render()
+    for (const chunk of ['g', 'ge', 'gem', 'gemini-decision-1']) {
+      fire(typed(page, 'decisionModel'), 'onChange', { target: { value: chunk } })
+      page = render()
+    }
+    assert.equal(calls.length, 0)
+    fire(typed(page, 'decisionModel'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'one blur -> one write')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'gemini-decision-1' }])
+    fire(typed(page, 'decisionModel'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'blurring an unchanged field writes nothing')
+
+    for (const chunk of ['8', '12', '15']) {
+      fire(typed(page, 'maxReviewRounds'), 'onChange', { target: { value: chunk } })
+      page = render()
+    }
+    assert.equal(calls.length, 1, 'typing a number writes nothing')
+    fire(typed(page, 'maxReviewRounds'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 2, 'the number is written once on blur')
+    assert.deepEqual(calls[1]!.ops, [{ op: 'set', path: ['maxReviewRounds'], value: 15 }])
+
+    const planner = rolesOf(page)[0]!
+    ;(planner['onRouteType'] as (role: string, field: string, value: string) => void)('planner', 'model', 'custom-model')
+    page = render()
+    assert.equal(calls.length, 2, 'typing a manual model id writes nothing')
+    ;(rolesOf(page)[0]!['onRouteCommit'] as () => void)()
+    await settle()
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls[2]!.ops, [{ op: 'set', path: ['planner', 'model'], value: 'custom-model' }])
+  })
+
+  it('decisionReviewThreshold: typing writes nothing; blur writes the final value once; a second blur is a no-op', async () => {
+    const { render, calls } = mount({})
+    let page = render()
+    for (const chunk of ['0', '0.', '0.8']) {
+      fire(typed(page, 'decisionReviewThreshold'), 'onChange', { target: { value: chunk } })
+      page = render()
+    }
+    await new Promise(resolve => setTimeout(resolve, 450))
+    assert.equal(calls.length, 0, 'typing a ratio must not write while focused')
+    assert.equal(typed(page, 'decisionReviewThreshold')?.['value'], 0.8, 'the draft shows the typed ratio')
+    fire(typed(page, 'decisionReviewThreshold'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'blur writes the ratio exactly once')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionReviewThreshold'], value: 0.8 }])
+    fire(typed(render(), 'decisionReviewThreshold'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'a second blur without edits writes nothing')
+  })
+
+  it('every text/number config input drafts while typing and commits its own value on blur (guard)', async () => {
+    // [data-field, typed text, expected write path, expected value]
+    const cases: Array<[string, string, string, unknown]> = [
+      ['decisionModel', 'jev-1.14', 'decisionModel', 'jev-1.14'],
+      ['decisionTimeoutMs', '5000', 'decisionTimeoutMs', 5000],
+      ['decisionLogRetentionDays', '14', 'decisionLogRetentionDays', 14],
+      ['decisionReviewThreshold', '0.8', 'decisionReviewThreshold', 0.8],
+      ['executorStepCap', '40', 'executorStepCap', 40],
+      ['toolFailThreshold', '3', 'toolFailThreshold', 3],
+      ['maxReviewRounds', '8', 'maxReviewRounds', 8],
+      ['maxParallelTasks', '4', 'maxParallelTasks', 4],
+      ['taskTimeoutMs', '120000', 'taskTimeoutMs', 120000],
+      ['askStyle.custom', '发布节奏', 'askStyle', '技术问题、发布节奏'],
+      ['plannerExtraTools', 'compress', 'plannerExtraTools', ['compress']],
+    ]
+    const initial = { decisionModel: '', askStyle: '技术问题', plannerExtraTools: [] as string[] }
+    // Discover every text/number input rendered by the page (RoleSection is a
+    // separate component not expanded by the fake renderer; it is covered by
+    // its own test). `comboNew` is the local-only create-combo name input.
+    const first = mount(initial)
+    const tree = first.render()
+    const discovered: string[] = []
+    const walk = (node: unknown): void => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      const el = node as FakeElement
+      const props = el.props ?? {}
+      if ((el.type === 'input') && (props['type'] === 'text' || props['type'] === 'number') && typeof props['data-field'] === 'string' && props['data-field'] !== 'comboNew') {
+        discovered.push(props['data-field'])
+        assert.equal(typeof props['onBlur'], 'function', `${props['data-field']} must have an onBlur handler`)
+        assert.equal(typeof props['onChange'], 'function', `${props['data-field']} must have an onChange handler`)
+      }
+      if (Array.isArray(el.children)) el.children.forEach(walk)
+    }
+    walk(tree)
+    assert.deepEqual(discovered.slice().sort(), cases.map(c => c[0]).sort(), 'every text/number config input is covered by this guard')
+    for (const [field, text, path, value] of cases) {
+      const { render, calls } = mount(initial)
+      let page = render()
+      const input = typed(page, field)
+      assert.ok(input, `${field} must render`)
+      fire(input, 'onChange', { target: { value: text } })
+      page = render()
+      assert.equal(calls.length, 0, `${field}: typing must not call mutate`)
+      const again = typed(page, field)
+      assert.equal(typeof again?.['onBlur'], 'function', `${field}: onBlur must be wired`)
+      fire(again, 'onBlur')
+      await settle()
+      assert.equal(calls.length, 1, `${field}: blur must issue exactly one write`)
+      assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: path.split('.'), value }], `${field}: blur writes the typed value`)
+      fire(typed(render(), field), 'onBlur')
+      await settle()
+      assert.equal(calls.length, 1, `${field}: a second blur writes nothing`)
+    }
+  })
+
+  it('typing an invalid number drafts and flags it; blur writes nothing and keeps the inline error', async () => {
+    const { render, calls } = mount({})
+    let page = render()
+    fire(typed(page, 'executorStepCap'), 'onChange', { target: { value: '9999' } })
+    page = render()
+    assert.ok(byPropOf(page, 'data-error').some(p => p['data-error'] === 'executorStepCap'), 'live inline error while typing')
+    assert.equal(calls.length, 0)
+    fire(typed(page, 'executorStepCap'), 'onBlur')
+    await settle()
+    page = render()
+    assert.equal(calls.length, 0, 'an invalid value never reaches mutate, not even on blur')
+    assert.ok(byPropOf(page, 'data-error').some(p => p['data-error'] === 'executorStepCap'), 'the error stays after blur')
+    assert.equal(typed(page, 'executorStepCap')?.['value'], 9999, 'the invalid draft stays on screen')
+  })
+
+  it('selects and checkboxes still write immediately, exactly once', async () => {
+    const { render, calls } = mount({ decisionBackend: 'native', askStyle: 'none' })
+    let page = render()
+    fire(typed(page, 'decisionBackend'), 'onChange', { target: { value: 'go' } })
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionBackend'], value: 'go' }])
+    page = render()
+    fire(typed(page, 'enabled'), 'onChange', { target: { checked: false } })
+    await settle()
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[1]!.ops, [{ op: 'set', path: ['enabled'], value: false }])
+  })
+
+  it('a blur arriving while a write is in flight is parked and commits after it settles (no overlap)', async () => {
+    let releaseFirst!: (ok: boolean) => void
+    let first = true
+    const { render, calls } = mount({ decisionModel: '' }, async () => {
+      if (!first) return true
+      first = false
+      return new Promise<boolean>(resolve => { releaseFirst = resolve })
+    })
+    let page = render()
+    fire(typed(page, 'enabled'), 'onChange', { target: { checked: false } })
+    page = render()
+    await settle()
+    assert.equal(calls.length, 1, 'the immediate checkbox write is in flight')
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1.14' } })
+    page = render()
+    fire(typed(page, 'decisionModel'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'the blur must not overlap the in-flight write')
+    assert.equal(typed(render(), 'decisionModel')?.['value'], 'jev-1.14', 'the typed draft stays visible while parked')
+    releaseFirst(true)
+    await settle()
+    assert.equal(calls.length, 2, 'the parked draft commits once the first write settles')
+    assert.deepEqual(calls[1]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'jev-1.14' }])
+    assert.equal(calls[1]!.ops.some(op => op.path.join('.') === 'enabled'), false, 'the parked write builds on the settled value')
+  })
+
+  it('a draft typed and blurred while an earlier write is in flight survives that write settling successfully', async () => {
+    let release!: (ok: boolean) => void
+    const { render, calls } = mount({ decisionModel: '', maxReviewRounds: 10 }, async () => new Promise<boolean>(resolve => { release = resolve }))
+    let page = render()
+    fire(typed(page, 'enabled'), 'onChange', { target: { checked: false } })
+    page = render()
+    await settle()
+    assert.equal(calls.length, 1, 'the immediate write is in flight')
+    // The user types and blurs while that write is still unsettled.
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1' } })
+    page = render()
+    fire(typed(page, 'decisionModel'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'the blurred draft waits for the in-flight write')
+    assert.equal(typed(render(), 'decisionModel')?.['value'], 'jev-1', 'the typed draft is not wiped')
+    release(true)
+    await settle()
+    page = render()
+    assert.equal(typed(page, 'decisionModel')?.['value'], 'jev-1', 'the draft survives the first write settling successfully')
+    assert.equal(calls.length, 2, 'the parked draft commits once the first write settles')
+    assert.deepEqual(calls[1]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'jev-1' }])
+    release(true)
+    await settle()
+    page = render()
+    assert.equal(typed(page, 'decisionModel')?.['value'], 'jev-1', 'the saved value is still displayed after everything settles')
+    assert.equal(typed(page, 'enabled')?.['checked'], false, 'the earlier checkbox change is kept')
+  })
+
+  it('typed edits plus a trailing immediate change while a write is in flight all land, none lost or overlapped', async () => {
+    let release!: (ok: boolean) => void
+    const { render, calls } = mount({ decisionModel: '', quotaEnabled: true }, async () => new Promise<boolean>(resolve => { release = resolve }))
+    let page = render()
+    fire(typed(page, 'enabled'), 'onChange', { target: { checked: false } })
+    page = render()
+    await settle()
+    assert.equal(calls.length, 1, 'the immediate change is in flight')
+    // Typed and blurred, then another immediate change toggled — all while the first write is unsettled.
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1.14' } })
+    page = render()
+    fire(typed(page, 'decisionModel'), 'onBlur')
+    fire(typed(page, 'quotaEnabled'), 'onChange', { target: { checked: false } })
+    await settle()
+    assert.equal(calls.length, 1, 'nothing overlaps the in-flight write')
+    for (let i = 0; i < 4; i += 1) { release(true); await settle() }
+    const written = calls.slice(1).flatMap(call => call.ops)
+    assert.ok(written.some(op => op.path.join('.') === 'quotaEnabled' && op.value === false), 'the trailing immediate change lands')
+    assert.ok(written.some(op => op.path.join('.') === 'decisionModel' && op.value === 'jev-1.14'), 'the typed draft lands too')
+    for (const call of calls.slice(1)) {
+      assert.equal(call.ops.some(op => op.path.join('.') === 'enabled'), false, 'no follow-up write reverts the settled change')
+    }
+    page = render()
+    assert.equal(typed(page, 'decisionModel')?.['value'], 'jev-1.14', 'the typed value stays displayed')
+    assert.equal(typed(page, 'quotaEnabled')?.['checked'], false, 'the checkbox change is kept')
+    assert.equal(typed(page, 'enabled')?.['checked'], false)
+  })
+
+  it('switching scope flushes an uncommitted typed draft exactly once', async () => {
+    const { render, calls } = mount({ workspaceScoped: true, workspaces: { '/w': {} } })
+    let page = render()
+    fire(typed(page, 'maxReviewRounds'), 'onChange', { target: { value: '8' } })
+    page = render()
+    assert.equal(calls.length, 0)
+    fire(byPropOf(page, 'data-scope-path').find(p => p['data-scope-path'] === '/w'), 'onClick')
+    await settle()
+    assert.equal(calls.length, 1, 'scope switch flushes the typed draft once')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['maxReviewRounds'], value: 8 }])
+    // The blur that follows the click must not send it again.
+    fire(typed(render(), 'maxReviewRounds'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'no double write after the fallback flush')
+  })
+
+  it('switching page tab flushes an uncommitted typed draft exactly once', async () => {
+    const { render, calls } = mount({ decisionModel: '' })
+    let page = render()
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1.14' } })
+    page = render()
+    assert.equal(calls.length, 0)
+    fire(byPropOf(page, 'data-tab').find(p => p['data-tab'] === 'loop'), 'onClick')
+    await settle()
+    assert.equal(calls.length, 1, 'tab switch flushes the typed draft once')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'jev-1.14' }])
+    fire(typed(render(), 'decisionModel'), 'onBlur')
+    await settle()
+    assert.equal(calls.length, 1, 'the later blur is a no-op')
+  })
+
+  it('unmounting the page flushes an uncommitted typed draft exactly once', async () => {
+    const { render, calls, unmount } = mount({ decisionModel: '' })
+    let page = render()
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1.14' } })
+    page = render()
+    assert.equal(calls.length, 0)
+    unmount()
+    await settle()
+    assert.equal(calls.length, 1, 'unmount flushes the typed draft once')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'jev-1.14' }])
+    unmount()
+    await settle()
+    assert.equal(calls.length, 1, 'a second unmount is a no-op')
+  })
+
+  it('switching combo tab flushes an uncommitted typed draft', async () => {
+    const { render, calls } = mount({ decisionModel: '', combos: { glm: { planner: route('p', 'strong'), executor: route('p', 'cheap') } } })
+    let page = render()
+    fire(typed(page, 'decisionModel'), 'onChange', { target: { value: 'jev-1.14' } })
+    page = render()
+    fire(byPropOf(page, 'data-combo').find(p => p['data-combo'] === 'glm'), 'onClick')
+    await settle()
+    assert.equal(calls.length, 1, 'combo switch flushes the typed draft once')
+    assert.deepEqual(calls[0]!.ops, [{ op: 'set', path: ['decisionModel'], value: 'jev-1.14' }])
+  })
+
+  it('RoleSection: the manual model id input types via onRouteType and commits on blur; the selects still call onRoute', async () => {
+    const onRouteCalls: unknown[][] = []
+    const onRouteTypeCalls: unknown[][] = []
+    let commits = 0
+    const element = __test.RoleSection!({
+      role: 'planner', t, values: { planner: route('p', 'm') }, groups: [{ id: 'p', models: [] }], catalogStatus: 'ready',
+      disabled: false, error: null,
+      onRoute: (...args: unknown[]) => { onRouteCalls.push(args) },
+      onRouteType: (...args: unknown[]) => { onRouteTypeCalls.push(args) },
+      onRouteCommit: () => { commits += 1 },
+      feedback: null,
+    }) as unknown as FakeElement
+    const modelInput = byPropOf(element, 'data-field').find(p => p['data-field'] === 'planner.model')
+    assert.equal(modelInput?.['type'], 'text', 'a provider without catalog models gets the free-text model input')
+    fire(modelInput, 'onChange', { target: { value: 'my-model' } })
+    assert.deepEqual(onRouteTypeCalls, [['planner', 'model', 'my-model']], 'typing goes to the draft-only path')
+    assert.equal(onRouteCalls.length, 0, 'typing never takes the immediate path')
+    assert.equal(commits, 0)
+    fire(modelInput, 'onBlur')
+    assert.equal(commits, 1, 'blur commits the typed model id')
+    const effort = byPropOf(element, 'data-field').find(p => p['data-field'] === 'planner.provider')
+    fire(effort, 'onChange', { target: { value: 'q' } })
+    assert.equal(onRouteCalls.length, 1, 'selects still write immediately')
+  })
+
   it('plannerExtraTools: renders input, parsed chips, and a non-blocking warning for dangerous tools', () => {
     const { render, byProp } = mount({ plannerExtraTools: ['webfetch', 'bash', 'compress'] })
     const page = render()
@@ -5179,7 +5530,7 @@ describe('settings autosave', () => {
     )
   })
 
-  it('plannerExtraTools: keeps the raw draft text while typing and writes parsed tokens after debounce', async () => {
+  it('plannerExtraTools: keeps the raw draft text while typing and writes parsed tokens on blur', async () => {
     const { render, byProp, calls } = mount({ plannerExtraTools: [] })
     const page = render()
     const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
@@ -5188,6 +5539,9 @@ describe('settings autosave', () => {
     const input2 = byProp(typed, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     assert.equal(input2!['value'], 'webfetch, ', 'the trailing comma survives the controlled round-trip')
     await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(calls.length, 0, 'typing writes nothing, even after the old debounce window')
+    ;(input2!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
     assert.equal(calls.length, 1)
     assert.deepEqual(calls[0].ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['webfetch'] }])
   })
@@ -5198,7 +5552,10 @@ describe('settings autosave', () => {
     const input = byProp(render(), 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'bash, webfetch' } })
     await new Promise(resolve => setTimeout(resolve, 500))
-    assert.equal(calls.length, 1, 'the warning is non-blocking: the write still fires')
+    assert.equal(calls.length, 0, 'typing writes nothing')
+    ;(input!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls.length, 1, 'the warning is non-blocking: the write still fires on blur')
     assert.deepEqual(calls[0].ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['bash', 'webfetch'] }])
     const walk = (node: unknown): unknown => {
       if (node === null || node === undefined || typeof node !== 'object') return null
@@ -5229,6 +5586,7 @@ describe('settings autosave', () => {
     const page = render()
     const input = byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'webfetch, bad!' } })
+    ;(input!['onBlur'] as () => void)()
     await new Promise(resolve => setTimeout(resolve, 500))
     assert.equal(calls.length, 0, 'an invalid name must never reach mutate')
     const flagged = byProp(render(), 'data-error').find(p => p['data-error'] === 'plannerExtraTools')
@@ -5477,12 +5835,15 @@ describe('settings autosave', () => {
     let input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(input!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'custom_tool' } })
     await new Promise(resolve => setTimeout(resolve, 500))
-    assert.deepEqual(failed.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['custom_tool'] }])
+    assert.equal(failed.calls.length, 0, 'typing writes nothing while focused')
     page = failed.render()
     input = failed.byProp(page, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     assert.equal(input?.['value'], 'custom_tool', 'the failed catalog never invalidates free text')
     const failedCaption = elementsWithProp(page, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-catalog')
     assert.equal(failedCaption?.props['data-catalog-state'], 'failed')
+    ;(input!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(failed.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['custom_tool'] }], 'blur writes the free text')
 
     const live = mountToolCatalog({
       ok: true,
@@ -5498,14 +5859,20 @@ describe('settings autosave', () => {
     let liveInput = live.byProp(livePage, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
     ;(liveInput!['onChange'] as (e: { target: { value: string } }) => void)({ target: { value: 'unknown_tool_xyz' } })
     await new Promise(resolve => setTimeout(resolve, 500))
-    assert.deepEqual(live.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['unknown_tool_xyz'] }])
+    assert.equal(live.calls.length, 0, 'typing writes nothing while focused')
     livePage = live.render()
     liveInput = live.byProp(livePage, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
-    assert.equal(liveInput?.['value'], 'unknown_tool_xyz', 'names outside the catalog still save')
+    assert.equal(liveInput?.['value'], 'unknown_tool_xyz', 'the typed text is shown verbatim')
     const emptyRow = elementsWithProp(livePage, 'data-role').find(el => el.props['data-role'] === 'planner-extra-tools-suggest-empty')
     assert.ok(emptyRow, 'an unmatched query renders the empty suggestion line')
     assert.match(textsOf(emptyRow).join(''), /^toolsSuggestEmpty$/)
     assert.equal(live.byProp(livePage, 'data-error').some(p => p['data-error'] === 'plannerExtraTools'), false)
+    ;(liveInput!['onBlur'] as () => void)()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(live.calls[0]?.ops, [{ op: 'set', path: ['plannerExtraTools'], value: ['unknown_tool_xyz'] }], 'names outside the catalog still save on blur')
+    livePage = live.render()
+    liveInput = live.byProp(livePage, 'data-field').find(p => p['data-field'] === 'plannerExtraTools')
+    assert.equal(liveInput?.['value'], 'unknown_tool_xyz', 'the committed value renders after blur')
   })
 
   it('FormBody reuses a fresh live catalog on refocus within the TTL but refetches after a failure', async () => {
