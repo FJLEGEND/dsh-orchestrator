@@ -50,7 +50,7 @@ import { NOTICES, decisionStyleStateNotice, executorStateNotice, extraToolsState
 import { allTodosCompleted, hasInlineQuestions, looksDelivered } from './guards.js'
 import type {} from '@deepseek-ai/dsh-goal'
 import type { GoalActivation, GoalPhase } from '@deepseek-ai/dsh-goal'
-import { effectivePlannerExtraTools, executorDenialReason, plannerDenialReason } from './policy.js'
+import { PLANNER_EXPLORATION_TOOLS, effectivePlannerExtraTools, executorDenialReason, plannerDenialReason } from './policy.js'
 import type { PlannerToolContext } from './policy.js'
 import { openPlannerPlanDir, planFileName, resultsFileName, reviewFileName, tasksFileName, writePlannerArtifact } from './planner-store.js'
 import { validatePlanTasks } from './plan-validator.js'
@@ -819,6 +819,8 @@ export default class Orchestrator extends Service {
   private readonly telemetryPending = new WeakMap<Session, Partial<Record<'classify' | 'review' | 'goal', TelemetryPending>>>()
   /** Tool names observed in the current planner step, per session. Weak, no leaks. */
   private readonly plannerTools = new WeakMap<Session, PlannerToolScope>()
+  /** Tracks the (openSeq, sessionSteps) where the pre-exploration todo gate last fired, so it nudges at most one step per planner phase. */
+  private readonly plannerTodoGateStep = new WeakMap<Session, { openSeq: number, step: number }>()
   /** The exact `cd` target the user approved through ask_user_question (per session). */
   private readonly cdApproved = new WeakMap<Session, string>()
   /** The `cd` target awaiting the user's approval, matched by the ask question text. */
@@ -953,6 +955,58 @@ export default class Orchestrator extends Service {
       this.recordFailure(session, 'planner-extra-tools', error)
       return []
     }
+  }
+
+  private hasTodoTool(agent: Agent): boolean {
+    const tools = this.ctx.tools as {
+      get?: (name: string, scope?: object) => unknown
+      getAll?: (scope?: object) => readonly { name: string }[]
+    } | undefined
+    if (tools === undefined) return false
+    try {
+      if (typeof tools.get === 'function' && tools.get('todo_write', agent) !== undefined) return true
+      if (typeof tools.getAll === 'function') {
+        return tools.getAll(agent).some(tool => tool.name === 'todo_write')
+      }
+    } catch { /* fall through */ }
+    return false
+  }
+
+  private currentAssistantHasTodoWrite(session: Session): boolean {
+    try {
+      const events = session.snapshotEvents()
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i]!
+        if (event.type === 'assistant/message') {
+          const content: unknown = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content
+          if (!Array.isArray(content)) return false
+          return content.some((block) => {
+            if (typeof block !== 'object' || block === null) return false
+            const rec = block as { type?: unknown, name?: unknown }
+            return (rec.type === 'tool-call' || rec.type === 'tool_call') && rec.name === 'todo_write'
+          })
+        }
+        if (event.type === 'user/message' || event.type === 'step/start' || event.type === 'turn/start') return false
+      }
+    } catch { /* best-effort */ }
+    return false
+  }
+
+  private shouldRequirePlannerTodo(agent: Agent, toolName: string): boolean {
+    if (!PLANNER_EXPLORATION_TOOLS.has(toolName)) return false
+    const state = this.state(agent.session)
+    const card = state.activeCard
+    if (card === null || card.role !== 'planner' || card.todos.length > 0) return false
+    if (!this.hasTodoTool(agent)) return false
+    if (this.currentAssistantHasTodoWrite(agent.session)) return false
+    const openSeq = card.openSeq
+    const step = state.sessionSteps
+    const gated = this.plannerTodoGateStep.get(agent.session)
+    if (gated !== undefined && gated.openSeq === openSeq) {
+      return gated.step >= step
+    }
+    this.plannerTodoGateStep.set(agent.session, { openSeq, step })
+    return true
   }
 
   /** Compare the current effective extra tools against what the planner was last told. */
@@ -1841,7 +1895,13 @@ export default class Orchestrator extends Service {
         return reason
       }
       const extra = this.plannerExtraToolsOf(agent.session)
-      const context = extra.length > 0 ? { extraTools: new Set(extra) } : undefined
+      const requireTodoChecklist = this.shouldRequirePlannerTodo(agent, exec.name)
+      const context: PlannerToolContext | undefined = (extra.length > 0 || requireTodoChecklist)
+        ? {
+          ...(extra.length > 0 ? { extraTools: new Set(extra) } : {}),
+          ...(requireTodoChecklist ? { requireTodoChecklist: true } : {}),
+        }
+        : undefined
       return plannerDenialReason(exec.name, exec.arguments, context)
     }
     ctx.on('tools/pre-execute', async (exec, next) => {
@@ -3627,6 +3687,7 @@ export default class Orchestrator extends Service {
     this.lastNotifiedGoalActive.delete(session)
     this.lastNotifiedExtraTools.delete(session)
     this.plannerTools.delete(session)
+    this.plannerTodoGateStep.delete(session)
     this.telemetryPending.delete(session)
     this.pendingOff.delete(session)
     this.pendingActivate.delete(session)

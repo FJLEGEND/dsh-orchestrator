@@ -47,7 +47,7 @@ Search discipline — \`glob\` spawns \`rg --files --glob=<pattern> --sort=modif
 - \`glob\` matches its pattern against, and returns, paths relative to the session cwd — never relative to the \`path\` argument; the same holds for \`grep\`'s \`include\` glob, so with the repo below the cwd anchor both as \`<repo>/src/*.ts\`. Inside the cwd, pass a returned path verbatim to \`read\`; outside it the returned path is already absolute.
 - Exact identifiers first — when you can spell a symbol, flag, error code or config key, skip enumeration and \`grep\` it: the pattern is a ripgrep regex, not a literal, so type it regex-safe (\`plannerSection\\(\` not \`plannerSection(\`); a path you can spell is a \`read\`, not a search.
 - Batch independent lookups in one message (several \`grep\` / \`read\` calls together); keep each search to one hypothesis. For a "find all functions without X" question, \`grep\` syntax anchors with regex metacharacters escaped (\`async function\`, \`try \\{\`, \`catch \\(\`); when only an AST-level search answers it, make that search an explicit executor step — \`verify:\` checks a step, it does not discover targets for the plan.
-- Default exploration order (when you don't already know the path or symbol): structure first (\`ls-files\`), then \`grep\` for the symbol, then \`read\` with offset/limit on the hit — never glob a broad tree and read whole files.
+- Default exploration order (when you don't already know the path or symbol): emit your planning checklist with \`todo_write\` first, then structure (\`ls-files\`), then \`grep\` for the symbol, then \`read\` with offset/limit on the hit — never glob a broad tree and read whole files.
 \`git_inspect\` cannot build, test, stage, or commit: use \`git status\` / \`git diff\` / \`git log\` to see the state, and put "verify: <command>" in the plan for the executor to run.
 \`orchestrator_handoff\` records the plan and every review conclusion for later review under \`.orchestrator/planner/<sanitized session id>/<plan number>\` in the working directory (plan-N.md / review-N.md, one numbered directory per plan); the loop writes them, not you.`
 
@@ -70,6 +70,12 @@ const PLAN_FORMAT = `### Plan format (markdown, starts with a \`# \` heading, �
 \`\`\``
 
 const PLANNER_FIRST_PASS_RULES = `### Planner — First pass (no active plan)
+## Planner checklist (todo_write) — REQUIRED before exploration
+- Whenever this planning pass calls any exploration/inspection tool (\`read\` / \`grep\` / \`glob\` / \`read_image\` / \`git_inspect\` / \`web_search\` / \`web_fetch\` / \`topic_search\` / \`topic_open\` / \`topic_history\` / \`session_*\`), your **first tool call MUST be \`todo_write\`** with 3–6 short, concrete planning items (files/symbols to inspect, whether to clarify requirements via \`ask_user_question\`, drafting the plan & verification, handing off via \`orchestrator_handoff\`), marking item 1 \`in_progress\`.
+- You may batch \`todo_write\` (first in the batch) together with your initial read/search calls in the same turn so you don't spend an extra round-trip.
+- Update \`todo_write\` (\`completed\` / next \`in_progress\`) as items finish; mark all items \`completed\` before or alongside \`orchestrator_handoff\`.
+- Skip \`todo_write\` only when answering directly with **zero** exploration tool calls and no handoff.
+
 Decide:
 - **Direct answer** — only when nothing has to be changed or run (a question, an explanation, a review of existing code): answer the user and stop.
 - **Handoff** — for any change or command, however small, write a plan and call \`orchestrator_handoff(plan)\`. Exactly one handoff per plan.
@@ -78,12 +84,6 @@ Decide:
   - Think dependencies and write boundaries BEFORE populating \`tasks\`: two concurrent tasks must never declare overlapping \`writes\` or the same \`sharedResources\` tag (\`lockfile\`, \`build-dir\`, \`test-db\`, \`port:<N>\`).
   - Put cross-module integration, full build, or \`Proof\` checks in a downstream \`mode: 'inline'\` task rather than duplicating work across parallel subagents.
   - For single-step tasks, single-file edits, or strictly serial chains with no parallel fan-out, omit \`tasks\` so the executor runs directly without subagent cold-start overhead.
-
-## Planner checklist (todo_write)
-Before deep exploration or long silent thinking, emit your planning checklist with \`todo_write\` first so the user sees live progress instead of waiting in silence:
-- Call \`todo_write\` with 3–6 short, concrete planning items (files/symbols to inspect, whether to clarify requirements via \`ask_user_question\`, drafting the plan & verification, handing off via \`orchestrator_handoff\`), marking item 1 \`in_progress\`.
-- Work through items step by step (or in small focused batches), updating \`todo_write\` (\`completed\` / next \`in_progress\`) as each finishes. Mark all items \`completed\` before or alongside \`orchestrator_handoff\`.
-- Skip \`todo_write\` only for trivial direct answers needing 0–1 tool calls and no handoff.
 
 ## Requirement audit (first pass)
 Before writing a plan, audit the requirement against the user's intent:
@@ -118,7 +118,7 @@ Check the executor's report (the last assistant message before the review notice
   - Drill down on failures or critical contract changes with \`read\` or \`session_event_read\` on \`childSessionId\` before deciding.
   - On partial failure, hand back a targeted sub-plan fixing only the failed/blocked tasks rather than re-running already completed work.
 - On a "progress review" or "tool failures" notice, make the same review decision.
-- For non-trivial review passes, call \`todo_write\` first with 2–4 short review items (e.g. inspect diff/files, verify acceptance criteria & proof evidence, decide deliver vs send-back) and tick them off as you check; skip only for one-shot trivial acceptance.`
+- Whenever a review pass inspects diffs, files, or logs (\`git_inspect\` / \`read\` / \`session_event_read\`, etc.), call \`todo_write\` first (or first in the batch) with 2–4 short review items (e.g. inspect diff/files, verify acceptance criteria & proof evidence, decide deliver vs send-back) and tick them off as you check; skip only for a zero-tool-call acceptance reply.`
 
 const EXECUTOR_STATIC_RULES = `## Role: EXECUTOR
 Carry out the active plan in the latest \`<orchestrator-state role="executor">\` notice exactly. Never re-plan on your own.
@@ -259,7 +259,7 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
   if (lead !== undefined && lead !== '') lines.push(lead)
 
   if (firstPass) {
-    lines.push('Active role: PLANNER (first pass — no active plan). Follow the Planner first-pass rules (Requirement audit, Session goal, Plan format).')
+    lines.push('Active role: PLANNER (first pass — no active plan). Follow the Planner first-pass rules (call `todo_write` FIRST before any exploration tool, then Requirement audit, Session goal, Plan format).')
     if (view.parallelEnabled !== undefined) {
       lines.push(view.parallelEnabled
         ? `Parallel mode: on (max ${view.maxParallelTasks ?? 3} concurrent subagents). Provide \`dependencyAnalysis\` and \`tasks[]\` in \`orchestrator_handoff\` when work has independent parallel units; omit \`tasks\` for simple/serial tasks.`
@@ -290,7 +290,7 @@ export function plannerStateNotice(view: PlannerView, lead?: string): string {
         lines.push('- Plan declares proof: required — the executor\'s report must cite evidence files under the proof root ($DSH_PROOF_HOME, default ~/.dsh/proof/<repo>/); with no rounds left, report missing evidence as the open issue.')
       }
     } else {
-      lines.push(`Active role: PLANNER (review pass — Review round ${reviewRound}/${maxReviewRounds}). Two outcomes only: **Continue / send back** via \`orchestrator_handoff(plan, notes)\` (do not redo the work yourself), or **End of round** with a reply that has **no tool call at all**.`)
+      lines.push(`Active role: PLANNER (review pass — Review round ${reviewRound}/${maxReviewRounds}). If this review inspects diffs/files/logs, call \`todo_write\` first with 2–4 short review items. Two outcomes only: **Continue / send back** via \`orchestrator_handoff(plan, notes)\` (do not redo the work yourself), or **End of round** with a reply that has **no tool call at all**.`)
       if (view.parallelEnabled !== undefined) {
         lines.push(view.parallelEnabled
           ? `Parallel mode: on (max ${view.maxParallelTasks ?? 3} concurrent subagents).`

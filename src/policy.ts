@@ -27,7 +27,28 @@ export interface PlannerToolContext {
   cdApproved?: string
   /** Extra tool names allowed for this session's planner (workspace → global). */
   extraTools?: ReadonlySet<string>
+  /** When true, planner exploration tools require a todo_write checklist first. */
+  requireTodoChecklist?: boolean
 }
+
+/** Read/search tools that trigger the planner's pre-exploration todo_write gate. */
+export const PLANNER_EXPLORATION_TOOLS: ReadonlySet<string> = new Set([
+  'read',
+  'grep',
+  'glob',
+  'read_image',
+  'git_inspect',
+  'web_search',
+  'web_fetch',
+  'topic_search',
+  'topic_open',
+  'topic_history',
+  'session_search',
+  'session_trace',
+  'session_event_read',
+  'session_event_search',
+  'session_event_trace',
+])
 
 /** A pure per-call check: a denial detail, or undefined to allow. */
 export type PlannerToolCheck = (args: unknown, context?: PlannerToolContext) => string | undefined
@@ -214,6 +235,9 @@ export function plannerDenialReason(name: string, args?: unknown, context?: Plan
     return `The planner role does not run the work: "${name}" ${why}. `
       + 'Read anything (files, git with git_inspect, web, session log, long-term memory), record memory with topic_save / topic_observe, '
       + 'then hand the work to the executor with orchestrator_handoff(plan).'
+  }
+  if (context?.requireTodoChecklist === true && PLANNER_EXPLORATION_TOOLS.has(name)) {
+    return `Planner checklist required before exploration: call "todo_write" first with 3–6 concrete planning steps (mark item 1 "in_progress") so the user sees live progress, then retry "${name}" (you may batch "todo_write" first with your initial read/search calls in one message).`
   }
   const check = PLANNER_ALLOWED.get(name)
   const detail = check?.(args, context)
