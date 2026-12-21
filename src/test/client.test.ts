@@ -3660,15 +3660,21 @@ describe('the dock displays whole-session state and phase cards live in the tran
         phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 },
         phaseSteps: 0,
       }
-      const collapsedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
-      assert.ok(textsOf(collapsedEl).includes('cardReviewTodoCollapsed{"done":"2","total":"2"}'))
-      assert.equal(textsOf(collapsedEl).includes('Inspect projection.ts'), false, 'closed planner todos collapse by default')
+      const expandedByDefaultEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
+      assert.ok(textsOf(expandedByDefaultEl).includes('cardReviewTodoCollapsed{"done":"2","total":"2"}'))
+      assert.ok(textsOf(expandedByDefaultEl).includes('Inspect projection.ts'), 'closed planner todos render expanded by default')
 
-      const toggleBtn = propsOf(collapsedEl, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')
+      const toggleBtn = propsOf(expandedByDefaultEl, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')
       assert.ok(toggleBtn, 'closed planner todo collapse button exists')
       ;(toggleBtn.onClick as () => void)()
-      const expandedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
-      assert.ok(textsOf(expandedEl).includes('Inspect projection.ts'), 'clicking toggle expands closed planner todos')
+      const collapsedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
+      assert.equal(textsOf(collapsedEl).includes('Inspect projection.ts'), false, 'clicking toggle collapses closed planner todos')
+
+      const expandBtn = propsOf(collapsedEl, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')
+      assert.ok(expandBtn, 'closed planner todo expand button exists')
+      ;(expandBtn.onClick as () => void)()
+      const reExpandedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
+      assert.ok(textsOf(reExpandedEl).includes('Inspect projection.ts'), 'clicking toggle again re-expands closed planner todos')
     })
 
     it('(k) plannerTimelineDefinition captures handoffPlan/handoffNotes and card renders R0 expanded / R1 notes-first', () => {

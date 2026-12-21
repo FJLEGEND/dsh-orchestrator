@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.11.1 (2026-12-21)
+
+### Changed
+
+- **Planner todos expanded by default**: sealed Planner phase cards now default `showClosedTodos` to `true` so the full checklist stays visible without clicking (manual collapse toggle retained).
+
+### Fixed
+
+- **Planner `todo_write` enforcement before exploration**: promoted `## Planner checklist (todo_write) — REQUIRED before exploration` to the top of `PLANNER_FIRST_PASS_RULES`, aligned `Search discipline` and `plannerStateNotice` (first-pass and non-exhausted review) to instruct calling `todo_write` first, and added a one-shot pre-exploration checklist gate (`PLANNER_EXPLORATION_TOOLS` / `requireTodoChecklist` in `src/policy.ts` and `shouldRequirePlannerTodo` in `src/index.ts`) that blocks exploration once per Planner phase when `todo_write` is mounted on the agent scope and no todos exist yet (with safe bypasses for batched `[..., todo_write]` calls, non-exploration tools, profiles without `todo_write`, and a one-step safety valve).
+
 ## 1.11.0 (2026-12-21)
 
 ### Added

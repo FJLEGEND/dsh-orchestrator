@@ -219,3 +219,18 @@ test('the same model+effort pair on both roles is rejected (nothing to orchestra
     [answer('planner-model', [], 'hy4-flash-free'), answer('planner-effort', ['high']), answer('executor-model', [], 'hy4-flash-free'), answer('executor-effort', ['low']), answer('step-cap'), answer('fail-threshold'), answer('review-rounds')])
   assert.ok(!('error' in ok))
 })
+
+test('planner prompt requires todo_write before exploration and tail notices reinforce it', () => {
+  const sys = staticOrchestratorPrompt()
+  const checklistIdx = sys.indexOf('## Planner checklist (todo_write) — REQUIRED before exploration')
+  const decideIdx = sys.indexOf('Decide:\n- **Direct answer**')
+  assert.ok(checklistIdx > -1, 'mandatory checklist heading must exist')
+  assert.ok(decideIdx > checklistIdx, 'checklist section must appear before Decide:')
+  assert.match(sys, /emit your planning checklist with `todo_write` first, then structure \(`ls-files`\)/)
+  const first = plannerStateNotice({ plan: null, reviewRound: 0, maxReviewRounds: 2, interrupted: false, planTruncated: false })
+  assert.match(first, /call `todo_write` FIRST before any exploration tool/)
+  const review = plannerStateNotice({ plan: '# P', reviewRound: 1, maxReviewRounds: 2, interrupted: false, planTruncated: false })
+  assert.match(review, /call `todo_write` first with 2–4 short review items/)
+  const exhausted = plannerStateNotice({ plan: '# P', reviewRound: 2, maxReviewRounds: 2, interrupted: false, planTruncated: false })
+  assert.doesNotMatch(exhausted, /send back/i)
+})

@@ -3017,3 +3017,87 @@ test('a failing agent scope does not hide tools another scope reports', async ()
     await env.fiber.dispose()
   }
 })
+
+test('planner pre-exploration todo_write gate blocks exploration once per phase with safe bypasses', async () => {
+  const env = await mountRealSessionOrchestrator()
+  try {
+    const runPreExecute = async (agent: unknown, name: string, args: unknown = {}) => {
+      const hook = env.listeners.get('tools/pre-execute')?.[0]
+      assert.ok(hook)
+      return await hook(
+        { agent, name, arguments: args, signal: new AbortController().signal },
+        async () => ({ kind: 'allow' }),
+      ) as { kind: string, reason?: string }
+    }
+    const runPreStep = async (agent: unknown) => {
+      const hook = env.listeners.get('agent/pre-step')?.[0]
+      assert.ok(hook)
+      await hook(
+        { agent, messages: [], signal: new AbortController().signal },
+        async () => ({ kind: 'enter', messages: [] }),
+      )
+    }
+    const activatePlanner = async (id: string, withTodoTool: boolean) => {
+      const session = await createSession(env, id)
+      const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+      env.agents.set(session.header.id, agent)
+      if (withTodoTool) {
+        env.scopeTools.set(agent, [{ name: 'todo_write', execute: async () => null }])
+      }
+      agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+      await new Promise(resolve => setImmediate(resolve))
+      await runPreStep(agent)
+      assert.equal(env.orchestrator.state(session).role, 'planner')
+      return { session, agent }
+    }
+
+    // (a) + (f) First step with todo_write mounted and no todos: exploration denied consistently; non-exploration allowed.
+    const a = await activatePlanner('s-todo-gate-a', true)
+    assert.equal((await runPreExecute(a.agent, 'ask_user_question')).kind, 'allow')
+    assert.equal((await runPreExecute(a.agent, 'orchestrator_handoff')).kind, 'allow')
+    const deniedRead = await runPreExecute(a.agent, 'read', { file_path: 'README.md' })
+    assert.equal(deniedRead.kind, 'deny')
+    assert.match(deniedRead.reason ?? '', /todo_write/)
+    const deniedGrep = await runPreExecute(a.agent, 'grep', { pattern: 'foo' })
+    assert.equal(deniedGrep.kind, 'deny')
+    assert.match(deniedGrep.reason ?? '', /todo_write/)
+
+    // (b) After todo_write folds into activeCard.todos, exploration is allowed immediately.
+    a.session.append('tool/call', {
+      turn: 1,
+      step: 1,
+      callId: 'c-todo',
+      name: 'todo_write',
+      arguments: JSON.stringify({ todos: [{ content: 'Read README', status: 'in_progress' }] }),
+    } as never)
+    assert.equal((await runPreExecute(a.agent, 'read', { file_path: 'README.md' })).kind, 'allow')
+    assert.equal((await runPreExecute(a.agent, 'grep', { pattern: 'foo' })).kind, 'allow')
+
+    // (c) Assistant batch [read, todo_write] bypasses the gate even before todo_write executes.
+    const c = await activatePlanner('s-todo-gate-c', true)
+    c.session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', id: 'c1', name: 'read', arguments: '{}' },
+          { type: 'tool-call', id: 'c2', name: 'todo_write', arguments: '{}' },
+        ],
+      },
+    } as never, { surfaceOp: 'append' } as never)
+    assert.equal((await runPreExecute(c.agent, 'read', { file_path: 'README.md' })).kind, 'allow')
+
+    // (d) Profile without todo_write mounted never deadlocks.
+    const d = await activatePlanner('s-todo-gate-d', false)
+    assert.equal((await runPreExecute(d.agent, 'read', { file_path: 'README.md' })).kind, 'allow')
+
+    // (e) One-step safety valve: step/start advancing sessionSteps unlocks exploration without todo_write.
+    const e = await activatePlanner('s-todo-gate-e', true)
+    assert.equal((await runPreExecute(e.agent, 'read', { file_path: 'README.md' })).kind, 'deny')
+    e.session.append('step/start', { turn: 1, step: 2 } as never)
+    assert.equal((await runPreExecute(e.agent, 'read', { file_path: 'README.md' })).kind, 'allow')
+  } finally {
+    await env.dispose()
+  }
+})

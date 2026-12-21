@@ -215,6 +215,20 @@ test('plannerDenialReason allows explicitly configured names from PLANNER_DENIED
   }
 })
 
+test('plannerDenialReason enforces requireTodoChecklist only on exploration tools', async () => {
+  const { PLANNER_EXPLORATION_TOOLS, plannerDenialReason } = await import('../policy.js')
+  for (const name of PLANNER_EXPLORATION_TOOLS) {
+    const denied = plannerDenialReason(name, {}, { requireTodoChecklist: true })
+    assert.ok(denied !== undefined, `${name} must be denied when requireTodoChecklist is true`)
+    assert.match(denied, /todo_write/)
+  }
+  assert.equal(plannerDenialReason('todo_write', {}, { requireTodoChecklist: true }), undefined)
+  assert.equal(plannerDenialReason('ask_user_question', {}, { requireTodoChecklist: true }), undefined)
+  assert.equal(plannerDenialReason('orchestrator_handoff', {}, { requireTodoChecklist: true }), undefined)
+  assert.equal(plannerDenialReason('read', {}, {}), undefined)
+  assert.equal(plannerDenialReason('read', {}, { requireTodoChecklist: false }), undefined)
+})
+
 test('Config(...) defaults parallelEnabled to true and reads parallel options', () => {
   const defaults = Config({})
   assert.equal(defaults.parallelEnabled.get(), true)

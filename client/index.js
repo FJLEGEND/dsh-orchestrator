@@ -4928,8 +4928,8 @@ window.__ModuleLoader__.load({
       const [streamReplyText, setStreamReplyText] = useState('')
       // Hook slot 7: collapsible per-round thought summaries for reasoning-only rounds.
       const [showThoughts, setShowThoughts] = useState(false)
-      // Hook slots 8..11: collapsed planner todos + embedded handoff payload toggles.
-      const [showClosedTodos, setShowClosedTodos] = useState(false)
+      // Hook slots 8..11: closed planner todos (expanded by default) + embedded handoff payload toggles.
+      const [showClosedTodos, setShowClosedTodos] = useState(true)
       const [handoffPlanOpen, setHandoffPlanOpen] = useState(null)
       const [handoffNotesOpen, setHandoffNotesOpen] = useState(true)
       const [handoffCopied, setHandoffCopied] = useState('')
