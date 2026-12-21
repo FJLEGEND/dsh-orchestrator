@@ -218,8 +218,8 @@ test('planner store: send-back notes and the accepted summary persist per review
     assert.equal(readFileSync(join(dir, planFileName(1)), 'utf8'), revised, 'the amended plan is round 1\'s plan')
 
     // Accept: the planner closes the round; its full reply is round 1's conclusion.
-    stop(agent) // executor → review again
     finishPlanTodos(session)
+    stop(agent) // executor → review again
     const delivery = '已全部完成并通过验证。'
     plannerSays(session, delivery)
     stop(agent)
@@ -244,8 +244,8 @@ test('planner store: the accepted conclusion keeps the full reply text, not the 
     assert.ok(handoff)
     await handoff.execute({ plan: PLAN }, { agent })
     const stop = turnStopping(env)
-    stop(agent)
     finishPlanTodos(session)
+    stop(agent)
     const long = '验证结论：'.padEnd(4200, 'x') // beyond the 4000-char card summary cap
     plannerSays(session, long)
     stop(agent)

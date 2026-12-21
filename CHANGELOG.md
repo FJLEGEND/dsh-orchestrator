@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.11.0 (2026-12-21)
+
+### Added
+
+- **Planner Todo checklist workflow**: added `## Planner checklist (todo_write)` rules to `src/prompts.ts` (first pass: 3–6 concrete items; review pass: 2–4 review items; static system prompt remains byte-invariant) so the Planner surfaces live progress instead of long silent thinking.
+- **Planner Todo rendering & embedded Handoff output**: `OrchestratorPhaseCard` renders live blue Planner/Review Todo checklists (auto-collapsing to a single expandable line when sealed) and embeds the `orchestrator_handoff` output at the bottom of sealed Planner cards (R0 expands the full Plan; R1+ expands amber review Notes while collapsing the full Plan, with copy buttons and `cardCopyText` fallback).
+- **Dock first-pass progress badge**: `dockTaskBadgeOf` displays `规划 {done}/{total}` / `Plan {done}/{total}` while the Planner works through its checklist before a plan exists.
+- **Design prototype**: added self-contained interactive prototype at `docs/research/planner-todo-and-handoff.html`.
+
+### Fixed
+
+- **Strict `sessionTodos` isolation (`stateVersion` 14 → 15)**: Planner `todo/write` and `tool/call(todo_write)` now fold into `activeCard.todos` only, and `sessionTodosOf` ignores Planner `activeCard.todos`, preventing Planner checklists from overwriting Executor plan progress or misfiring Guard 2 (`allTodosCompleted`).
+
 ## 1.10.2 (Unreleased)
 
 ### Fixed

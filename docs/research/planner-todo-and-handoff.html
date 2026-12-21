@@ -1,0 +1,917 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dsh-orchestrator · Planner Todo 工作流 &amp; Handoff 内容展示设计</title>
+<style>
+  :root{
+    --bg:#eef0f4; --surface:#fff; --surface-sub:#f6f7f9; --surface-inset:#f2f4f8;
+    --fx:#1b1c1f; --fx-2:#4f5663; --muted:#7a8190;
+    --border:rgba(20,22,26,.12); --border-soft:rgba(20,22,26,.08);
+    --accent:#3d63e0; --accent-soft:rgba(61,99,224,.10); --accent-line:rgba(61,99,224,.28);
+    --ok:#1a8f5b; --ok-soft:rgba(26,143,91,.11); --ok-line:rgba(26,143,91,.28);
+    --warn:#b7791f; --warn-soft:rgba(183,121,31,.12); --warn-line:rgba(183,121,31,.30);
+    --err:#c53030; --err-soft:rgba(197,48,48,.10); --err-line:rgba(197,48,48,.28);
+    --chip:rgba(20,22,26,.06);
+    --rec:#1a8f5b; --rec-soft:rgba(26,143,91,.11); --rec-line:rgba(26,143,91,.30);
+    --handoff:#5b4de0; --handoff-soft:rgba(91,77,224,.09); --handoff-line:rgba(91,77,224,.28);
+    --shadow:0 1px 2px rgba(16,20,30,.05),0 6px 18px rgba(16,20,30,.05);
+  }
+  [data-theme="dark"]{
+    --bg:#0d1015; --surface:#1a1e25; --surface-sub:#21262f; --surface-inset:#14181f;
+    --fx:#e9ecf2; --fx-2:#b6bcc8; --muted:#8c93a3;
+    --border:rgba(255,255,255,.11); --border-soft:rgba(255,255,255,.08);
+    --accent:#8aa2ff; --accent-soft:rgba(138,162,255,.16); --accent-line:rgba(138,162,255,.34);
+    --ok:#66d19e; --ok-soft:rgba(102,209,158,.15); --ok-line:rgba(102,209,158,.32);
+    --warn:#ecc94b; --warn-soft:rgba(236,201,75,.15); --warn-line:rgba(236,201,75,.34);
+    --err:#fc8181; --err-soft:rgba(252,129,129,.15); --err-line:rgba(252,129,129,.34);
+    --chip:rgba(255,255,255,.08);
+    --rec:#66d19e; --rec-soft:rgba(102,209,158,.15); --rec-line:rgba(102,209,158,.32);
+    --handoff:#a79bff; --handoff-soft:rgba(167,155,255,.14); --handoff-line:rgba(167,155,255,.34);
+    --shadow:0 1px 3px rgba(0,0,0,.35),0 8px 22px rgba(0,0,0,.28);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fx);padding-bottom:56px;
+    font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;cursor:pointer}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;background:var(--chip);padding:1px 5px;border-radius:4px}
+  .page{max-width:1200px;margin:0 auto;padding:22px 18px 40px}
+
+  /* Header */
+  .head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .head h1{margin:0;font-size:19px;font-weight:700;letter-spacing:-.01em}
+  .head p{margin:4px 0 0;color:var(--muted);font-size:12.5px;max-width:740px}
+  .controls{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .btn{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:6px 12px;font-size:12.5px;font-weight:500;transition:border-color .15s,background .15s}
+  .btn:hover{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{filter:brightness(1.07);color:#fff}
+
+  .summaryBar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 14px;border-radius:10px;
+    background:var(--surface);border:1px solid var(--border);margin-bottom:22px;font-size:12.5px;color:var(--fx-2)}
+  @media(max-width:860px){.summaryBar{grid-template-columns:1fr}}
+  .summaryBar .k{display:inline-flex;align-items:center;justify-content:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;margin-right:6px}
+  .k-blue{background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line)}
+  .k-green{background:var(--rec-soft);color:var(--rec);border:1px solid var(--rec-line)}
+
+  h2.sec{font-size:15px;font-weight:700;margin:26px 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  h2.sec small{font-weight:400;color:var(--muted);font-size:12px}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+  @media(max-width:940px){.grid2{grid-template-columns:1fr}}
+  .colLabel{font-size:12.5px;font-weight:650;color:var(--fx-2);margin:0 0 8px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .pill{font-size:10.5px;font-weight:650;padding:1px 8px;border-radius:999px;background:var(--chip);color:var(--muted);border:1px solid var(--border-soft)}
+  .pill.accent{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line)}
+  .pill.rec{background:var(--rec-soft);color:var(--rec);border-color:var(--rec-line)}
+  .pill.alt{background:var(--handoff-soft);color:var(--handoff);border-color:var(--handoff-line)}
+
+  /* Step / scenario pills */
+  .pillBar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+  .stepPill{border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:4px 11px;font-size:11.5px;color:var(--fx-2);transition:all .15s}
+  .stepPill:hover{border-color:var(--accent-line);color:var(--accent)}
+  .stepPill.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);font-weight:650}
+
+  /* Card tokens matching client/index.js */
+  .stack{display:flex;flex-direction:column;gap:9px}
+  .card{display:flex;flex-direction:column;border-radius:11px;border:1px solid var(--border);
+    background:var(--surface);box-shadow:var(--shadow);overflow:hidden;min-width:0}
+  .card[data-role="planner"]{border-left:3px solid var(--accent)}
+  .card[data-role="executor"]{border-left:3px solid var(--ok)}
+  .card[data-role="handoff"]{border-left:3px solid var(--handoff)}
+  .card[data-closed="1"][data-role="planner"]{background:color-mix(in srgb,var(--accent-soft) 40%,var(--surface))}
+  .card[data-closed="1"][data-role="executor"]{background:color-mix(in srgb,var(--ok-soft) 40%,var(--surface))}
+  .cardHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--border-soft);background:var(--surface-sub)}
+  .card[data-closed="1"] .cardHead{background:transparent}
+  .badge{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:650;
+    border:1px solid var(--accent-line);background:var(--accent-soft);color:var(--accent);line-height:18px}
+  .badge.executor{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+  .badge.handoff{border-color:var(--handoff-line);background:var(--handoff-soft);color:var(--handoff)}
+  .pulse{width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.3s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.28;transform:scale(.8)}}
+  .status{font-size:12px;font-weight:500;color:var(--fx-2)}
+  .meta{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .model{font-family:ui-monospace,Menlo,monospace;font-size:11px;padding:0 6px;border-radius:5px;background:var(--chip);border:1px solid var(--border-soft);color:var(--fx-2)}
+  .cardBody{padding:9px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+
+  /* Live activity pills */
+  .activity{display:flex;gap:8px;flex-wrap:wrap}
+  .actCell{position:relative;display:inline-flex;align-items:center;gap:6px;padding:3px 10px 5px;border-radius:999px;
+    border:1px solid var(--border-soft);background:var(--surface-sub);font-size:11.5px;color:var(--accent);overflow:hidden}
+  .actCell.ok{color:var(--ok)}
+  .actCell b{font-variant-numeric:tabular-nums}
+  .actCell::after{content:"";position:absolute;left:8px;right:8px;bottom:2px;height:2px;border-radius:2px;
+    background:linear-gradient(90deg,transparent,currentColor,transparent);background-size:200% 100%;animation:sweep 1.8s linear infinite}
+  @keyframes sweep{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+
+  /* Think & tool rows */
+  .thinkRow,.toolRow{display:flex;align-items:flex-start;gap:7px;padding:5px 9px;border-radius:8px;
+    border:1px solid var(--border-soft);background:var(--surface-sub);font-size:12px;color:var(--fx-2);width:100%;text-align:left}
+  .thinkRow:hover{border-color:var(--accent-line);color:var(--fx)}
+  .thinkTag{flex:none;font-size:10.5px;font-weight:650;padding:0 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent);line-height:17px}
+  .thinkText{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+  .thinkRow[data-open="1"] .thinkText{-webkit-line-clamp:6}
+  .toolRow{align-items:center}
+  .toolName{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;font-weight:600;background:var(--chip);padding:0 6px;border-radius:5px;color:var(--fx);flex:none}
+  .toolArg{flex:1;min-width:0;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;color:var(--fx-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toolState{font-size:11px;color:var(--muted);flex:none}
+  .toolState.run{color:var(--accent);font-weight:600}
+  .toolState.done{color:var(--ok)}
+
+  /* Todo boxes: planner (blue) vs executor (green) */
+  .todoBox{display:flex;flex-direction:column;gap:4px;min-width:0;padding:7px 8px;border-radius:8px;border:1px solid var(--border-soft);background:var(--surface)}
+  [data-theme="dark"] .todoBox{background:var(--surface-inset)}
+  .todoBox.planner{border-color:var(--accent-line);background:color-mix(in srgb,var(--accent-soft) 32%,var(--surface))}
+  .todoBox.executor{border-color:var(--ok-line);background:color-mix(in srgb,var(--ok-soft) 30%,var(--surface))}
+  .todoHead{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:650;color:var(--fx-2)}
+  .todoBox.planner .todoHeadTitle{color:var(--accent)}
+  .todoBox.executor .todoHeadTitle{color:var(--ok)}
+  .todoProgress{margin-left:auto;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+  .todoList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;min-width:0}
+  .todoItem{display:flex;align-items:center;gap:7px;padding:3px 7px;border-radius:6px;font-size:12.5px;line-height:18px;min-width:0}
+  .todoMark{flex:none;width:15px;height:15px;display:grid;place-items:center;font-size:12px}
+  .todoNo{flex:none;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;width:15px}
+  .todoText{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .todoTag{flex:none;font-size:10.5px;padding:0 6px;border-radius:999px;line-height:16px}
+  .todoItem[data-state="done"] .todoMark{color:var(--ok)}
+  .todoItem[data-state="done"] .todoText{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--border)}
+  .todoItem[data-state="done"] .todoTag{color:var(--ok);background:var(--ok-soft)}
+  .todoItem[data-state="pending"] .todoMark{color:var(--muted)}
+  .todoItem[data-state="pending"] .todoText{color:var(--fx-2)}
+  .todoItem[data-state="pending"] .todoTag{color:var(--muted);background:var(--chip)}
+  .todoBox.planner .todoItem[data-state="live"]{background:var(--accent-soft)}
+  .todoBox.planner .todoItem[data-state="live"] .todoMark{color:var(--accent)}
+  .todoBox.planner .todoItem[data-state="live"] .todoText{color:var(--fx);font-weight:600}
+  .todoBox.planner .todoItem[data-state="live"] .todoTag{color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);font-weight:650}
+  .todoBox.executor .todoItem[data-state="live"]{background:var(--ok-soft)}
+  .todoBox.executor .todoItem[data-state="live"] .todoMark{color:var(--ok)}
+  .todoBox.executor .todoItem[data-state="live"] .todoText{color:var(--fx);font-weight:600}
+  .todoBox.executor .todoItem[data-state="live"] .todoTag{color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line);font-weight:650}
+
+  /* Collapsed Todo summary bar (sealed planner card) */
+  .todoCollapse{border:1px solid var(--border-soft);border-radius:8px;background:var(--surface);overflow:hidden}
+  [data-theme="dark"] .todoCollapse{background:var(--surface-sub)}
+  .todoCollapseBtn{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;text-align:left;font-size:12px;color:var(--fx-2)}
+  .todoCollapseBtn:hover{background:var(--surface-inset)}
+  .todoCollapseBody{padding:6px 9px 8px;border-top:1px solid var(--border-soft);background:var(--surface-inset)}
+
+  /* Ask box */
+  .askBox{display:flex;flex-direction:column;gap:4px;padding:7px 10px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);font-size:12px}
+  .askTitle{font-size:11.5px;font-weight:650;color:var(--accent)}
+  .askRow{display:flex;align-items:baseline;gap:6px;line-height:18px;min-width:0}
+  .askQ{color:var(--fx-2);flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .askArrow{color:var(--muted);flex:none}
+  .askA{color:var(--warn);font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .askA.done{color:var(--fx)}
+
+  /* Muted wait banner (current behavior) */
+  .mutedGap{padding:10px 12px;border-radius:8px;border:1px dashed var(--border);background:var(--surface-inset);
+    font-size:12px;color:var(--muted);line-height:1.58}
+  .mutedGap strong{color:var(--fx-2)}
+  .timerBadge{display:inline-flex;align-items:center;gap:5px;font-family:ui-monospace,Menlo,monospace;font-size:11px;
+    padding:1px 7px;border-radius:999px;background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);font-weight:600}
+
+  /* Handoff embedded section / card content */
+  .chev{font-size:10px;color:var(--muted);display:inline-block;transition:transform .15s;flex:none}
+  .open > .chev, [data-open="1"] > button .chev{transform:rotate(90deg);color:var(--accent)}
+  .handoffBlock{border:1px solid var(--accent-line);border-radius:9px;background:var(--surface);overflow:hidden}
+  [data-theme="dark"] .handoffBlock{background:var(--surface-sub)}
+  .handoffBlock.notes{border-color:var(--warn-line);background:color-mix(in srgb,var(--warn-soft) 35%,var(--surface))}
+  .handoffHead{display:flex;align-items:center;gap:7px;padding:6px 10px;background:var(--accent-soft);border-bottom:1px solid var(--border-soft);font-size:12px}
+  .handoffBlock.notes .handoffHead{background:var(--warn-soft)}
+  .handoffHead.collapsed{border-bottom:0}
+  .handoffToggle{display:flex;align-items:center;gap:6px;border:0;background:transparent;padding:0;text-align:left;flex:1;min-width:0;font-size:12px;font-weight:650;color:var(--accent)}
+  .handoffBlock.notes .handoffToggle{color:var(--warn)}
+  .handoffSub{font-weight:400;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .handoffBody{padding:9px 12px;font-size:12.5px;line-height:1.58;background:var(--surface-inset)}
+  .handoffBlock.notes .handoffBody{background:color-mix(in srgb,var(--warn-soft) 18%,var(--surface-inset))}
+  .planMd h4{margin:8px 0 3px;font-size:12px;font-weight:700;color:var(--fx);text-transform:uppercase;letter-spacing:.02em}
+  .planMd h4:first-child{margin-top:0}
+  .planMd p{margin:0 0 5px;color:var(--fx-2)}
+  .planMd ol,.planMd ul{margin:2px 0 6px;padding-left:18px;color:var(--fx-2)}
+  .planMd li{margin:2px 0}
+  .planMd .titleLine{font-weight:700;font-size:13px;color:var(--fx);margin-bottom:4px}
+  .miniBtn{padding:1px 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);font-size:11px;color:var(--fx-2);flex:none;white-space:nowrap}
+  .miniBtn:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
+  .miniBtn.ok{border-color:var(--ok-line);color:var(--ok);background:var(--ok-soft)}
+
+  .foldLine{width:100%;display:flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--border-soft);border-radius:8px;
+    background:var(--surface);text-align:left;font-size:12px;color:var(--fx-2)}
+  [data-theme="dark"] .foldLine{background:var(--surface-sub)}
+  .foldLine:hover{border-color:var(--accent-line);background:var(--surface-inset)}
+  .foldLine .tag{font-size:11px;font-weight:650;color:var(--muted);flex:none}
+  .foldLine .prev{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .foldLine .hint{font-size:11px;color:var(--muted);flex:none}
+
+  .cardActions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;
+    padding:6px 12px;border-top:1px solid var(--border-soft);background:var(--surface-sub)}
+  .metrics{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-right:auto}
+  .actBtn{padding:2px 9px;border-radius:6px;border:1px solid var(--border-soft);background:var(--chip);font-size:11.5px;color:var(--fx-2)}
+  .actBtn:hover{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+  .connector{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--muted);margin:-2px 0}
+  .connector::before,.connector::after{content:"";flex:1;height:1px;background:var(--border-soft)}
+
+  /* Tables & blueprint */
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:11px;box-shadow:var(--shadow);overflow:hidden}
+  table.cmp{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.cmp th,table.cmp td{padding:8px 12px;border-bottom:1px solid var(--border-soft);text-align:left;vertical-align:top}
+  table.cmp tr:last-child td{border-bottom:0}
+  table.cmp th{background:var(--surface-sub);font-weight:650;color:var(--fx-2);font-size:12px}
+  table.cmp td.dim{font-weight:650;color:var(--fx);white-space:nowrap;width:130px}
+  .good{color:var(--ok);font-weight:600}
+  .warn{color:var(--warn);font-weight:600}
+
+  .bpGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media(max-width:860px){.bpGrid{grid-template-columns:1fr}}
+  .bpCard{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;box-shadow:var(--shadow)}
+  .bpCard h3{margin:0 0 6px;font-size:13px;font-weight:700;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .bpCard ul{margin:4px 0 0;padding-left:18px;color:var(--fx-2);font-size:12.5px;line-height:1.58}
+  .bpCard li{margin:3px 0}
+  .pitfall{margin-top:12px;padding:11px 14px;border-radius:10px;border:1px solid var(--err-line);background:var(--err-soft);font-size:12.5px;line-height:1.58}
+  .pitfall b{color:var(--err)}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    <div>
+      <h1>dsh-orchestrator · Planner Todo 工作流 &amp; Handoff 内容展示设计</h1>
+      <p>解决 Planner 长时间静默思考无可见输出的问题，并对比 <code>orchestrator_handoff</code> 内容的两种展示形态（方案 B 内嵌 Planner 卡片末尾 vs 方案 A 独立 Handoff 卡片）。基于 <code>master @ 3c371b9</code>（v1.10.3）只读调研生成。</p>
+    </div>
+    <div class="controls">
+      <button class="btn primary" id="btnReplay" type="button">重播 Planner 逐步执行</button>
+      <button class="btn" id="btnTheme" type="button">切换深色</button>
+    </div>
+  </header>
+
+  <div class="summaryBar">
+    <div><span class="k k-blue">设计 1</span><b>Planner Todo 驱动：</b>先用 <code>todo_write</code> 列出规划/复核清单，再逐项推进（读文件 → 检索 → 问用户 → 交接），实时渲染蓝色清单，封存后折叠成 1 行摘要。</div>
+    <div><span class="k k-green">设计 2 · 推荐方案 B</span><b>Handoff 内嵌 Planner 卡末尾：</b>R0 首次交接默认展开 Plan；R1 打回默认展开 amber Notes、折叠 Plan。避免每轮多一张独立卡片噪声。</div>
+  </div>
+
+  <!-- Section 1 -->
+  <h2 class="sec">1. Planner Todo 工作流对比：现状（v1.10.3） vs 改造后<small>点击步骤按钮切换进度，或点击右上「重播 Planner 逐步执行」</small></h2>
+  <div class="grid2">
+    <div>
+      <div class="colLabel">现状 · v1.10.3 <span class="pill">无 Todo 进度 / 长时间静音</span></div>
+      <div class="card" data-role="planner" data-closed="0">
+        <div class="cardHead">
+          <span class="badge"><span class="pulse"></span>Planner</span>
+          <span class="status">规划/审计中</span>
+          <div class="meta"><span class="model">Claude Opus · high</span><span class="timerBadge">思考中 01:42</span><span>14:22:08</span></div>
+        </div>
+        <div class="cardBody">
+          <div class="activity">
+            <span class="actCell">思考块 <b>1</b></span>
+            <span class="actCell">命令 <b>0</b></span>
+          </div>
+          <div class="mutedGap">
+            <strong>用户看到的现象：</strong>Planner 在单个长思考块里一次性盘点所有文件、需求和边界，迟迟不输出任何阶段进展。<br><br>
+            <strong>代码根因（3 处同时挡住）：</strong><br>
+            1. <code>src/prompts.ts</code> 未规定「先用 <code>todo_write</code> 列出规划清单再逐步推进」的工作流。<br>
+            2. <code>src/projection.ts:1057, 1143</code> 把 <code>activeCard.todos</code> 门控在 <code>role === 'executor'</code>，Planner 调用 <code>todo_write</code> 不会进入卡片。<br>
+            3. <code>client/index.js:4939</code>（及 TUI <code>orchestrator-cards.ts:239</code>）同样写死 <code>role === 'executor'</code> 才渲染 Todo 列表。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="colLabel">改造后 · Planner Todo 驱动 <span class="pill accent">实时蓝调清单 · 封存自动折叠</span></div>
+      <div class="pillBar" id="stepPills">
+        <button class="stepPill" data-step="0" type="button">Step 1 列 Todo</button>
+        <button class="stepPill" data-step="1" type="button">Step 2 读文件推进</button>
+        <button class="stepPill" data-step="2" type="button">Step 3 问用户确认</button>
+        <button class="stepPill" data-step="3" type="button">Step 4 封存 + Handoff</button>
+      </div>
+      <div id="plannerSim"></div>
+    </div>
+  </div>
+
+  <!-- Section 2 -->
+  <h2 class="sec">2. <code>orchestrator_handoff</code> 内容展示：方案 B（推荐） vs 方案 A<small>切换 R0 / R1 场景，点击卡片内的折叠行、Plan / Notes 标题和「复制」体验交互</small></h2>
+  <div class="pillBar" id="scenarioPills">
+    <button class="stepPill on" data-scenario="r0" type="button">R0 首次交接（完整 Plan 默认展开）</button>
+    <button class="stepPill" data-scenario="r1" type="button">R1 复核打回（Notes 优先展开 + Plan 折叠）</button>
+  </div>
+  <div class="grid2">
+    <div>
+      <div class="colLabel">方案 B · 内嵌 Planner 卡片末尾的「交接输出」区块 <span class="pill rec">推荐</span></div>
+      <div id="optionB"></div>
+    </div>
+    <div>
+      <div class="colLabel">方案 A · 独立 <code>Handoff</code> 卡片 <span class="pill alt">备选</span></div>
+      <div id="optionA"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:14px;overflow-x:auto">
+    <table class="cmp">
+      <thead>
+        <tr><th>评估维度</th><th>方案 B：内嵌 Planner 卡片末尾（推荐）</th><th>方案 A：独立 Handoff 卡片</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="dim">语义归属</td>
+          <td><span class="good">强一致</span>：计划和复核备注本身就是 Planner 阶段的最终产出物，封存时自然落在 Planner 卡底部。</td>
+          <td>概念上多一层中转实体；用户需要把「思考过程」和「交接结果」拆在两张卡里对照看。</td>
+        </tr>
+        <tr>
+          <td class="dim">卡片密度</td>
+          <td><span class="good">每轮 2 张卡</span>（Planner → Executor），和现有节奏一致，长会话滚动更清爽。</td>
+          <td><span class="warn">每轮 3 张卡</span>（Planner → Handoff → Executor），多轮复核时会增加大量头部与边框噪声。</td>
+        </tr>
+        <tr>
+          <td class="dim">R1 打回体验</td>
+          <td><span class="good">清晰紧凑</span>：amber <code>复核打回意见（Notes）</code> 默认展开，完整 <code>Plan</code> 折叠成 1 行按需点开。</td>
+          <td>即使 Notes 很短，也要占用一整张独立卡片的 header / border / action bar。</td>
+        </tr>
+        <tr>
+          <td class="dim">历史轮次快照</td>
+          <td>每张已封存的 Planner 卡冻结当次 <code>handoffPlan</code> / <code>handoffNotes</code> / <code>handoffTasks</code>，互不覆盖。</td>
+          <td>同样可冻结快照，但需要新增 timeline definition 与 card kind。</td>
+        </tr>
+        <tr>
+          <td class="dim">TUI 一致性</td>
+          <td><span class="good">低成本对齐</span>：终端 <code>OrchestratorPhaseCardComponent</code> 直接在底栏前追加交接区块即可。</td>
+          <td>需要在 TUI 里新引入第三种边框与徽章样式，屏幕高度占用更高。</td>
+        </tr>
+        <tr>
+          <td class="dim">协议改动</td>
+          <td><span class="good">零新事件类型</span>：直接消费现有 <code>ROLE_RECORD</code>（<code>reason === 'handoff'</code>）上的 <code>plan</code> / <code>notes</code> / <code>tasks</code>。</td>
+          <td>零新事件类型，但需要在 <code>client/index.js</code> 额外注册 timeline kind 与渲染组件。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Section 3 -->
+  <h2 class="sec">3. 调研发现与改动蓝图<small>只读架构摘要 · 确认方案后再在 worktree 中实现</small></h2>
+  <div class="bpGrid">
+    <div class="bpCard">
+      <h3><span class="pill accent">1</span> <code>src/prompts.ts</code></h3>
+      <ul>
+        <li>在 Planner 首轮与复核规则中新增「先列 Todo 再执行」纪律：动手探索前先调用 <code>todo_write</code> 拆出 3–6 条具体事项（读哪些文件/符号、是否需要提问、输出计划/复核结论）。</li>
+        <li>每推进完一项及时更新 <code>in_progress</code> → <code>completed</code>，避免单次长思考不吐状态。</li>
+        <li>保持系统提示 <code>staticOrchestratorPrompt()</code> 字节不变原则（只在静态规则内一次写好，不破坏 KV cache）。</li>
+      </ul>
+    </div>
+    <div class="bpCard">
+      <h3><span class="pill accent">2</span> <code>src/projection.ts</code></h3>
+      <ul>
+        <li>放开 Planner 阶段的 <code>activeCard.todos</code> 折叠：将 <code>1057</code>（<code>todo/write</code> 事件）与 <code>1143</code>（<code>tool/call</code> 事件）处的 <code>state.role === 'executor'</code> 放宽为 <code>state.role !== null</code>（同时注意 <code>role === 'planner'</code> 切入新阶段时初始 <code>todos: []</code>，不带入 Executor 计划）。</li>
+        <li><strong>保持 <code>state.sessionTodos</code> 仅属于 Executor</strong>（见下方关键避坑说明）。</li>
+        <li>在 <code>roleEvent</code> / <code>ROLE_RECORD</code> 已有 <code>plan</code>、<code>notes</code>、<code>tasks</code> 字段，无需 bump 新记录类型；如希望 Inspector 也看到 Planner 历史 Todo，可顺带在 <code>phaseLog</code> 保存。</li>
+      </ul>
+    </div>
+    <div class="bpCard">
+      <h3><span class="pill accent">3</span> <code>client/index.js</code></h3>
+      <ul>
+        <li><code>OrchestratorPhaseCard</code>（<code>:4939</code>）：移除 <code>role === 'executor'</code> 限制，读取 <code>card.todos</code>；按角色区分文案与色调——Planner 用蓝色 <code>规划清单（Todo）</code> / <code>复核清单（Todo）</code>，Executor 保持绿色 <code>Planner 分配计划（Todo）</code>。</li>
+        <li>封存的 Planner 卡默认将已完成的 Todo 折叠成 1 行摘要（<code>规划清单 · 4/4 已完成 ▸</code>），点击可展开回看。</li>
+        <li><code>makePhaseTimelineDefinition.update()</code>（<code>:4584</code>）：当 <code>ROLE_RECORD</code> 封存 Planner 且 <code>reason === 'handoff'</code> 时，抓取 <code>data.plan</code>、<code>data.notes</code>、<code>data.tasks</code> 存为 <code>handoffPlan</code> / <code>handoffNotes</code> / <code>handoffTasks</code>，在卡片末尾渲染「交接输出」区块（R0 展开 Plan，R1 优先展开 Notes 并折叠 Plan，带 Copy 与折叠按钮）。</li>
+      </ul>
+    </div>
+    <div class="bpCard">
+      <h3><span class="pill accent">4</span> <code>dsh-tui-pi/src/orchestrator-cards.ts</code></h3>
+      <ul>
+        <li>同步移除 <code>:239</code> 的 <code>isExecutor</code> 门控，Planner 活卡片渲染蓝色 Todo 列表，封存时压成 1 行完成度摘要。</li>
+        <li>在 Planner 因 <code>handoff</code> 封存时，末尾追加紧凑的 Handoff 摘要（R0 显示 Plan 标题与步骤预览，R1 显示 <code>notes</code>）。</li>
+        <li>作为独立仓库按需另行跟进，与 <code>dsh-orchestrator</code> 主改动解耦。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="pitfall">
+    <b>关键避坑（必须隔离 <code>sessionTodos</code>）：</b>
+    当前 <code>src/projection.ts:1060</code> 与 <code>1127–1129</code> 在任意 <code>state.role !== null</code> 时都会把 <code>todo_write</code> 写入 <code>state.sessionTodos</code>。
+    一旦鼓励 Planner 主动调用 <code>todo_write</code>，如果 <code>sessionTodos</code> 不加 <code>state.role === 'executor'</code> 隔离，就会产生两个严重问题：
+    ① <b>Planner 的规划清单会覆盖 Executor 的计划进度</b>，导致 Dock 上的「任务 x/y」和 Inspector Plan Tab 串号；
+    ② <b>破坏 Guard 2（<code>src/index.ts:1745</code>）</b>：复核阶段 <code>allTodosCompleted(state.sessionTodos)</code> 会误读 Planner 刚勾完的 4/4 复核 Todo，从而把尚未做完的 Executor 计划误判为已完成并提前结束循环。
+    因此实现时 <strong>必须将 <code>sessionTodos</code> 严格限定为 Executor 独享</strong>，Planner 的清单只留在当次 Planner 的 <code>activeCard.todos</code>（随 <code>closedCard</code> 封存）。
+  </div>
+</div>
+
+<script>
+(() => {
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+
+  const ICON_DONE = '✓'
+  const ICON_LIVE = '◉'
+  const ICON_PEND = '○'
+
+  const SIM_STEPS = [
+    {
+      closed: false,
+      status: '规划/审计中',
+      think: 1,
+      tools: 1,
+      clock: '14:22:11',
+      todos: [
+        { no: 1, text: '读取 projection.ts 确认 todo 折叠逻辑', status: 'in_progress' },
+        { no: 2, text: '排查 client/index.js 卡片渲染与 handoff 数据流', status: 'pending' },
+        { no: 3, text: '向用户确认 handoff 展示方式与打回折叠策略', status: 'pending' },
+        { no: 4, text: '产出可执行 Plan 并调用 orchestrator_handoff', status: 'pending' },
+      ],
+      thinkText: '先用 todo_write 把需要查的文件、待确认决策和产出拆成 4 项，让用户立刻看到我在做什么，然后逐项执行。',
+      tool: { name: 'todo_write', arg: '4 todos · 读取 projection.ts 确认 todo 折叠逻辑', state: 'done', label: '完成' },
+      ask: null,
+    },
+    {
+      closed: false,
+      status: '规划/审计中',
+      think: 2,
+      tools: 4,
+      clock: '14:22:39',
+      todos: [
+        { no: 1, text: '读取 projection.ts 确认 todo 折叠逻辑', status: 'completed' },
+        { no: 2, text: '排查 client/index.js 卡片渲染与 handoff 数据流', status: 'in_progress' },
+        { no: 3, text: '向用户确认 handoff 展示方式与打回折叠策略', status: 'pending' },
+        { no: 4, text: '产出可执行 Plan 并调用 orchestrator_handoff', status: 'pending' },
+      ],
+      thinkText: '已定位 projection.ts:1057/1143 的 role === "executor" 门控，以及 sessionTodos 会被 planner 覆盖的风险；继续检查 client/index.js:4584 与 4939。',
+      tool: { name: 'read', arg: 'client/index.js (4845–5360)', state: 'run', label: '运行中…' },
+      ask: null,
+    },
+    {
+      closed: false,
+      status: '规划/审计中 · 等待确认',
+      think: 3,
+      tools: 6,
+      clock: '14:23:05',
+      todos: [
+        { no: 1, text: '读取 projection.ts 确认 todo 折叠逻辑', status: 'completed' },
+        { no: 2, text: '排查 client/index.js 卡片渲染与 handoff 数据流', status: 'completed' },
+        { no: 3, text: '向用户确认 handoff 展示方式与打回折叠策略', status: 'in_progress' },
+        { no: 4, text: '产出可执行 Plan 并调用 orchestrator_handoff', status: 'pending' },
+      ],
+      thinkText: '代码边界已理清，只需确认 handoff 内容呈现偏好（内嵌 Planner 末尾 vs 独立卡片），拿到结论就立即产出 Plan 交接。',
+      tool: { name: 'ask_user_question', arg: '1 question: handoff 内容放在哪里展示？', state: 'run', label: '等待回复' },
+      ask: {
+        title: 'ask_user_question · 等待用户选择',
+        items: [{ q: 'handoff 内容希望放在 Planner 卡片末尾还是独立卡片？', a: '待用户选择…', done: false }],
+      },
+    },
+    {
+      closed: true,
+      status: '交接给执行',
+      think: 4,
+      tools: 8,
+      clock: '14:23:42',
+      todos: [
+        { no: 1, text: '读取 projection.ts 确认 todo 折叠逻辑', status: 'completed' },
+        { no: 2, text: '排查 client/index.js 卡片渲染与 handoff 数据流', status: 'completed' },
+        { no: 3, text: '向用户确认 handoff 展示方式与打回折叠策略', status: 'completed' },
+        { no: 4, text: '产出可执行 Plan 并调用 orchestrator_handoff', status: 'completed' },
+      ],
+      thinkText: '',
+      tool: { name: 'orchestrator_handoff', arg: '# Planner Todo 与 Handoff 展示改造', state: 'done', label: '已完成' },
+      ask: {
+        title: 'ask_user_question · 已确认 1 项',
+        items: [{ q: 'handoff 内容希望放在 Planner 卡片末尾还是独立卡片？', a: '方案 B：内嵌在 Planner 卡片末尾', done: true }],
+      },
+      handoffTitle: '# Planner Todo 与 Handoff 展示改造',
+      handoffSteps: 4,
+    },
+  ]
+
+  const PLAN_TITLE = '# Planner Todo 与 Handoff 展示改造'
+  const PLAN_RAW = `# Planner Todo 与 Handoff 展示改造
+
+## Goal
+让 Planner 先通过 todo_write 列出规划/复核清单并实时展示，消除长时间静默；并在 Planner 交接时直接呈现 Plan / Notes 内容。
+
+## Steps
+1. 更新 src/prompts.ts：补充 Planner 先列 Todo 再逐步推进规则 — verify: npm test
+2. 修改 src/projection.ts：放开 Planner 的 activeCard.todos，同时严格隔离 sessionTodos 仅限 Executor — verify: node --test lib/test/projection.test.js
+3. 更新 client/index.js：Planner 卡片渲染蓝色 Todo 并在封存后折叠；ROLE_RECORD(handoff) 抓取 plan/notes 渲染交接区块 — verify: node --test lib/test/client.test.js
+4. 运行全量构建与单测 — verify: npm run build && npm test
+
+## Acceptance criteria
+- Planner 调用 todo_write 后卡片实时展示进度，封存后折叠为 1 行
+- Executor 的 sessionTodos 与 Guard 2 不受 Planner todo 影响
+- R0 默认展开 Plan，R1 打回默认展开 Notes 并折叠 Plan
+
+## Proof
+required — 截图或单测证据证明 R0/R1 渲染与隔离正确
+
+## Re-plan triggers
+- 若 Guard 2 单测或现有 client-host-contract 测试出现破坏性变更，立即停下回报`
+
+  const NOTES_TEXT = `复核发现 2 处问题，请补修后重新验证：
+1. src/projection.ts:1060 仍把 Planner 的 todo_write 写入了 sessionTodos，会覆盖 Executor 的任务进度并触发 Guard 2 误判。
+2. client/index.js 的 R1 封存卡片在 handoffNotes 存在时仍默认展开整份 Plan，应改为优先展开 Notes 并折叠 Plan。`
+
+  const EXEC_TODOS = [
+    { no: 1, text: '更新 src/prompts.ts：Planner 先列 Todo 规则', status: 'completed' },
+    { no: 2, text: '修改 src/projection.ts：隔离 sessionTodos', status: 'in_progress' },
+    { no: 3, text: '更新 client/index.js：渲染 Planner Todo 与 Handoff', status: 'pending' },
+    { no: 4, text: '运行全量构建与单测', status: 'pending' },
+  ]
+
+  function renderPlanHtml() {
+    return `<div class="planMd">
+      <div class="titleLine">${esc(PLAN_TITLE)}</div>
+      <h4>Goal</h4>
+      <p>让 Planner 先通过 <code>todo_write</code> 列出规划/复核清单并实时展示，消除长时间静默；并在 Planner 交接时直接呈现 Plan / Notes 内容。</p>
+      <h4>Steps</h4>
+      <ol>
+        <li>更新 <code>src/prompts.ts</code>：补充 Planner 先列 Todo 再逐步推进规则 — verify: <code>npm test</code></li>
+        <li>修改 <code>src/projection.ts</code>：放开 Planner 的 <code>activeCard.todos</code>，严格隔离 <code>sessionTodos</code> 仅限 Executor — verify: <code>projection.test.js</code></li>
+        <li>更新 <code>client/index.js</code>：渲染蓝色 Planner Todo 与封存交接区块 — verify: <code>client.test.js</code></li>
+        <li>运行全量构建与单测 — verify: <code>npm run build &amp;&amp; npm test</code></li>
+      </ol>
+      <h4>Acceptance criteria</h4>
+      <ul>
+        <li>Planner 调用 <code>todo_write</code> 后卡片实时展示进度，封存后折叠为 1 行</li>
+        <li>Executor 的 <code>sessionTodos</code> 与 Guard 2 不受 Planner todo 影响</li>
+        <li>R0 默认展开 Plan，R1 打回默认展开 Notes 并折叠 Plan</li>
+      </ul>
+      <h4>Proof</h4>
+      <p><code>required</code> — 截图或单测证据证明 R0 / R1 渲染与隔离正确</p>
+      <h4>Re-plan triggers</h4>
+      <ul><li>若 Guard 2 单测或现有 contract 测试出现破坏性变更，立即停下回报</li></ul>
+    </div>`
+  }
+
+  function renderNotesHtml() {
+    return `<div class="planMd">
+      <p>复核发现 <b>2 处问题</b>，请补修后重新验证：</p>
+      <ol>
+        <li><code>src/projection.ts:1060</code> 仍把 Planner 的 <code>todo_write</code> 写入了 <code>sessionTodos</code>，会覆盖 Executor 的任务进度并触发 Guard 2 误判。</li>
+        <li><code>client/index.js</code> 的 R1 封存卡片在 <code>handoffNotes</code> 存在时仍默认展开整份 Plan，应改为优先展开 Notes 并折叠 Plan。</li>
+      </ol>
+    </div>`
+  }
+
+  function renderTodoItems(todos, tone) {
+    const done = todos.filter(x => x.status === 'completed').length
+    const listHtml = todos.map(it => {
+      const st = it.status === 'completed' ? 'done' : it.status === 'in_progress' ? 'live' : 'pending'
+      const mark = st === 'done' ? ICON_DONE : st === 'live' ? ICON_LIVE : ICON_PEND
+      const tag = st === 'done' ? '已完成' : st === 'live' ? '进行中' : '待处理'
+      return `<li class="todoItem" data-state="${st}">
+        <span class="todoMark">${mark}</span>
+        <span class="todoNo">${it.no}.</span>
+        <span class="todoText" title="${esc(it.text)}">${esc(it.text)}</span>
+        <span class="todoTag">${tag}</span>
+      </li>`
+    }).join('')
+    return { done, listHtml, tone }
+  }
+
+  // State
+  let simIdx = 1
+  let simThinkOpen = false
+  let simClosedTodoOpen = false
+  let simHandoffOpen = true
+  let replayTimer = null
+
+  let scenario = 'r0'
+  // Per-view interactive toggles
+  const ui = {
+    bTodoOpen: false,
+    bPlanOpen: true,
+    bNotesOpen: true,
+    aTodoOpen: false,
+    aPlanOpen: true,
+    aNotesOpen: true,
+  }
+
+  function copyWithFeedback(btn, text) {
+    const done = () => {
+      const prev = btn.textContent
+      btn.textContent = '已复制'
+      btn.classList.add('ok')
+      setTimeout(() => { btn.textContent = prev; btn.classList.remove('ok') }, 1200)
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, done)
+    } else {
+      done()
+    }
+  }
+
+  function renderSim() {
+    document.querySelectorAll('#stepPills .stepPill').forEach(btn => {
+      btn.classList.toggle('on', Number(btn.dataset.step) === simIdx)
+    })
+    const s = SIM_STEPS[simIdx]
+    const { done, listHtml } = renderTodoItems(s.todos, 'planner')
+
+    const activityHtml = !s.closed ? `<div class="activity">
+      <span class="actCell">思考块 <b>${s.think}</b></span>
+      <span class="actCell">命令 <b>${s.tools}</b></span>
+    </div>` : ''
+
+    const todoHtml = !s.closed
+      ? `<div class="todoBox planner">
+          <div class="todoHead">
+            <span class="todoHeadTitle">规划清单（Todo）</span>
+            <span class="todoProgress">${done}/${s.todos.length} 已完成</span>
+          </div>
+          <ul class="todoList">${listHtml}</ul>
+        </div>`
+      : `<div class="todoCollapse" data-open="${simClosedTodoOpen ? '1' : '0'}">
+          <button type="button" class="todoCollapseBtn" data-act="sim-toggle-todo" aria-expanded="${simClosedTodoOpen ? 'true' : 'false'}">
+            <span class="chev">▸</span>
+            <strong style="color:var(--accent)">规划清单</strong>
+            <span>${done}/${s.todos.length} 已完成</span>
+            <span style="margin-left:auto;font-size:11px;color:var(--muted)">${simClosedTodoOpen ? '收起' : '点击展开'}</span>
+          </button>
+          ${simClosedTodoOpen ? `<div class="todoCollapseBody"><div class="todoBox planner" style="border:0;padding:0;background:transparent"><ul class="todoList">${listHtml}</ul></div></div>` : ''}
+        </div>`
+
+    const thinkHtml = !s.closed && s.thinkText
+      ? `<button type="button" class="thinkRow" data-act="sim-toggle-think" data-open="${simThinkOpen ? '1' : '0'}" aria-expanded="${simThinkOpen ? 'true' : 'false'}">
+          <span class="thinkTag">思考</span>
+          <span class="thinkText">${esc(s.thinkText)}</span>
+        </button>`
+      : ''
+
+    const toolHtml = `<div class="toolRow">
+      <span class="toolName">${esc(s.tool.name)}</span>
+      <span class="toolArg" title="${esc(s.tool.arg)}">${esc(s.tool.arg)}</span>
+      <span class="toolState ${s.tool.state === 'done' ? 'done' : 'run'}">${esc(s.tool.label)}</span>
+    </div>`
+
+    const askHtml = s.ask ? `<div class="askBox">
+      <div class="askTitle">${esc(s.ask.title)}</div>
+      ${s.ask.items.map(it => `<div class="askRow">
+        <span class="askQ" title="${esc(it.q)}">${esc(it.q)}</span>
+        <span class="askArrow">→</span>
+        <span class="askA${it.done ? ' done' : ''}">${esc(it.a)}</span>
+      </div>`).join('')}
+    </div>` : ''
+
+    const handoffPreview = s.closed ? `<div class="handoffBlock" data-open="${simHandoffOpen ? '1' : '0'}">
+      <div class="handoffHead${simHandoffOpen ? '' : ' collapsed'}">
+        <button type="button" class="handoffToggle" data-act="sim-toggle-handoff" aria-expanded="${simHandoffOpen ? 'true' : 'false'}">
+          <span class="chev">▸</span>
+          <span>交接输出 · Plan</span>
+          <span class="handoffSub">${esc(s.handoffTitle)} · ${s.handoffSteps} 步</span>
+        </button>
+        <button type="button" class="miniBtn" data-copy="plan">复制</button>
+      </div>
+      ${simHandoffOpen ? `<div class="handoffBody">${renderPlanHtml()}</div>` : ''}
+    </div>` : ''
+
+    const footerHtml = s.closed ? `<div class="cardActions">
+      <span class="metrics">命令 ${s.tools} · 失败 0 · 思考块 ${s.think}</span>
+      <button type="button" class="actBtn">详情</button>
+    </div>` : ''
+
+    document.getElementById('plannerSim').innerHTML = `<div class="card" data-role="planner" data-closed="${s.closed ? '1' : '0'}">
+      <div class="cardHead">
+        <span class="badge">${s.closed ? '' : '<span class="pulse"></span>'}Planner</span>
+        <span class="status">${esc(s.status)}</span>
+        <div class="meta"><span class="model">Claude Opus · high</span><span>${s.clock}</span></div>
+      </div>
+      <div class="cardBody">
+        ${activityHtml}
+        ${todoHtml}
+        ${thinkHtml}
+        ${toolHtml}
+        ${askHtml}
+        ${handoffPreview}
+      </div>
+      ${footerHtml}
+    </div>`
+  }
+
+  function renderExecutorCard() {
+    const { done, listHtml } = renderTodoItems(EXEC_TODOS, 'executor')
+    const round = scenario === 'r1' ? '复核 1' : '复核 0'
+    return `<div class="card" data-role="executor" data-closed="0">
+      <div class="cardHead">
+        <span class="badge executor"><span class="pulse"></span>Executor</span>
+        <span class="status">执行中</span>
+        <div class="meta"><span class="model">GLM-5 · high</span><span>${round}</span><span>${scenario === 'r1' ? '14:26:18' : '14:23:45'}</span></div>
+      </div>
+      <div class="cardBody">
+        <div class="todoBox executor">
+          <div class="todoHead">
+            <span class="todoHeadTitle">Planner 分配计划（Todo）</span>
+            <span class="todoProgress">${done}/${EXEC_TODOS.length} 已完成</span>
+          </div>
+          <ul class="todoList">${listHtml}</ul>
+        </div>
+        <div class="toolRow">
+          <span class="toolName">edit</span>
+          <span class="toolArg">src/projection.ts</span>
+          <span class="toolState run">运行中…</span>
+        </div>
+      </div>
+    </div>`
+  }
+
+  function renderPlannerTodosCompact(isOpen, actName, isR1) {
+    const todos = isR1
+      ? [
+          { no: 1, text: '核对 git diff 与改动文件范围', status: 'completed' },
+          { no: 2, text: '检查 sessionTodos 是否被 Planner 污染', status: 'completed' },
+          { no: 3, text: '核验 R1 复核卡片默认折叠行为', status: 'completed' },
+          { no: 4, text: '写清打回意见并 handoff 给 Executor', status: 'completed' },
+        ]
+      : SIM_STEPS[3].todos
+    const label = isR1 ? '复核清单' : '规划清单'
+    const { listHtml } = renderTodoItems(todos, 'planner')
+    return `<div class="todoCollapse" data-open="${isOpen ? '1' : '0'}">
+      <button type="button" class="todoCollapseBtn" data-act="${actName}" aria-expanded="${isOpen ? 'true' : 'false'}">
+        <span class="chev">▸</span>
+        <strong style="color:var(--accent)">${label}</strong>
+        <span>4/4 已完成</span>
+        <span style="margin-left:auto;font-size:11px;color:var(--muted)">${isOpen ? '收起' : '点击展开'}</span>
+      </button>
+      ${isOpen ? `<div class="todoCollapseBody"><div class="todoBox planner" style="border:0;padding:0;background:transparent"><ul class="todoList">${listHtml}</ul></div></div>` : ''}
+    </div>`
+  }
+
+  function renderHandoffPayload(prefix, planOpen, notesOpen) {
+    const isR1 = scenario === 'r1'
+    if (isR1) {
+      return `
+        <div class="handoffBlock notes" data-open="${notesOpen ? '1' : '0'}">
+          <div class="handoffHead${notesOpen ? '' : ' collapsed'}">
+            <button type="button" class="handoffToggle" data-act="${prefix}-notes" aria-expanded="${notesOpen ? 'true' : 'false'}">
+              <span class="chev">▸</span>
+              <span>复核打回意见（Notes）</span>
+              <span class="handoffSub">2 处问题需补修</span>
+            </button>
+            <button type="button" class="miniBtn" data-copy="notes">复制</button>
+          </div>
+          ${notesOpen ? `<div class="handoffBody">${renderNotesHtml()}</div>` : ''}
+        </div>
+        <button type="button" class="foldLine" data-act="${prefix}-plan" data-open="${planOpen ? '1' : '0'}" aria-expanded="${planOpen ? 'true' : 'false'}">
+          <span class="chev">▸</span>
+          <span class="tag">完整计划（Plan）</span>
+          <span class="prev">${esc(PLAN_TITLE)} · 4 步</span>
+          <span class="hint">${planOpen ? '收起' : '点击展开'}</span>
+        </button>
+        ${planOpen ? `<div class="handoffBlock" style="margin-top:-3px">
+          <div class="handoffHead">
+            <span style="font-weight:650;color:var(--accent);flex:1">${esc(PLAN_TITLE)}</span>
+            <button type="button" class="miniBtn" data-copy="plan">复制</button>
+          </div>
+          <div class="handoffBody">${renderPlanHtml()}</div>
+        </div>` : ''}
+      `
+    }
+    return `<div class="handoffBlock" data-open="${planOpen ? '1' : '0'}">
+      <div class="handoffHead${planOpen ? '' : ' collapsed'}">
+        <button type="button" class="handoffToggle" data-act="${prefix}-plan" aria-expanded="${planOpen ? 'true' : 'false'}">
+          <span class="chev">▸</span>
+          <span>交接输出 · Plan</span>
+          <span class="handoffSub">${esc(PLAN_TITLE)} · 4 步</span>
+        </button>
+        <button type="button" class="miniBtn" data-copy="plan">复制</button>
+      </div>
+      ${planOpen ? `<div class="handoffBody">${renderPlanHtml()}</div>` : ''}
+    </div>`
+  }
+
+  function renderCompare() {
+    document.querySelectorAll('#scenarioPills .stepPill').forEach(btn => {
+      btn.classList.toggle('on', btn.dataset.scenario === scenario)
+    })
+    const isR1 = scenario === 'r1'
+    const roundMeta = isR1 ? '<span>复核 1</span>' : ''
+    const pStatus = isR1 ? '打回修改' : '交接给执行'
+    const pTime = isR1 ? '14:26:12' : '14:23:42'
+    const metricsText = isR1 ? '命令 4 · 失败 0 · 思考块 3' : '命令 8 · 失败 0 · 思考块 4'
+
+    // Option B: embedded at bottom of Planner card
+    document.getElementById('optionB').innerHTML = `<div class="stack">
+      <div class="card" data-role="planner" data-closed="1">
+        <div class="cardHead">
+          <span class="badge">Planner</span>
+          <span class="status">${pStatus}</span>
+          <div class="meta"><span class="model">Claude Opus · high</span>${roundMeta}<span>${pTime}</span></div>
+        </div>
+        <div class="cardBody">
+          ${renderPlannerTodosCompact(ui.bTodoOpen, 'b-todo', isR1)}
+          ${renderHandoffPayload('b', ui.bPlanOpen, ui.bNotesOpen)}
+        </div>
+        <div class="cardActions">
+          <span class="metrics">${metricsText}</span>
+          <button type="button" class="actBtn">复制</button>
+          <button type="button" class="actBtn">详情</button>
+        </div>
+      </div>
+      <div class="connector">共 2 张卡 · 语义紧凑</div>
+      ${renderExecutorCard()}
+    </div>`
+
+    // Option A: standalone Handoff card
+    document.getElementById('optionA').innerHTML = `<div class="stack">
+      <div class="card" data-role="planner" data-closed="1">
+        <div class="cardHead">
+          <span class="badge">Planner</span>
+          <span class="status">${pStatus}</span>
+          <div class="meta"><span class="model">Claude Opus · high</span>${roundMeta}<span>${pTime}</span></div>
+        </div>
+        <div class="cardBody">
+          ${renderPlannerTodosCompact(ui.aTodoOpen, 'a-todo', isR1)}
+        </div>
+        <div class="cardActions">
+          <span class="metrics">${metricsText}</span>
+          <button type="button" class="actBtn">详情</button>
+        </div>
+      </div>
+      <div class="card" data-role="handoff" data-closed="1">
+        <div class="cardHead">
+          <span class="badge handoff">Handoff</span>
+          <span class="status">${isR1 ? '打回 Executor 补修' : '交接计划给 Executor'}</span>
+          <div class="meta"><span>Planner → Executor</span>${roundMeta}<span>${pTime}</span></div>
+        </div>
+        <div class="cardBody">
+          ${renderHandoffPayload('a', ui.aPlanOpen, ui.aNotesOpen)}
+        </div>
+        <div class="cardActions">
+          <span class="metrics">独立卡片 chrome（额外头部 + 边框 + 操作栏）</span>
+          <button type="button" class="actBtn" data-copy="${isR1 ? 'notes' : 'plan'}">复制内容</button>
+        </div>
+      </div>
+      <div class="connector">共 3 张卡 · 多轮复核会堆叠卡片</div>
+      ${renderExecutorCard()}
+    </div>`
+  }
+
+  function setScenario(next) {
+    scenario = next
+    if (next === 'r0') {
+      ui.bPlanOpen = true; ui.aPlanOpen = true
+      ui.bNotesOpen = true; ui.aNotesOpen = true
+    } else {
+      ui.bPlanOpen = false; ui.aPlanOpen = false
+      ui.bNotesOpen = true; ui.aNotesOpen = true
+    }
+    renderCompare()
+  }
+
+  function stopReplay() {
+    if (replayTimer !== null) { clearInterval(replayTimer); replayTimer = null }
+  }
+
+  document.getElementById('btnReplay').addEventListener('click', () => {
+    stopReplay()
+    simIdx = 0
+    simClosedTodoOpen = false
+    simHandoffOpen = true
+    renderSim()
+    replayTimer = setInterval(() => {
+      if (simIdx < SIM_STEPS.length - 1) {
+        simIdx += 1
+        renderSim()
+      } else {
+        stopReplay()
+      }
+    }, 1150)
+  })
+
+  document.getElementById('btnTheme').addEventListener('click', (ev) => {
+    const html = document.documentElement
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+    html.setAttribute('data-theme', next)
+    ev.currentTarget.textContent = next === 'dark' ? '切换浅色' : '切换深色'
+  })
+
+  document.getElementById('stepPills').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.stepPill')
+    if (!btn) return
+    stopReplay()
+    simIdx = Number(btn.dataset.step)
+    renderSim()
+  })
+
+  document.getElementById('scenarioPills').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.stepPill')
+    if (!btn) return
+    setScenario(btn.dataset.scenario)
+  })
+
+  document.addEventListener('click', (ev) => {
+    const copyBtn = ev.target.closest('[data-copy]')
+    if (copyBtn) {
+      copyWithFeedback(copyBtn, copyBtn.dataset.copy === 'notes' ? NOTES_TEXT : PLAN_RAW)
+      return
+    }
+    const actEl = ev.target.closest('[data-act]')
+    if (!actEl) return
+    const act = actEl.dataset.act
+    if (act === 'sim-toggle-think') { simThinkOpen = !simThinkOpen; renderSim() }
+    else if (act === 'sim-toggle-todo') { simClosedTodoOpen = !simClosedTodoOpen; renderSim() }
+    else if (act === 'sim-toggle-handoff') { simHandoffOpen = !simHandoffOpen; renderSim() }
+    else if (act === 'b-todo') { ui.bTodoOpen = !ui.bTodoOpen; renderCompare() }
+    else if (act === 'b-plan') { ui.bPlanOpen = !ui.bPlanOpen; renderCompare() }
+    else if (act === 'b-notes') { ui.bNotesOpen = !ui.bNotesOpen; renderCompare() }
+    else if (act === 'a-todo') { ui.aTodoOpen = !ui.aTodoOpen; renderCompare() }
+    else if (act === 'a-plan') { ui.aPlanOpen = !ui.aPlanOpen; renderCompare() }
+    else if (act === 'a-notes') { ui.aNotesOpen = !ui.aNotesOpen; renderCompare() }
+  })
+
+  renderSim()
+  renderCompare()
+})()
+</script>
+</body>
+</html>

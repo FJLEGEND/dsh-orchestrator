@@ -784,7 +784,8 @@ export const roleProjectionDefinition = {
   // `lastTaskResults`) and `plugin:dsh-orchestrator/task` join the fold.
   // 12 → 13: `phaseLog` joins the state for the client 3-tab Inspector.
   // 13 → 14: optional per-round `thoughts` on `PhaseCardSnapshot` and `PhaseLogEntry` for reasoning-only rounds.
-  stateVersion: 14,
+  // 14 → 15: planner `todo/write` now folds into `activeCard.todos` while `sessionTodos` stays strictly isolated to executor.
+  stateVersion: 15,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -1054,10 +1055,11 @@ export const roleProjectionDefinition = {
       if (state.role === null) return state
       const nextTodos = parseTodoItems((event.data as { todos?: unknown } | undefined)?.todos)
       if (nextTodos === null) return state
-      const activeCard = state.role === 'executor' && state.activeCard !== null
+      const activeCard = state.activeCard !== null
         ? { ...state.activeCard, todos: nextTodos }
-        : state.activeCard
-      return { ...state, sessionTodos: nextTodos, activeCard }
+        : null
+      const sessionTodos = state.role === 'executor' ? nextTodos : state.sessionTodos
+      return { ...state, sessionTodos, activeCard }
     }
     switch (event.type) {
       case 'turn/start': {
@@ -1086,7 +1088,13 @@ export const roleProjectionDefinition = {
         if (state.role === null) return state
         const sessionSteps = state.sessionSteps + 1
         if (state.role !== 'executor') {
-          return { ...state, sessionSteps, lastStepText: '', lastStepAsked: false }
+          const activeCard = state.activeCard !== null
+            ? (() => {
+              const nextTodos = activateFirstPendingTodo(state.activeCard.todos)
+              return nextTodos === state.activeCard.todos ? state.activeCard : { ...state.activeCard, todos: nextTodos }
+            })()
+            : null
+          return { ...state, sessionSteps, lastStepText: '', lastStepAsked: false, activeCard }
         }
         const sessionTodos = activateFirstPendingTodo(state.sessionTodos)
         const activeCard = state.activeCard !== null
@@ -1124,7 +1132,7 @@ export const roleProjectionDefinition = {
               return parsed === undefined ? null : parseTodoItems(parsed.todos)
             })()
             : null
-          if (parsedTodoList !== null && state.role !== null) {
+          if (parsedTodoList !== null && state.role === 'executor') {
             sessionTodos = parsedTodoList
           }
           if (activeCard !== null) {
@@ -1140,7 +1148,7 @@ export const roleProjectionDefinition = {
               const items = parseAskQuestions(event.data.arguments)
               if (items !== null) asks = [...asks, { callId, items }]
             }
-            const todos = parsedTodoList !== null && state.role === 'executor' ? parsedTodoList : activeCard.todos
+            const todos = parsedTodoList !== null ? parsedTodoList : activeCard.todos
             activeCard = { ...activeCard, latestTool, asks, todos }
           }
         }
