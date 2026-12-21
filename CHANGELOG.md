@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.2 (2026-12-21)
+
+### Added
+
+- **Remembered phase-card fold state**: toggling any collapsible section in `OrchestratorPhaseCard` (`handoffPlan`, `handoffFullPlan`, `handoffNotes`, `plannerTodos`, `executorReport`, `thoughts`, and live `thinkRow`) now saves the preference to `localStorage` (`dsh.orchestrator.cardFolds`, with in-memory fallback), syncs already-mounted cards strictly below the clicked card (`seq > clickedSeq`), and applies to newly mounted or newly sealed cards while keeping individual cards toggleable. `handoffPlan` (R0 primary handoff) and `handoffFullPlan` (R1+ full plan under review notes) are tracked separately so peeking at one does not flip the other.
+
 ## 1.11.1 (2026-12-21)
 
 ### Changed

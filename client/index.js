@@ -53,6 +53,17 @@ window.__ModuleLoader__.load({
     const GLOBAL_SCOPE = '__global__'
     /** Browser-local memory of the last scope this user edited. */
     const SCOPE_KEY = 'dsh.orchestrator.scope'
+    /** Browser-local memory of phase-card collapsible section preferences. */
+    const CARD_FOLD_KEY = 'dsh.orchestrator.cardFolds'
+    const CARD_FOLD_KEYS = new Set([
+      'executorReport',
+      'thinkRow',
+      'thoughts',
+      'plannerTodos',
+      'handoffPlan',
+      'handoffFullPlan',
+      'handoffNotes',
+    ])
     /** Record type written by the host half on every role change. */
     const ROLE_RECORD = 'plugin:dsh-orchestrator/role'
     /** Record type written by the host half when sealing an open direct-answer phase card. */
@@ -4479,6 +4490,59 @@ window.__ModuleLoader__.load({
 
     const inspectorStore = createInspectorStore()
 
+    function readCardFoldPrefs() {
+      try {
+        const raw = window.localStorage.getItem(CARD_FOLD_KEY)
+        if (typeof raw !== 'string' || raw === '') return {}
+        const parsed = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+        const out = {}
+        for (const [k, v] of Object.entries(parsed)) {
+          if (CARD_FOLD_KEYS.has(k) && typeof v === 'boolean') out[k] = v
+        }
+        return out
+      } catch (_storageFailure) {
+        return {}
+      }
+    }
+
+    function writeCardFoldPrefs(prefs) {
+      try {
+        if (Object.keys(prefs).length === 0) window.localStorage.removeItem(CARD_FOLD_KEY)
+        else window.localStorage.setItem(CARD_FOLD_KEY, JSON.stringify(prefs))
+      } catch (_storageFailure) { /* private mode or no storage */ }
+    }
+
+    /** Shared phase-card fold preference store (localStorage-backed + live downward sync). */
+    function createCardFoldStore() {
+      let prefs = readCardFoldPrefs()
+      const listeners = new Set()
+      const emit = (change) => { for (const fn of listeners) fn(change) }
+      return {
+        get(key) {
+          return CARD_FOLD_KEYS.has(key) && typeof prefs[key] === 'boolean' ? prefs[key] : undefined
+        },
+        snapshot: () => ({ ...prefs }),
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        set(key, open, fromSeq) {
+          if (!CARD_FOLD_KEYS.has(key) || typeof open !== 'boolean') return
+          prefs = { ...prefs, [key]: open }
+          writeCardFoldPrefs(prefs)
+          const seq = typeof fromSeq === 'number' && Number.isFinite(fromSeq) ? fromSeq : null
+          emit({ key, open, fromSeq: seq })
+        },
+        reset() {
+          prefs = {}
+          writeCardFoldPrefs(prefs)
+        },
+      }
+    }
+
+    const cardFoldStore = createCardFoldStore()
+
     /** Copy / branch / inspect action row rendered at the foot of phase and final cards. */
     function CardActions(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
@@ -4894,7 +4958,7 @@ window.__ModuleLoader__.load({
       const hasSessionHook = typeof props.useSession === 'function'
       const sessionRunning = hasSessionHook ? props.useSession(s => Boolean(s && s.running)) : undefined
       const [openReplies, setOpenReplies] = useState({})
-      const [showReport, setShowReport] = useState(true)
+      const [showReport, setShowReport] = useState(() => cardFoldStore.get('executorReport') ?? true)
       // Last rendered live counter values, so a changed number can flash once.
       const lastActivity = useRef({ think: 0, tool: 0 })
       // Same catalog as the settings picker; the model name is resolved at
@@ -4916,7 +4980,7 @@ window.__ModuleLoader__.load({
       // Closed cards keep no live mirror rows so history stays calm.
       const wantThink = !closed
       const [thinkText, setThinkText] = useState('')
-      const [thinkOpen, setThinkOpen] = useState(false)
+      const [thinkOpen, setThinkOpen] = useState(() => cardFoldStore.get('thinkRow') ?? false)
       // State-backed callback ref (passed straight to `ref`): an `activate`
       // card returns null on its first frame and only mounts a row later, so a
       // plain `useRef` read inside the effect would still be null on the last
@@ -4927,11 +4991,11 @@ window.__ModuleLoader__.load({
       // Hook slot 6 (after cardEl) so existing test fixtures seeding slots 0..5 stay aligned.
       const [streamReplyText, setStreamReplyText] = useState('')
       // Hook slot 7: collapsible per-round thought summaries for reasoning-only rounds.
-      const [showThoughts, setShowThoughts] = useState(false)
+      const [showThoughts, setShowThoughts] = useState(() => cardFoldStore.get('thoughts') ?? false)
       // Hook slots 8..11: closed planner todos (expanded by default) + embedded handoff payload toggles.
-      const [showClosedTodos, setShowClosedTodos] = useState(true)
+      const [showClosedTodos, setShowClosedTodos] = useState(() => cardFoldStore.get('plannerTodos') ?? true)
       const [handoffPlanOpen, setHandoffPlanOpen] = useState(null)
-      const [handoffNotesOpen, setHandoffNotesOpen] = useState(true)
+      const [handoffNotesOpen, setHandoffNotesOpen] = useState(() => cardFoldStore.get('handoffNotes') ?? true)
       const [handoffCopied, setHandoffCopied] = useState('')
       useEffect(() => {
         if (!wantThink) {
@@ -5000,6 +5064,19 @@ window.__ModuleLoader__.load({
         ? data.handoffNotes.trim()
         : ''
       const hasHandoff = handoffPlan !== '' || handoffNotes !== ''
+      const cardSeq = typeof data.seq === 'number' && Number.isFinite(data.seq) ? data.seq : null
+      const handoffPlanPrefKey = handoffNotes !== '' ? 'handoffFullPlan' : 'handoffPlan'
+      const hasHandoffPlan = handoffPlan !== ''
+      useEffect(() => cardFoldStore.subscribe((change) => {
+        if (!change || typeof change.open !== 'boolean') return
+        if (cardSeq === null || change.fromSeq === null || cardSeq <= change.fromSeq) return
+        if (change.key === 'executorReport') setShowReport(change.open)
+        else if (change.key === 'thinkRow') setThinkOpen(change.open)
+        else if (change.key === 'thoughts') setShowThoughts(change.open)
+        else if (change.key === 'plannerTodos') setShowClosedTodos(change.open)
+        else if (change.key === 'handoffNotes') setHandoffNotesOpen(change.open)
+        else if (change.key === handoffPlanPrefKey && hasHandoffPlan) setHandoffPlanOpen(change.open)
+      }), [cardSeq, handoffPlanPrefKey, hasHandoffPlan])
       // Markdown copied from this card is assembled from the card's own prose
       // (answer body / internal report / review replies), falling back to handoff
       // plan/notes for plan-only handoff cards.
@@ -5083,7 +5160,11 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'dsh-orc-reportBtn',
             'aria-expanded': showReport ? 'true' : 'false',
-            onClick: () => setShowReport(prev => !prev),
+            onClick: () => {
+              const next = !showReport
+              setShowReport(next)
+              cardFoldStore.set('executorReport', next, cardSeq)
+            },
           },
           h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
             h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
@@ -5167,7 +5248,11 @@ window.__ModuleLoader__.load({
           'data-open': thinkOpen ? '1' : '0',
           'aria-expanded': thinkOpen ? 'true' : 'false',
           title: t(thinkOpen ? 'thinkCollapse' : 'thinkExpand'),
-          onClick: () => setThinkOpen(prev => !prev),
+          onClick: () => {
+            const next = !thinkOpen
+            setThinkOpen(next)
+            cardFoldStore.set('thinkRow', next, cardSeq)
+          },
         },
         h('span', { className: 'dsh-orc-thinkTag' }, t('thinkLabel')),
         h('span', { className: 'dsh-orc-thinkText' }, thinkText))
@@ -5252,7 +5337,11 @@ window.__ModuleLoader__.load({
                   className: 'dsh-orc-todoCollapseBtn',
                   'data-action': 'toggle-planner-todos',
                   'aria-expanded': showClosedTodos ? 'true' : 'false',
-                  onClick: () => setShowClosedTodos(prev => !prev),
+                  onClick: () => {
+                    const next = !showClosedTodos
+                    setShowClosedTodos(next)
+                    cardFoldStore.set('plannerTodos', next, cardSeq)
+                  },
                 },
                 h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                   h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
@@ -5302,7 +5391,11 @@ window.__ModuleLoader__.load({
             className: 'dsh-orc-replyBtn',
             'data-action': 'toggle-thoughts',
             'aria-expanded': showThoughts ? 'true' : 'false',
-            onClick: () => setShowThoughts(prev => !prev),
+            onClick: () => {
+              const next = !showThoughts
+              setShowThoughts(next)
+              cardFoldStore.set('thoughts', next, cardSeq)
+            },
           },
           h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
             h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
@@ -5317,7 +5410,10 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dsh-orc-thoughtItemText' }, item.text))))
             : null)
         : null
-      const isPlanOpen = handoffPlanOpen !== null ? handoffPlanOpen : (handoffNotes === '')
+      const rememberedPlanOpen = cardFoldStore.get(handoffPlanPrefKey)
+      const isPlanOpen = handoffPlanOpen !== null
+        ? handoffPlanOpen
+        : (rememberedPlanOpen !== undefined ? rememberedPlanOpen : (handoffNotes === ''))
       const copyHandoff = (kind, text) => {
         void copyToClipboard(text).then(ok => {
           if (!ok) return
@@ -5342,7 +5438,11 @@ window.__ModuleLoader__.load({
                   className: 'dsh-orc-handoffToggle',
                   'data-action': 'toggle-handoff-notes',
                   'aria-expanded': handoffNotesOpen ? 'true' : 'false',
-                  onClick: () => setHandoffNotesOpen(prev => !prev),
+                  onClick: () => {
+                    const next = !handoffNotesOpen
+                    setHandoffNotesOpen(next)
+                    cardFoldStore.set('handoffNotes', next, cardSeq)
+                  },
                 },
                 h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                   h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
@@ -5367,7 +5467,11 @@ window.__ModuleLoader__.load({
                   className: 'dsh-orc-handoffToggle',
                   'data-action': 'toggle-handoff-plan',
                   'aria-expanded': isPlanOpen ? 'true' : 'false',
-                  onClick: () => setHandoffPlanOpen(!isPlanOpen),
+                  onClick: () => {
+                    const next = !isPlanOpen
+                    setHandoffPlanOpen(next)
+                    cardFoldStore.set(handoffPlanPrefKey, next, cardSeq)
+                  },
                 },
                 h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                   h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
@@ -7217,6 +7321,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
         NS, ROW_KEY, VIRTUAL, ROLE_RECORD, PHASE_RECORD, LIMITS, DOCK_CSS, TOGGLE_CSS, PANEL_CSS, dictionaries, normalize, combosOf, routeText, sameRoute, routeReady, routeTouched, validate, errorsToFields, diffOps, planSteps, stepChips, stripMarkdownLine, cardOf, mutePhaseReplies, isTranscriptMutation, modelLabel, REASON_KEYS, clockOf, plannerTimelineDefinition, executorTimelineDefinition, finalTimelineDefinition, offTimelineDefinition, OffBoundaryCard, statusKeyOf, OrchestratorPhaseCard, FinalReplyCard, CardMarkdown, cardCopyText, copyToClipboard, CardActions,
         flowKindOf, reasoningTextOf, liveThinkTextOf, responseTextOf, liveResponseTextOf, sameReplyPreview, THINK_SPAN_BOUNDARY_KINDS,
         inspectorStore, OrchestratorInspector, phaseLogOf, inspectorReplyCountOf,
+        CARD_FOLD_KEY, CARD_FOLD_KEYS, cardFoldStore,
         activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
         effortIds, modelOf, displayNameOf, modelLabelOf, createCatalog, scopedOf, overridesOf, applied, workspaceOps, leafAt, LEAF_PATHS, GLOBAL_SCOPE,
         ASK_STYLE_FIXED, askStyleParts, encodeAskStyle,

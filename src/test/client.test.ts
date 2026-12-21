@@ -67,6 +67,15 @@ interface Mod {
       setTab: (tab: string) => void
       reset: () => void
     }
+    CARD_FOLD_KEY: string
+    CARD_FOLD_KEYS: Set<string>
+    cardFoldStore: {
+      get: (key: string) => boolean | undefined
+      snapshot: () => Record<string, boolean>
+      subscribe: (fn: (change: { key: string, open: boolean, fromSeq: number | null }) => void) => () => void
+      set: (key: string, open: boolean, fromSeq?: number | null) => void
+      reset: () => void
+    }
     OrchestratorInspector: (props: Record<string, unknown>) => unknown
     phaseLogOf: (raw: unknown) => Array<{ openSeq: number, role: string, replies: Array<{ seq: number, text: string }>, live: boolean }>
     inspectorReplyCountOf: (raw: unknown) => number
@@ -210,6 +219,9 @@ let fakeEffectCursor = 0
 
 /** Reset fake React state/effect/ref slots before rendering a stateful component across re-renders. */
 function resetFakeState() {
+  for (const effect of currentFakeEffects) {
+    effect?.cleanup?.()
+  }
   currentFakeState = []
   fakeStateCursor = 0
   currentFakeEffects = []
@@ -231,7 +243,10 @@ let currentFakeRefs: Array<{ current: unknown }> = []
 let fakeRefCursor = 0
 
 /** Evaluate client/index.js and return its factory module. */
-function loadClient(opts: { MarkdownText?: unknown } = {}): { mod: Mod, id: string } {
+function loadClient(opts: {
+  MarkdownText?: unknown
+  localStorage?: { getItem: (k: string) => string | null, setItem: (k: string, v: string) => void, removeItem: (k: string) => void }
+} = {}): { mod: Mod, id: string } {
   const source = readFileSync(new URL('../../client/index.js', import.meta.url), 'utf8')
   let captured: { id: string, factory: (require: (id: string) => unknown) => Mod } | undefined
   const react = {
@@ -263,24 +278,26 @@ function loadClient(opts: { MarkdownText?: unknown } = {}): { mod: Mod, id: stri
       return currentFakeRefs[idx]
     },
     useState: (initial: unknown) => {
+      const state = currentFakeState
       const idx = fakeStateCursor
       fakeStateCursor += 1
-      if (!(idx in currentFakeState)) {
-        currentFakeState[idx] = typeof initial === 'function' ? (initial as () => unknown)() : initial
+      if (!(idx in state)) {
+        state[idx] = typeof initial === 'function' ? (initial as () => unknown)() : initial
       }
       const setState = (next: unknown) => {
-        currentFakeState[idx] = typeof next === 'function'
-          ? (next as (prev: unknown) => unknown)(currentFakeState[idx])
+        state[idx] = typeof next === 'function'
+          ? (next as (prev: unknown) => unknown)(state[idx])
           : next
       }
-      return [currentFakeState[idx], setState]
+      return [state[idx], setState]
     },
   }
-  const fakeWindow = {
+  const fakeWindow: Record<string, unknown> = {
     __ModuleLoader__: {
       load: (entry: { id: string, factory: (require: (id: string) => unknown) => Mod }) => { captured = entry },
     },
   }
+  if (opts.localStorage !== undefined) fakeWindow.localStorage = opts.localStorage
   // Same realm on purpose: `node:vm` gives cross-realm arrays and objects,
   // which `deepStrictEqual` refuses even when their contents match.
   new Function('window', source)(fakeWindow)
@@ -3621,6 +3638,8 @@ describe('the dock displays whole-session state and phase cards live in the tran
     })
 
     it('(j) planner phase card shows live blue todos, collapses when closed, and toggles open on click', () => {
+      __test.cardFoldStore.reset()
+      try {
       const todos = [
         { no: 1, text: 'Inspect projection.ts', status: 'completed' },
         { no: 2, text: 'Draft plan', status: 'in_progress' },
@@ -3675,9 +3694,14 @@ describe('the dock displays whole-session state and phase cards live in the tran
       ;(expandBtn.onClick as () => void)()
       const reExpandedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
       assert.ok(textsOf(reExpandedEl).includes('Inspect projection.ts'), 'clicking toggle again re-expands closed planner todos')
+      } finally {
+        __test.cardFoldStore.reset()
+      }
     })
 
     it('(k) plannerTimelineDefinition captures handoffPlan/handoffNotes and card renders R0 expanded / R1 notes-first', () => {
+      __test.cardFoldStore.reset()
+      try {
       const pDef = __test.plannerTimelineDefinition
       const startState = pDef.start({ matches: [] }, {
         role: 'start',
@@ -3734,6 +3758,9 @@ describe('the dock displays whole-session state and phase cards live in the tran
       // cardCopyText fallback copies handoff notes + plan when replies is empty
       assert.equal(__test.cardCopyText({ replies: [], handoffNotes: 'Fix X', handoffPlan: '# P' }), 'Fix X\n\n# P')
       assert.equal(__test.cardCopyText({ replies: [{ seq: 1, text: 'Reply' }], handoffPlan: '# P' }), 'Reply')
+      } finally {
+        __test.cardFoldStore.reset()
+      }
     })
   })
 
@@ -7311,5 +7338,312 @@ describe('panel stylesheet and the two layout paths', () => {
     assert.equal(panelTags.length, 1, 'the panel stylesheet must be injected once across applies')
     assert.equal(panelTags[0].text, PANEL_CSS)
     assert.equal(injected.some(tag => tag.attr === 'dock'), true)
+  })
+})
+
+describe('phase card fold memory and downward inheritance', () => {
+  const tWithParams = t
+  const closedPlanner = (seq: number, overrides: Record<string, unknown> = {}) => ({
+    seq, time: 1_700_000_000_000 + seq, closeTime: 1_700_000_010_000 + seq,
+    role: 'planner', prev: 'off', reason: 'activate', reviewRound: 0,
+    plan: '# P', model: 'opus', closed: true, closedReason: 'handoff',
+    handoffPlan: '# Plan\n\n## Steps\n1. Edit code',
+    handoffNotes: '',
+    handoffTruncated: false,
+    closedCard: {
+      openSeq: seq, role: 'planner', startedAt: 1, latestTool: null, asks: [],
+      todos: [
+        { no: 1, text: 'Inspect files', status: 'completed' },
+        { no: 2, text: 'Draft plan', status: 'completed' },
+      ],
+      replies: [],
+      thoughts: [{ seq: seq + 1, text: `Thought ${seq}` }],
+    },
+    phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1 },
+    phaseSteps: 1,
+    ...overrides,
+  })
+
+  const closedExecutor = (seq: number) => ({
+    seq, time: 1_700_000_000_000 + seq, closeTime: 1_700_000_010_000 + seq,
+    role: 'executor', prev: 'planner', reason: 'handoff', reviewRound: 0,
+    plan: '# P', model: 'cheap', closed: true, closedReason: 'review',
+    closedCard: {
+      openSeq: seq, role: 'executor', startedAt: 1, latestTool: null, asks: [],
+      todos: [],
+      replies: [{ seq: seq + 1, text: `Exec report ${seq}` }],
+      thoughts: [],
+    },
+    phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 0 },
+    phaseSteps: 2,
+  })
+
+  function makeBucket() {
+    return {
+      state: [] as unknown[],
+      effects: [] as { deps: unknown[] | undefined, cleanup?: () => void }[],
+      refs: [] as Array<{ current: unknown }>,
+    }
+  }
+
+  function renderInBucket<T>(bucket: ReturnType<typeof makeBucket>, fn: () => T): T {
+    const prevState = currentFakeState
+    const prevEffects = currentFakeEffects
+    const prevRefs = currentFakeRefs
+    const prevStateCursor = fakeStateCursor
+    const prevEffectCursor = fakeEffectCursor
+    const prevRefCursor = fakeRefCursor
+    currentFakeState = bucket.state
+    currentFakeEffects = bucket.effects
+    currentFakeRefs = bucket.refs
+    try {
+      return renderWithState(fn)
+    } finally {
+      bucket.state = currentFakeState
+      bucket.effects = currentFakeEffects
+      bucket.refs = currentFakeRefs
+      currentFakeState = prevState
+      currentFakeEffects = prevEffects
+      currentFakeRefs = prevRefs
+      fakeStateCursor = prevStateCursor
+      fakeEffectCursor = prevEffectCursor
+      fakeRefCursor = prevRefCursor
+    }
+  }
+
+  function cleanupBucket(bucket: ReturnType<typeof makeBucket>) {
+    for (const effect of bucket.effects) {
+      effect.cleanup?.()
+      effect.cleanup = undefined
+    }
+  }
+
+  it('remembers R0 handoff plan collapse for subsequent cards and allows re-expanding', () => {
+    __test.cardFoldStore.reset()
+    try {
+      // Card 1 (seq 10): expanded by default, click to collapse
+      resetFakeState()
+      const c1Data = closedPlanner(10)
+      const c1Open = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c1Data } }))
+      assert.equal(propsOf(c1Open, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+      const c1Toggle = propsOf(c1Open, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')
+      assert.ok(c1Toggle)
+      ;(c1Toggle.onClick as () => void)()
+      assert.equal(__test.cardFoldStore.get('handoffPlan'), false)
+
+      // Card 2 (seq 50): newly mounted card inherits collapsed state, then user re-expands
+      resetFakeState()
+      const c2Data = closedPlanner(50)
+      const c2Collapsed = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c2Data } }))
+      assert.equal(propsOf(c2Collapsed, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      assert.equal(textsOf(c2Collapsed).some(text => text.includes('1. Edit code')), false)
+      const c2Toggle = propsOf(c2Collapsed, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')
+      assert.ok(c2Toggle)
+      ;(c2Toggle.onClick as () => void)()
+      const c2Expanded = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c2Data } }))
+      assert.equal(propsOf(c2Expanded, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+      assert.ok(textsOf(c2Expanded).some(text => text.includes('1. Edit code')))
+      assert.equal(__test.cardFoldStore.get('handoffPlan'), true)
+
+      // Card 3 (seq 90): inherits expanded state
+      resetFakeState()
+      const c3El = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(90) } }))
+      assert.equal(propsOf(c3El, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+    } finally {
+      resetFakeState()
+      __test.cardFoldStore.reset()
+    }
+  })
+
+  it('syncs mounted cards strictly downward (seq > clickedSeq)', () => {
+    __test.cardFoldStore.reset()
+    const b1 = makeBucket()
+    const b2 = makeBucket()
+    try {
+      const c1Data = closedPlanner(10)
+      const c2Data = closedPlanner(30)
+      const c1First = renderInBucket(b1, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c1Data } }))
+      const c2First = renderInBucket(b2, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c2Data } }))
+      assert.equal(propsOf(c1First, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+      assert.equal(propsOf(c2First, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+
+      // Collapsing card 1 (seq 10) collapses mounted card 2 (seq 30)
+      const c1Toggle = propsOf(c1First, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')
+      assert.ok(c1Toggle)
+      ;(c1Toggle.onClick as () => void)()
+      const c1After = renderInBucket(b1, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c1Data } }))
+      const c2After = renderInBucket(b2, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c2Data } }))
+      assert.equal(propsOf(c1After, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      assert.equal(propsOf(c2After, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+
+      // Expanding card 2 (seq 30) expands card 2 only; card 1 (seq 10) stays collapsed
+      const c2Toggle = propsOf(c2After, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')
+      assert.ok(c2Toggle)
+      ;(c2Toggle.onClick as () => void)()
+      const c1Final = renderInBucket(b1, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c1Data } }))
+      const c2Final = renderInBucket(b2, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c2Data } }))
+      assert.equal(propsOf(c1Final, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      assert.equal(propsOf(c2Final, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+    } finally {
+      cleanupBucket(b1)
+      cleanupBucket(b2)
+      __test.cardFoldStore.reset()
+    }
+  })
+
+  it('inherits handoffPlan and plannerTodos when a live card transitions to sealed', () => {
+    __test.cardFoldStore.reset()
+    const b1 = makeBucket()
+    const b2 = makeBucket()
+    try {
+      const c1Data = closedPlanner(10)
+      const c2Live = closedPlanner(30, { closed: false, closedReason: '', handoffPlan: '', closedCard: null })
+      const c1El = renderInBucket(b1, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: c1Data } }))
+      renderInBucket(b2, () => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: { data: c2Live },
+        useProjection: () => ({
+          role: 'planner', running: true, phase: { toolCalls: 1, toolFailures: 0, reasoningBlocks: 1 },
+          activeCard: c1Data.closedCard,
+        }),
+      }))
+
+      // Collapse both handoffPlan and plannerTodos on card 1
+      ;(propsOf(c1El, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')!.onClick as () => void)()
+      ;(propsOf(c1El, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')!.onClick as () => void)()
+
+      // Card 2 seals as R0: both handoffPlan and plannerTodos render collapsed
+      const c2Sealed = renderInBucket(b2, () => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(30) } }))
+      assert.equal(propsOf(c2Sealed, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      assert.equal(propsOf(c2Sealed, 'dsh-orc-todoCollapse')[0]?.['data-open'], '0')
+    } finally {
+      cleanupBucket(b1)
+      cleanupBucket(b2)
+      __test.cardFoldStore.reset()
+    }
+  })
+
+  it('keeps handoffPlan, handoffNotes, and handoffFullPlan preferences independent', () => {
+    __test.cardFoldStore.reset()
+    try {
+      // Collapse R0 handoffPlan
+      resetFakeState()
+      const r0 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(10) } }))
+      ;(propsOf(r0, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')!.onClick as () => void)()
+
+      // R1 notes still start expanded; R1 full plan starts collapsed; collapse R1 notes
+      resetFakeState()
+      const r1Data = closedPlanner(20, { reviewRound: 1, reason: 'review', handoffNotes: 'Fix edge case.' })
+      const r1 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: r1Data } }))
+      assert.equal(propsOf(r1, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'notes')?.['data-open'], '1')
+      assert.equal(propsOf(r1, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      ;(propsOf(r1, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-notes')!.onClick as () => void)()
+      ;(propsOf(r1, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')!.onClick as () => void)()
+      assert.equal(__test.cardFoldStore.get('handoffNotes'), false)
+      assert.equal(__test.cardFoldStore.get('handoffFullPlan'), true)
+      assert.equal(__test.cardFoldStore.get('handoffPlan'), false)
+
+      // R2 inherits collapsed notes + expanded full plan
+      resetFakeState()
+      const r2Data = closedPlanner(40, { reviewRound: 2, reason: 'review', handoffNotes: 'Second review.' })
+      const r2 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: r2Data } }))
+      assert.equal(propsOf(r2, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'notes')?.['data-open'], '0')
+      assert.equal(propsOf(r2, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+    } finally {
+      resetFakeState()
+      __test.cardFoldStore.reset()
+    }
+  })
+
+  it('remembers plannerTodos, executorReport, thoughts, and thinkRow choices', () => {
+    __test.cardFoldStore.reset()
+    try {
+      // plannerTodos: default open -> collapse -> next card closed
+      resetFakeState()
+      const p1 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(10) } }))
+      ;(propsOf(p1, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')!.onClick as () => void)()
+      resetFakeState()
+      const p2 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(20) } }))
+      assert.equal(propsOf(p2, 'dsh-orc-todoCollapse')[0]?.['data-open'], '0')
+
+      // thoughts: default closed -> expand -> next card open
+      ;(propsOf(p2, 'dsh-orc-replyBtn').find(p => p['data-action'] === 'toggle-thoughts')!.onClick as () => void)()
+      resetFakeState()
+      const p3 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedPlanner(30) } }))
+      assert.equal(propsOf(p3, 'dsh-orc-thoughtList')[0]?.['data-open'], '1')
+
+      // executorReport: default open -> collapse -> next card closed
+      resetFakeState()
+      const e1 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedExecutor(40) } }))
+      assert.equal(propsOf(e1, 'dsh-orc-internalReport')[0]?.['data-open'], '1')
+      ;(propsOf(e1, 'dsh-orc-reportBtn')[0]!.onClick as () => void)()
+      resetFakeState()
+      const e2 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedExecutor(50) } }))
+      assert.equal(propsOf(e2, 'dsh-orc-internalReport')[0]?.['data-open'], '0')
+
+      // thinkRow: default closed -> expand -> next live card open
+      const liveCard = (seq: number) => ({
+        seq, time: 1_700_000_000_000 + seq, closeTime: null,
+        role: 'planner', prev: 'off', reason: 'activate', reviewRound: 0,
+        plan: '# P', model: 'opus', closed: false, closedReason: '', closedCard: null,
+        phase: null, phaseSteps: null,
+      })
+      const liveProj = (seq: number) => ({
+        role: 'planner', running: true, phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 1 },
+        activeCard: { openSeq: seq, role: 'planner', startedAt: 1, latestTool: null, asks: [], todos: [], replies: [] },
+      })
+      resetFakeState()
+      currentFakeState[3] = 'streaming thought 1'
+      const l1 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: liveCard(60) }, useProjection: () => liveProj(60) }))
+      assert.equal(propsOf(l1, 'dsh-orc-thinkRow')[0]?.['data-open'], '0')
+      ;(propsOf(l1, 'dsh-orc-thinkRow')[0]!.onClick as () => void)()
+      resetFakeState()
+      currentFakeState[3] = 'streaming thought 2'
+      const l2 = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: liveCard(70) }, useProjection: () => liveProj(70) }))
+      assert.equal(propsOf(l2, 'dsh-orc-thinkRow')[0]?.['data-open'], '1')
+    } finally {
+      resetFakeState()
+      __test.cardFoldStore.reset()
+    }
+  })
+
+  it('persists preferences to localStorage and ignores invalid or throwing storage', () => {
+    const map = new Map<string, string>()
+    const fakeStorage = {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => { map.set(k, v) },
+      removeItem: (k: string) => { map.delete(k) },
+    }
+    const first = loadClient({ localStorage: fakeStorage })
+    first.mod.__test.cardFoldStore.set('handoffPlan', false, 10)
+    const raw = map.get(first.mod.__test.CARD_FOLD_KEY)
+    assert.ok(raw)
+    assert.deepEqual(JSON.parse(raw), { handoffPlan: false })
+
+    // Reload picks up saved preference
+    const second = loadClient({ localStorage: fakeStorage })
+    assert.equal(second.mod.__test.cardFoldStore.get('handoffPlan'), false)
+
+    // Invalid JSON, unknown keys, and non-boolean values are safely ignored
+    map.set(first.mod.__test.CARD_FOLD_KEY, '{bad json')
+    assert.deepEqual(loadClient({ localStorage: fakeStorage }).mod.__test.cardFoldStore.snapshot(), {})
+    map.set(first.mod.__test.CARD_FOLD_KEY, JSON.stringify({ handoffPlan: false, unknownKey: true, thoughts: 'yes' }))
+    assert.deepEqual(loadClient({ localStorage: fakeStorage }).mod.__test.cardFoldStore.snapshot(), { handoffPlan: false })
+
+    // reset() clears storage
+    second.mod.__test.cardFoldStore.reset()
+    assert.equal(map.has(first.mod.__test.CARD_FOLD_KEY), false)
+
+    // Throwing storage degrades cleanly to in-memory
+    const throwingStorage = {
+      getItem: () => { throw new Error('blocked') },
+      setItem: () => { throw new Error('blocked') },
+      removeItem: () => { throw new Error('blocked') },
+    }
+    const resilient = loadClient({ localStorage: throwingStorage })
+    resilient.mod.__test.cardFoldStore.set('executorReport', false, 1)
+    assert.equal(resilient.mod.__test.cardFoldStore.get('executorReport'), false)
+    resilient.mod.__test.cardFoldStore.reset()
+    assert.equal(resilient.mod.__test.cardFoldStore.get('executorReport'), undefined)
   })
 })
