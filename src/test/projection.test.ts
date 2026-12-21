@@ -544,7 +544,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 14)
+  assert.equal(roleProjectionDefinition.stateVersion, 15)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)
@@ -724,10 +724,10 @@ test('whole-session fields accumulate across turns and roles, while sessionTodos
   assert.equal(state.sessionActivity.toolFailures, 1)
   assert.equal(state.sessionTodos[0]?.status, 'in_progress')
 
-  // Review + todo/write + done preserves sessionTodos and closes running
+  // Review: planner's own todo/write updates planner activeCard.todos ONLY (never overwrites executor sessionTodos)
   state = fold([
     roleEv(roleEvent(state, 'planner', 'review', { selection: PLANNER })),
-    ev('todo/write', { todos: [{ content: 'Write code', status: 'completed' }, { content: 'Run tests', status: 'completed' }] }),
+    ev('todo/write', { todos: [{ content: 'Check diff', status: 'in_progress' }, { content: 'Decide verdict', status: 'pending' }] }),
     ev('step/start', { turn: 1, step: 3 }),
     ev('assistant/message', { message: { role: 'assistant', content: [{ type: 'reasoning', text: 'ok' }, { type: 'text', text: 'Done!' }] } }, 'append'),
     roleEv(roleEvent(state, 'planner', 'done', { summary: 'Done!' })),
@@ -737,7 +737,10 @@ test('whole-session fields accumulate across turns and roles, while sessionTodos
   assert.equal(state.sessionSteps, 3)
   assert.equal(state.sessionActivity.toolCalls, 2)
   assert.equal(state.sessionActivity.reasoningBlocks, 1)
-  assert.deepEqual(state.sessionTodos.map(t => t.status), ['completed', 'completed'])
+  assert.deepEqual(state.sessionTodos.map(t => ({ text: t.text, status: t.status })), [
+    { text: 'Write code', status: 'in_progress' },
+    { text: 'Run tests', status: 'pending' },
+  ])
 
   // View publishes whole-session fields
   const view = roleProjectionDefinition.wire.view(state)
@@ -1017,4 +1020,69 @@ test('reasoning-only rounds fold into activeCard.thoughts and phaseLog.thoughts 
   assert.equal(state.phaseLog.length, 1)
   assert.equal(state.phaseLog[0]?.thoughts?.length, 1)
   assert.deepEqual(state.phaseLog[0]?.replies.map(r => r.text), ['Actual reply'])
+})
+
+test('planner todo_write folds into activeCard.todos and closedCard.todos without polluting sessionTodos', () => {
+  let state = roleProjectionDefinition.init({} as never, 0 as never)
+  state = fold([
+    roleEv({ role: 'planner', reason: 'activate', plan: null, notes: null, reviewRound: 0, prev: null, selection: PLANNER }),
+    ev('tool/call', {
+      turn: 1,
+      step: 1,
+      name: 'todo_write',
+      callId: 'tw1',
+      arguments: JSON.stringify({
+        todos: [
+          { content: 'Read projection.ts', status: 'pending' },
+          { content: 'Draft plan', status: 'pending' },
+        ],
+      }),
+    }),
+    result('tw1', { text: 'ok' }),
+  ], state)
+  assert.deepEqual(state.activeCard?.todos, [
+    { no: 1, text: 'Read projection.ts', status: 'pending' },
+    { no: 2, text: 'Draft plan', status: 'pending' },
+  ])
+  assert.deepEqual(state.sessionTodos, [], 'planner tool/call todo_write must not touch sessionTodos')
+
+  // Planner step/start activates first pending planner todo without touching sessionTodos
+  state = fold([ev('step/start', { turn: 1, step: 2 })], state)
+  assert.equal(state.activeCard?.todos[0]?.status, 'in_progress')
+  assert.equal(state.activeCard?.todos[1]?.status, 'pending')
+  assert.deepEqual(state.sessionTodos, [])
+
+  // Completing planner todos via todo/write freezes them in closedCard on handoff; executor gets plan todos
+  state = fold([
+    ev('todo/write', {
+      todos: [
+        { content: 'Read projection.ts', status: 'completed' },
+        { content: 'Draft plan', status: 'completed' },
+      ],
+    }),
+  ], state)
+  assert.deepEqual(state.sessionTodos, [], 'planner todo/write event must not touch sessionTodos')
+  const handoff = roleEvent(state, 'executor', 'handoff', { plan: '# P\n\n## Steps\n1. Implement\n2. Test', selection: EXECUTOR })
+  assert.deepEqual(handoff.closedCard?.todos.map(t => t.status), ['completed', 'completed'])
+  state = roleProjectionDefinition.apply(state, roleEv(handoff))
+  assert.deepEqual(state.sessionTodos.map(t => ({ text: t.text, status: t.status })), [
+    { text: 'Implement', status: 'pending' },
+    { text: 'Test', status: 'pending' },
+  ])
+
+  // During review, planner finishing its own checklist must NOT mark executor sessionTodos completed (Guard 2 safety)
+  state = fold([
+    roleEv(roleEvent(state, 'planner', 'review', { selection: PLANNER })),
+    ev('todo/write', {
+      todos: [
+        { content: 'Inspect diff', status: 'completed' },
+        { content: 'Check tests', status: 'completed' },
+      ],
+    }),
+  ], state)
+  assert.deepEqual(state.activeCard?.todos.map(t => t.text), ['Inspect diff', 'Check tests'])
+  assert.deepEqual(state.sessionTodos.map(t => ({ text: t.text, status: t.status })), [
+    { text: 'Implement', status: 'pending' },
+    { text: 'Test', status: 'pending' },
+  ])
 })

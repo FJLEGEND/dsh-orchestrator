@@ -1737,12 +1737,13 @@ test('direct done: a planned turn closes with done but without the direct flag',
     const handoff = env.tools.get('orchestrator_handoff')
     assert.ok(handoff)
     await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Do it' }, { agent })
+    // Mark the plan finished while executor holds the role so the 0.5.2 stop
+    // guard sees a completed plan and lets the round close: this test is about
+    // the `direct` flag, not the guard.
+    finishPlanTodos(session)
     const hook = env.listeners.get('agent/turn-stopping')?.[0]
     assert.ok(hook)
     hook({ agent, signal: new AbortController().signal }) // → review
-    // Mark the plan finished so the 0.5.2 stop guard sees a completed plan and
-    // lets the round close: this test is about the `direct` flag, not the guard.
-    finishPlanTodos(session)
     hook({ agent, signal: new AbortController().signal }) // review → done
     const done = roleRecordsOf(session).filter(r => r.data.reason === 'done')
     assert.equal(done.length, 1)
@@ -1818,9 +1819,16 @@ test('stop guard: an explicit delivery, or a completed plan, closes the round', 
     const env = await mountRealSessionOrchestrator()
     try {
       const { session, agent } = await activateReal(env, `s-guard-done-${variant}`)
-      await planAndReview(env, agent)
-      if (variant === 'delivery-text') plannerSays(session, '已完成全部验证，测试全绿。')
-      else finishPlanTodos(session)
+      if (variant === 'all-todos') {
+        const handoff = env.tools.get('orchestrator_handoff')
+        assert.ok(handoff)
+        await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Do it\n2. Verify it' }, { agent })
+        finishPlanTodos(session)
+        await toReview(env, agent)
+      } else {
+        await planAndReview(env, agent)
+        plannerSays(session, '已完成全部验证，测试全绿。')
+      }
       const hook = env.listeners.get('agent/turn-stopping')?.[0]
       assert.ok(hook)
       hook({ agent, signal: new AbortController().signal })
@@ -1837,7 +1845,11 @@ test('stop guard: questions written into the reply body are sent back to the pla
   const env = await mountRealSessionOrchestrator()
   try {
     const { session, agent } = await activateReal(env, 's-guard-questions')
-    await planAndReview(env, agent)
+    const handoff = env.tools.get('orchestrator_handoff')
+    assert.ok(handoff)
+    await handoff.execute({ plan: '# Plan\n\n## Steps\n1. Do it\n2. Verify it' }, { agent })
+    finishPlanTodos(session)
+    await toReview(env, agent)
     plannerSays(session, '❓ **Q1** - **Scope**: which files?\n\n➡️ all of them')
     const hook = env.listeners.get('agent/turn-stopping')?.[0]
     assert.ok(hook)
@@ -1851,7 +1863,6 @@ test('stop guard: questions written into the reply body are sent back to the pla
 
     // A real ask in the step means the prose is fine and the round may close.
     ;(session.append as unknown as (inputs: unknown) => unknown)([['tool/call', { turn: 1, step: 1, name: 'ask_user_question', callId: 'q1' }]])
-    finishPlanTodos(session)
     plannerSays(session, '❓ **Q1** - already asked through the tool.')
     hook({ agent, signal: new AbortController().signal })
     assert.equal(env.orchestrator.state(session).reason, 'done', 'a real ask is not intercepted')

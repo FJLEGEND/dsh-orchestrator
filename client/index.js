@@ -269,7 +269,16 @@ window.__ModuleLoader__.load({
         badgeExecutor: 'Executor',
         badgeFinal: '最终回复',
         cardTodoTitle: 'Planner 分配计划（Todo）',
+        cardPlannerTodoTitle: '规划清单（Todo）',
+        cardReviewTodoTitle: '复核清单（Todo）',
+        cardPlannerTodoCollapsed: '规划清单 · {done}/{total} 已完成',
+        cardReviewTodoCollapsed: '复核清单 · {done}/{total} 已完成',
         cardTodoProgress: '{done}/{total} 已完成',
+        handoffPlanLabel: '交接输出 · Plan',
+        handoffNotesLabel: '复核打回意见（Notes）',
+        handoffFullPlanLabel: '完整计划（Plan）',
+        handoffStepsCount: '{count} 步',
+        dockPlanTodoProgress: '规划 {done}/{total}',
         todoDone: '已完成',
         todoLive: '进行中',
         todoPending: '待处理',
@@ -602,7 +611,16 @@ window.__ModuleLoader__.load({
         badgeExecutor: 'Executor',
         badgeFinal: 'Final reply',
         cardTodoTitle: 'Plan checklist (Todo)',
+        cardPlannerTodoTitle: 'Planning checklist (Todo)',
+        cardReviewTodoTitle: 'Review checklist (Todo)',
+        cardPlannerTodoCollapsed: 'Planning checklist · {done}/{total} completed',
+        cardReviewTodoCollapsed: 'Review checklist · {done}/{total} completed',
         cardTodoProgress: '{done}/{total} completed',
+        handoffPlanLabel: 'Handoff · Plan',
+        handoffNotesLabel: 'Review send-back notes',
+        handoffFullPlanLabel: 'Full plan',
+        handoffStepsCount: '{count} steps',
+        dockPlanTodoProgress: 'Plan {done}/{total}',
         todoDone: 'Done',
         todoLive: 'In progress',
         todoPending: 'Pending',
@@ -4060,7 +4078,7 @@ window.__ModuleLoader__.load({
           }))
       }
       const active = raw !== null && typeof raw === 'object' ? cardOf(raw.activeCard) : null
-      if (active && active.todos.length > 0) return active.todos
+      if (active && active.role === 'executor' && active.todos.length > 0) return active.todos
       return planSteps(raw && raw.plan).map(step => ({ no: step.no, text: step.text, status: 'pending' }))
     }
 
@@ -4100,6 +4118,17 @@ window.__ModuleLoader__.load({
         }
       }
       const hasPlan = raw !== null && typeof raw === 'object' && typeof raw.plan === 'string' && raw.plan !== ''
+      if (!hasPlan && raw !== null && typeof raw === 'object' && raw.role === 'planner') {
+        const active = cardOf(raw.activeCard)
+        if (active !== null && active.role === 'planner' && active.todos.length > 0) {
+          const done = active.todos.filter(item => item.status === 'completed').length
+          return {
+            kind: 'plan',
+            state: done === active.todos.length ? 'done' : isRunning ? 'live' : 'plan',
+            text: t('dockPlanTodoProgress', { done: String(done), total: String(active.todos.length) }),
+          }
+        }
+      }
       if (hasPlan) {
         if (raw.reason === 'review' || raw.reason === 'progress' || raw.reason === 'tool-failures') {
           return { kind: 'plan', state: isRunning ? 'live' : 'plan', text: t('dockPlanReviewing') }
@@ -4395,6 +4424,10 @@ window.__ModuleLoader__.load({
           .map(r => r.text)
         if (parts.length > 0) return parts.join('\n\n')
       }
+      const handoffParts = []
+      if (typeof d.handoffNotes === 'string' && d.handoffNotes.trim() !== '') handoffParts.push(d.handoffNotes.trim())
+      if (typeof d.handoffPlan === 'string' && d.handoffPlan.trim() !== '') handoffParts.push(d.handoffPlan.trim())
+      if (handoffParts.length > 0) return handoffParts.join('\n\n')
       return ''
     }
 
@@ -4579,6 +4612,9 @@ window.__ModuleLoader__.load({
             closedCard: null,
             phase: null,
             phaseSteps: null,
+            handoffPlan: '',
+            handoffNotes: '',
+            handoffTruncated: false,
           }
         },
         update(context, match) {
@@ -4612,6 +4648,7 @@ window.__ModuleLoader__.load({
               closedCard: cardOf(data.card) ?? context.state.closedCard,
             }
           }
+          const isHandoffClose = phaseRole === 'planner' && data.reason === 'handoff'
           return {
             ...context.state,
             closed: true,
@@ -4621,6 +4658,11 @@ window.__ModuleLoader__.load({
             closedCard: closedCard ?? context.state.closedCard,
             phase: phaseOf(data) ?? context.state.phase,
             phaseSteps: Number.isInteger(data.phaseSteps) && data.phaseSteps >= 0 ? data.phaseSteps : context.state.phaseSteps,
+            ...(isHandoffClose ? {
+              handoffPlan: typeof data.plan === 'string' ? data.plan : context.state.handoffPlan,
+              handoffNotes: typeof data.notes === 'string' ? data.notes : context.state.handoffNotes,
+              handoffTruncated: data.planTruncated === true,
+            } : {}),
           }
         },
         buildViewNode(context) {
@@ -4886,6 +4928,11 @@ window.__ModuleLoader__.load({
       const [streamReplyText, setStreamReplyText] = useState('')
       // Hook slot 7: collapsible per-round thought summaries for reasoning-only rounds.
       const [showThoughts, setShowThoughts] = useState(false)
+      // Hook slots 8..11: collapsed planner todos + embedded handoff payload toggles.
+      const [showClosedTodos, setShowClosedTodos] = useState(false)
+      const [handoffPlanOpen, setHandoffPlanOpen] = useState(null)
+      const [handoffNotesOpen, setHandoffNotesOpen] = useState(true)
+      const [handoffCopied, setHandoffCopied] = useState('')
       useEffect(() => {
         if (!wantThink) {
           setThinkText('')
@@ -4936,7 +4983,7 @@ window.__ModuleLoader__.load({
       const clock = clockOf(closed && data.closeTime !== null ? data.closeTime : data.time)
       if (clock !== '') metaParts.push(clock)
 
-      const todos = role === 'executor' && card ? card.todos : []
+      const todos = card ? card.todos : []
       const tasks = role === 'executor' && card ? card.tasks : []
       const doneTodoCount = todos.filter(item => item.status === 'completed').length
       const doneTaskCount = tasks.filter(item => item.status === 'completed').length
@@ -4946,10 +4993,17 @@ window.__ModuleLoader__.load({
       const asks = card ? card.asks : []
       const replies = card ? card.replies : []
       const thoughts = card ? card.thoughts : []
+      const handoffPlan = role === 'planner' && closed && data.closedReason === 'handoff' && typeof data.handoffPlan === 'string'
+        ? data.handoffPlan.trim()
+        : ''
+      const handoffNotes = role === 'planner' && closed && data.closedReason === 'handoff' && typeof data.handoffNotes === 'string'
+        ? data.handoffNotes.trim()
+        : ''
+      const hasHandoff = handoffPlan !== '' || handoffNotes !== ''
       // Markdown copied from this card is assembled from the card's own prose
-      // (answer body / internal report / review replies), never from the
-      // metrics row or head metadata.
-      const copyData = card ? { replies } : {}
+      // (answer body / internal report / review replies), falling back to handoff
+      // plan/notes for plan-only handoff cards.
+      const copyData = hasHandoff ? { replies, handoffPlan, handoffNotes } : (card ? { replies } : {})
       const isAnswer = isAnswerPhase(data)
       const isExecutor = role === 'executor'
       // TUI-aligned reply display (orchestrator-cards.ts expandLast/dropLast):
@@ -4994,7 +5048,7 @@ window.__ModuleLoader__.load({
       // A live card's mirrored think or streaming response row counts as body:
       // while the model is still streaming there may be no tool, ask, todo or
       // settled reply yet, and without this the card would render no body.
-      const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || thoughts.length > 0 || phase !== null
+      const hasBody = todos.length > 0 || tasks.length > 0 || latestTool !== null || asks.length > 0 || replies.length > 0 || thoughts.length > 0 || hasHandoff || phase !== null
         || (wantThink && thinkText !== '')
         || showStreamReply
       // Hide idle pre-prompt activation cards until a turn actually starts or produces work.
@@ -5174,12 +5228,9 @@ window.__ModuleLoader__.load({
                     : null)
             })))
         : todos.length > 0
-          ? h('div', { className: 'dsh-orc-todoBox' },
-            h('div', { className: 'dsh-orc-todoHead' },
-              h('span', null, t('cardTodoTitle')),
-              h('span', { className: 'dsh-orc-todoProgress' },
-                t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
-            h('ul', { className: 'dsh-orc-todoList' },
+          ? (() => {
+            const isReviewPhase = !isExecutor && (data.reason === 'review' || data.reason === 'progress' || data.reason === 'tool-failures')
+            const todoListEl = h('ul', { className: 'dsh-orc-todoList' },
               ...todos.map(item => {
                 const stateAttr = item.status === 'completed' ? 'done' : item.status === 'in_progress' ? 'live' : 'pending'
                 const tagKey = stateAttr === 'done' ? 'todoDone' : stateAttr === 'live' ? 'todoLive' : 'todoPending'
@@ -5192,7 +5243,36 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dsh-orc-todoNo' }, `${item.no}.`),
                 h('span', { className: 'dsh-orc-todoText' }, item.text),
                 h('span', { className: 'dsh-orc-todoTag' }, t(tagKey)))
-              })))
+              }))
+            if (!isExecutor && closed) {
+              const collapsedKey = isReviewPhase ? 'cardReviewTodoCollapsed' : 'cardPlannerTodoCollapsed'
+              return h('div', { className: 'dsh-orc-todoCollapse', 'data-open': showClosedTodos ? '1' : '0' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-orc-todoCollapseBtn',
+                  'data-action': 'toggle-planner-todos',
+                  'aria-expanded': showClosedTodos ? 'true' : 'false',
+                  onClick: () => setShowClosedTodos(prev => !prev),
+                },
+                h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+                  h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('path', { d: 'm9 18 6-6-6-6' }))),
+                h('span', { className: 'dsh-orc-todoCollapseTitle' },
+                  t(collapsedKey, { done: String(doneTodoCount), total: String(todos.length) })),
+                h('span', { className: 'dsh-orc-replyHint' }, t(showClosedTodos ? 'replyCollapse' : 'replyExpand'))),
+                showClosedTodos
+                  ? h('div', { className: 'dsh-orc-todoCollapseBody' },
+                    h('div', { className: 'dsh-orc-todoBox', 'data-role': 'planner' }, todoListEl))
+                  : null)
+            }
+            const todoTitleKey = isExecutor ? 'cardTodoTitle' : (isReviewPhase ? 'cardReviewTodoTitle' : 'cardPlannerTodoTitle')
+            return h('div', { className: 'dsh-orc-todoBox', 'data-role': role },
+              h('div', { className: 'dsh-orc-todoHead' },
+                h('span', { className: 'dsh-orc-todoHeadTitle' }, t(todoTitleKey)),
+                h('span', { className: 'dsh-orc-todoProgress' },
+                  t('cardTodoProgress', { done: String(doneTodoCount), total: String(todos.length) }))),
+              todoListEl)
+          })()
           : null
       const latestToolNode = latestTool !== null
         ? h('div', {
@@ -5237,6 +5317,80 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'dsh-orc-thoughtItemText' }, item.text))))
             : null)
         : null
+      const isPlanOpen = handoffPlanOpen !== null ? handoffPlanOpen : (handoffNotes === '')
+      const copyHandoff = (kind, text) => {
+        void copyToClipboard(text).then(ok => {
+          if (!ok) return
+          setHandoffCopied(kind)
+          setTimeout(() => setHandoffCopied(prev => (prev === kind ? '' : prev)), 1400)
+        })
+      }
+      const handoffPlanHeading = handoffPlan !== ''
+        ? (handoffPlan.split('\n').find(line => /^#\s+\S/.test(line)) || handoffPlan.split('\n')[0] || '').trim()
+        : ''
+      const handoffPlanStepCount = handoffPlan !== '' ? planSteps(handoffPlan).length : 0
+      const handoffPlanSubParts = []
+      if (handoffPlanHeading !== '') handoffPlanSubParts.push(handoffPlanHeading)
+      if (handoffPlanStepCount > 0) handoffPlanSubParts.push(t('handoffStepsCount', { count: String(handoffPlanStepCount) }))
+      const handoffNode = hasHandoff
+        ? h('div', { className: 'dsh-orc-handoff' },
+          handoffNotes !== ''
+            ? h('div', { className: 'dsh-orc-handoffBlock', 'data-kind': 'notes', 'data-open': handoffNotesOpen ? '1' : '0' },
+              h('div', { className: 'dsh-orc-handoffHead' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-orc-handoffToggle',
+                  'data-action': 'toggle-handoff-notes',
+                  'aria-expanded': handoffNotesOpen ? 'true' : 'false',
+                  onClick: () => setHandoffNotesOpen(prev => !prev),
+                },
+                h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+                  h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('path', { d: 'm9 18 6-6-6-6' }))),
+                h('span', { className: 'dsh-orc-handoffTitle' }, t('handoffNotesLabel'))),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-orc-handoffCopy',
+                  'data-action': 'copy-handoff-notes',
+                  onClick: () => copyHandoff('notes', handoffNotes),
+                }, t(handoffCopied === 'notes' ? 'cardCopied' : 'cardCopy'))),
+              handoffNotesOpen
+                ? h('div', { className: 'dsh-orc-handoffBody' },
+                  h(CardMarkdown, { text: handoffNotes, variant: 'compact', t }))
+                : null)
+            : null,
+          handoffPlan !== ''
+            ? h('div', { className: 'dsh-orc-handoffBlock', 'data-kind': 'plan', 'data-open': isPlanOpen ? '1' : '0' },
+              h('div', { className: 'dsh-orc-handoffHead' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-orc-handoffToggle',
+                  'data-action': 'toggle-handoff-plan',
+                  'aria-expanded': isPlanOpen ? 'true' : 'false',
+                  onClick: () => setHandoffPlanOpen(!isPlanOpen),
+                },
+                h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
+                  h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('path', { d: 'm9 18 6-6-6-6' }))),
+                h('span', { className: 'dsh-orc-handoffTitle' }, t(handoffNotes !== '' ? 'handoffFullPlanLabel' : 'handoffPlanLabel')),
+                handoffPlanSubParts.length > 0
+                  ? h('span', { className: 'dsh-orc-handoffSub', title: handoffPlanHeading }, handoffPlanSubParts.join(' · '))
+                  : null,
+                data.handoffTruncated === true
+                  ? h('span', { className: 'dsh-orc-handoffSub' }, t('truncated'))
+                  : null),
+                h('button', {
+                  type: 'button',
+                  className: 'dsh-orc-handoffCopy',
+                  'data-action': 'copy-handoff-plan',
+                  onClick: () => copyHandoff('plan', handoffPlan),
+                }, t(handoffCopied === 'plan' ? 'cardCopied' : 'cardCopy'))),
+              isPlanOpen
+                ? h('div', { className: 'dsh-orc-handoffBody' },
+                  h(CardMarkdown, { text: handoffPlan, variant: 'compact', t }))
+                : null)
+            : null)
+        : null
       const totalInspectItems = replies.length + thoughts.length
       const isPlanOnlyHandoff = role === 'planner' && closed && data.closedReason === 'handoff' && replies.length === 0
       const inspectTab = isPlanOnlyHandoff ? 'plan' : 'replies'
@@ -5267,8 +5421,8 @@ window.__ModuleLoader__.load({
       hasBody
         ? h('div', { className: 'dsh-orc-cardBody' },
           activityNode,
-          isExecutor ? tasksOrTodosNode : thinkRowNode,
-          isExecutor ? thinkRowNode : tasksOrTodosNode,
+          tasksOrTodosNode,
+          thinkRowNode,
           latestToolNode,
           ...asks.map((batch, batchIdx) => {
             const answeredCount = batch.items.filter(item => item.status === 'answered').length
@@ -5292,6 +5446,7 @@ window.__ModuleLoader__.load({
           }),
           thoughtListNode,
           repliesNode,
+          handoffNode,
           streamReplyNode,
           renderCardMetrics(phase, data.phaseSteps, role === 'executor', t, 'dsh-orc-cardMetrics'),
           h(CardActions, {
@@ -5400,6 +5555,33 @@ body[data-ds-dark-theme]{--orc-surface:var(--dsw-alias-bg-layer-1);--orc-surface
 .dsh-orc-todoItem[data-state="done"] .dsh-orc-todoTag{color:var(--orc-ok);background:var(--orc-ok-soft)}
 .dsh-orc-todoItem[data-state="live"] .dsh-orc-todoTag{color:var(--orc-accent);background:var(--orc-accent-soft);font-weight:600}
 .dsh-orc-todoItem[data-state="pending"] .dsh-orc-todoTag{color:var(--dsw-alias-label-tertiary);background:var(--orc-chip-bg)}
+.dsh-orc-todoBox[data-role="planner"]{padding:6px 8px;border-radius:8px;border:1px solid var(--orc-accent-line);background:color-mix(in srgb,var(--orc-accent-soft) 32%,var(--orc-surface))}
+.dsh-orc-todoBox[data-role="planner"] .dsh-orc-todoHeadTitle{color:var(--orc-accent)}
+.dsh-orc-todoBox[data-role="planner"] .dsh-orc-todoItem[data-state="live"]{background:var(--orc-accent-soft)}
+.dsh-orc-todoBox[data-role="planner"] .dsh-orc-todoItem[data-state="live"] .dsh-orc-todoMark{color:var(--orc-accent)}
+.dsh-orc-todoCollapse{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface);min-width:0;overflow:hidden}
+body[data-ds-dark-theme] .dsh-orc-todoCollapse{background:var(--orc-surface-sub)}
+.dsh-orc-todoCollapseBtn{width:100%;display:flex;align-items:center;gap:7px;padding:5px 9px;border:0;background:transparent;cursor:pointer;text-align:left;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;min-width:0}
+.dsh-orc-todoCollapseBtn:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh-orc-todoCollapse[data-open="1"] .dsh-orc-replyChev{transform:rotate(90deg);color:var(--orc-accent)}
+.dsh-orc-todoCollapseTitle{font-weight:600;color:var(--orc-accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 0%;min-width:0}
+.dsh-orc-todoCollapseBody{padding:6px 8px 8px;border-top:1px solid var(--orc-border-soft);background:var(--orc-surface-inset)}
+.dsh-orc-handoff{display:flex;flex-direction:column;gap:6px;min-width:0}
+.dsh-orc-handoffBlock{border:1px solid var(--orc-accent-line);border-radius:9px;background:var(--orc-surface);min-width:0;overflow:hidden}
+body[data-ds-dark-theme] .dsh-orc-handoffBlock{background:var(--orc-surface-sub)}
+.dsh-orc-handoffBlock[data-kind="notes"]{border-color:var(--orc-warn-line);background:color-mix(in srgb,var(--orc-warn-soft) 35%,var(--orc-surface))}
+.dsh-orc-handoffHead{display:flex;align-items:center;gap:7px;padding:5px 9px;background:var(--orc-accent-soft);min-width:0}
+.dsh-orc-handoffBlock[data-open="1"] .dsh-orc-handoffHead{border-bottom:1px solid var(--orc-border-soft)}
+.dsh-orc-handoffBlock[data-kind="notes"] .dsh-orc-handoffHead{background:var(--orc-warn-soft)}
+.dsh-orc-handoffToggle{flex:1 1 0%;min-width:0;display:flex;align-items:center;gap:6px;border:0;background:transparent;padding:0;cursor:pointer;text-align:left;color:var(--orc-accent);font:inherit;font-size:12px;font-weight:600;line-height:18px}
+.dsh-orc-handoffBlock[data-kind="notes"] .dsh-orc-handoffToggle{color:var(--orc-warn)}
+.dsh-orc-handoffBlock[data-open="1"] .dsh-orc-replyChev{transform:rotate(90deg);color:currentColor}
+.dsh-orc-handoffTitle{flex:none;white-space:nowrap}
+.dsh-orc-handoffSub{flex:1 1 0%;min-width:0;font-size:11.5px;font-weight:400;color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsh-orc-handoffCopy{flex:none;padding:1px 7px;border-radius:6px;border:1px solid var(--orc-border-soft);background:var(--orc-surface);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:17px;cursor:pointer;white-space:nowrap}
+.dsh-orc-handoffCopy:hover{color:var(--orc-accent);border-color:var(--orc-accent-line);background:var(--orc-accent-soft)}
+.dsh-orc-handoffBody{padding:9px 12px;background:var(--orc-surface-inset);min-width:0;overflow-wrap:anywhere}
+.dsh-orc-handoffBlock[data-kind="notes"] .dsh-orc-handoffBody{background:color-mix(in srgb,var(--orc-warn-soft) 18%,var(--orc-surface-inset))}
 .dsh-orc-taskBox{display:flex;flex-direction:column;gap:4px;min-width:0}
 .dsh-orc-taskFailHead{color:var(--orc-err);font-weight:600}
 .dsh-orc-taskList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;min-width:0}

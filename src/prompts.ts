@@ -79,6 +79,12 @@ Decide:
   - Put cross-module integration, full build, or \`Proof\` checks in a downstream \`mode: 'inline'\` task rather than duplicating work across parallel subagents.
   - For single-step tasks, single-file edits, or strictly serial chains with no parallel fan-out, omit \`tasks\` so the executor runs directly without subagent cold-start overhead.
 
+## Planner checklist (todo_write)
+Before deep exploration or long silent thinking, emit your planning checklist with \`todo_write\` first so the user sees live progress instead of waiting in silence:
+- Call \`todo_write\` with 3–6 short, concrete planning items (files/symbols to inspect, whether to clarify requirements via \`ask_user_question\`, drafting the plan & verification, handing off via \`orchestrator_handoff\`), marking item 1 \`in_progress\`.
+- Work through items step by step (or in small focused batches), updating \`todo_write\` (\`completed\` / next \`in_progress\`) as each finishes. Mark all items \`completed\` before or alongside \`orchestrator_handoff\`.
+- Skip \`todo_write\` only for trivial direct answers needing 0–1 tool calls and no handoff.
+
 ## Requirement audit (first pass)
 Before writing a plan, audit the requirement against the user's intent:
 - the grilling / domain-modeling / wayfinder skills (plus grill-me / grill-with-docs when the user names them) are injected below as skill-invocation messages — follow them; do not call the \`skill\` tool for them;
@@ -111,7 +117,8 @@ Check the executor's report (the last assistant message before the review notice
   - Cross-check \`filesChanged\` across tasks against \`git_inspect\` (\`status --short\` and \`diff --stat\`) for stray or out-of-scope edits.
   - Drill down on failures or critical contract changes with \`read\` or \`session_event_read\` on \`childSessionId\` before deciding.
   - On partial failure, hand back a targeted sub-plan fixing only the failed/blocked tasks rather than re-running already completed work.
-- On a "progress review" or "tool failures" notice, make the same review decision.`
+- On a "progress review" or "tool failures" notice, make the same review decision.
+- For non-trivial review passes, call \`todo_write\` first with 2–4 short review items (e.g. inspect diff/files, verify acceptance criteria & proof evidence, decide deliver vs send-back) and tick them off as you check; skip only for one-shot trivial acceptance.`
 
 const EXECUTOR_STATIC_RULES = `## Role: EXECUTOR
 Carry out the active plan in the latest \`<orchestrator-state role="executor">\` notice exactly. Never re-plan on your own.

@@ -3594,6 +3594,141 @@ describe('the dock displays whole-session state and phase cards live in the tran
       assert.ok(classNamesOf(el).includes('dsh-orc-card'), 'the card itself still renders')
       assert.ok(textsOf(el).includes('read'), 'the tool row keeps rendering')
     })
+
+    it('(i) sessionTodosOf ignores planner activeCard.todos while dockTaskBadgeOf shows planner progress', () => {
+      const plannerLive = {
+        role: 'planner',
+        reason: 'activate',
+        plan: null,
+        sessionTodos: [],
+        activeCard: {
+          openSeq: 10,
+          role: 'planner',
+          startedAt: 1,
+          latestTool: null,
+          asks: [],
+          todos: [
+            { no: 1, text: 'Read file', status: 'completed' },
+            { no: 2, text: 'Write plan', status: 'in_progress' },
+          ],
+          replies: [],
+        },
+      }
+      assert.deepEqual(__test.sessionTodosOf(plannerLive), [])
+      const badge = __test.dockTaskBadgeOf(plannerLive, [], true, tWithParams)
+      assert.equal(badge.kind, 'plan')
+      assert.equal(badge.text, 'dockPlanTodoProgress{"done":"1","total":"2"}')
+    })
+
+    it('(j) planner phase card shows live blue todos, collapses when closed, and toggles open on click', () => {
+      const todos = [
+        { no: 1, text: 'Inspect projection.ts', status: 'completed' },
+        { no: 2, text: 'Draft plan', status: 'in_progress' },
+      ]
+      resetFakeState()
+      const liveEl = renderWithState(() => __test.OrchestratorPhaseCard({
+        t: tWithParams,
+        node: {
+          data: {
+            seq: 10, time: 1_700_000_000_000, closeTime: null,
+            role: 'planner', prev: 'off', reason: 'activate', reviewRound: 0,
+            plan: '', model: 'opus', closed: false, closedReason: '', closedCard: null,
+            phase: null, phaseSteps: 0,
+          },
+        },
+        useProjection: () => ({
+          role: 'planner', running: true, phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 },
+          activeCard: { openSeq: 10, role: 'planner', startedAt: 1, latestTool: null, asks: [], todos, replies: [] },
+        }),
+      }))
+      const liveTexts = textsOf(liveEl)
+      assert.ok(liveTexts.includes('cardPlannerTodoTitle{}'))
+      assert.ok(liveTexts.includes('Inspect projection.ts'))
+      assert.ok(liveTexts.includes('Draft plan'))
+      assert.equal(propsOf(liveEl, 'dsh-orc-todoBox')[0]?.['data-role'], 'planner')
+
+      resetFakeState()
+      const closedData = {
+        seq: 10, time: 1_700_000_000_000, closeTime: 1_700_000_010_000,
+        role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
+        plan: '# P', model: 'opus', closed: true, closedReason: 'handoff',
+        closedCard: {
+          openSeq: 10, role: 'planner', startedAt: 1, latestTool: null, asks: [],
+          todos: todos.map(t => ({ ...t, status: 'completed' })),
+          replies: [],
+        },
+        phase: { toolCalls: 2, toolFailures: 0, reasoningBlocks: 1 },
+        phaseSteps: 0,
+      }
+      const collapsedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
+      assert.ok(textsOf(collapsedEl).includes('cardReviewTodoCollapsed{"done":"2","total":"2"}'))
+      assert.equal(textsOf(collapsedEl).includes('Inspect projection.ts'), false, 'closed planner todos collapse by default')
+
+      const toggleBtn = propsOf(collapsedEl, 'dsh-orc-todoCollapseBtn').find(p => p['data-action'] === 'toggle-planner-todos')
+      assert.ok(toggleBtn, 'closed planner todo collapse button exists')
+      ;(toggleBtn.onClick as () => void)()
+      const expandedEl = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: closedData } }))
+      assert.ok(textsOf(expandedEl).includes('Inspect projection.ts'), 'clicking toggle expands closed planner todos')
+    })
+
+    it('(k) plannerTimelineDefinition captures handoffPlan/handoffNotes and card renders R0 expanded / R1 notes-first', () => {
+      const pDef = __test.plannerTimelineDefinition
+      const startState = pDef.start({ matches: [] }, {
+        role: 'start',
+        event: {
+          seq: 10, time: 1_700_000_000_000,
+          data: { role: 'planner', prev: 'off', reason: 'activate', reviewRound: 0, plan: null, selection: { model: 'opus' } },
+        },
+      }) as Record<string, unknown>
+      assert.equal(startState.handoffPlan, '')
+      assert.equal(startState.handoffNotes, '')
+
+      const r0Plan = '# Fix bug\n\n## Steps\n1. Edit code\n2. Run tests'
+      const r0Closed = pDef.update({ state: startState }, {
+        role: 'end',
+        event: {
+          seq: 20, time: 1_700_000_010_000,
+          data: {
+            role: 'executor', prev: 'planner', reason: 'handoff', reviewRound: 0,
+            plan: r0Plan, notes: null, planTruncated: true,
+            closedCard: { openSeq: 10, role: 'planner', startedAt: 1, latestTool: null, asks: [], todos: [], replies: [] },
+          },
+        },
+      }) as Record<string, unknown>
+      assert.equal(r0Closed.handoffPlan, r0Plan)
+      assert.equal(r0Closed.handoffNotes, '')
+      assert.equal(r0Closed.handoffTruncated, true)
+
+      // R0: Plan expanded by default
+      resetFakeState()
+      const r0El = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: r0Closed } }))
+      assert.ok(textsOf(r0El).includes('handoffPlanLabel{}'))
+      assert.equal(propsOf(r0El, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '1')
+      assert.ok(textsOf(r0El).some(t => t.includes('1. Edit code')))
+
+      // R1: Notes expanded by default, Plan collapsed until clicked
+      const r1Closed = {
+        ...r0Closed,
+        reviewRound: 1,
+        handoffNotes: 'Please add unit tests.',
+      }
+      resetFakeState()
+      const r1El = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: r1Closed } }))
+      assert.equal(propsOf(r1El, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'notes')?.['data-open'], '1')
+      assert.equal(propsOf(r1El, 'dsh-orc-handoffBlock').find(p => p['data-kind'] === 'plan')?.['data-open'], '0')
+      assert.ok(textsOf(r1El).some(t => t.includes('Please add unit tests.')))
+      assert.equal(textsOf(r1El).some(t => t.includes('1. Edit code')), false, 'R1 full plan stays collapsed initially')
+
+      const planToggle = propsOf(r1El, 'dsh-orc-handoffToggle').find(p => p['data-action'] === 'toggle-handoff-plan')
+      assert.ok(planToggle)
+      ;(planToggle.onClick as () => void)()
+      const r1Expanded = renderWithState(() => __test.OrchestratorPhaseCard({ t: tWithParams, node: { data: r1Closed } }))
+      assert.ok(textsOf(r1Expanded).some(t => t.includes('1. Edit code')), 'clicking R1 plan toggle expands full plan')
+
+      // cardCopyText fallback copies handoff notes + plan when replies is empty
+      assert.equal(__test.cardCopyText({ replies: [], handoffNotes: 'Fix X', handoffPlan: '# P' }), 'Fix X\n\n# P')
+      assert.equal(__test.cardCopyText({ replies: [{ seq: 1, text: 'Reply' }], handoffPlan: '# P' }), 'Reply')
+    })
   })
 
   it('DOCK_CSS enforces valid host theme tokens, Light/Dark overrides, running animation keyframes, and single-line ellipsis on toolContent & replyPreview', () => {
