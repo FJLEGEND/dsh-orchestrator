@@ -233,7 +233,7 @@ test('Config(...) defaults parallelEnabled to true and reads parallel options', 
   const defaults = Config({})
   assert.equal(defaults.parallelEnabled.get(), true)
   assert.equal(defaults.maxParallelTasks.get(), 3)
-  assert.equal(defaults.taskTimeoutMs.get(), 300000)
+  assert.equal(defaults.taskTimeoutMs.get(), 1200000)
   assert.equal(defaults.parallelFailurePolicy.get(), 'continue')
 
   const custom = Config({

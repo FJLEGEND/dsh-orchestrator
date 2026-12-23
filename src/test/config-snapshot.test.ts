@@ -41,7 +41,7 @@ const GOOD_SNAPSHOT: ConfigSnapshot = {
   plannerExtraTools: ['webfetch'],
   parallelEnabled: true,
   maxParallelTasks: 3,
-  taskTimeoutMs: 300000,
+  taskTimeoutMs: 1200000,
   parallelFailurePolicy: 'continue',
 }
 

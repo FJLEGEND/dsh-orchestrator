@@ -297,3 +297,217 @@ test('runParallelTasks cascades blocked on failure, supports continue vs fail-fa
   assert.equal(resAbort.counts.cancelled, 1)
   assert.equal(resAbort.counts.pending, 1)
 })
+
+test('runParallelTasks graceful timeout sends stop message and preserves structured wrap-up without force-dispose', async () => {
+  const sentMessages: Array<{ targetId: string, text: string }> = []
+  const h = makeSubagentHarness(async (spec, { signal, emitEvent }) => {
+    emitEvent({ type: 'tool/call', data: { callId: 'c1', name: 'edit', arguments: JSON.stringify({ path: 'src/part.ts' }) } } as unknown as SessionEvent)
+    return await new Promise<SubagentResultLike>((resolve) => {
+      const onAbort = () => resolve({ output: [], stopReason: 'aborted' })
+      signal.addEventListener('abort', onAbort, { once: true })
+      const timer = setInterval(() => {
+        if (sentMessages.length > 0) {
+          clearInterval(timer)
+          signal.removeEventListener('abort', onAbort)
+          resolve({
+            output: [{ type: 'text', text: 'Wrapped up cleanly after timeout notice.' }],
+            stopReason: 'completed',
+            structured: {
+              status: 'blocked',
+              summary: 'Completed parser changes; tests remain.',
+              filesChanged: ['src/part.ts'],
+              verify: { cmd: 'pnpm test', passed: false, snippet: 'paused before full test run' },
+              error: 'stopped at soft timeout',
+            },
+          })
+        }
+      }, 5)
+    })
+  })
+  h.subagents.sendMessage = async (_sender, targetId, content) => {
+    const text = content
+      .filter((b): b is { type: 'text', text: string } => b.type === 'text')
+      .map(b => b.text)
+      .join('\n')
+    sentMessages.push({ targetId: String(targetId), text })
+    return 'msg-1'
+  }
+
+  const updates: TaskRecordPayload[] = []
+  const out = await runParallelTasks({
+    subagents: h.subagents,
+    parentAgent: {} as never,
+    parentSession: {} as never,
+    tasks: [task({ id: 'graceful-task', title: 'Parser work', writes: ['src/part.ts'] })],
+    planGoal: '',
+    cwd: '/repo',
+    maxParallelTasks: 1,
+    taskTimeoutMs: 25,
+    taskGraceTimeoutMs: 500,
+    failurePolicy: 'continue',
+    signal: new AbortController().signal,
+    staggerMs: 0,
+    progressThrottleMs: 0,
+    subscribeChildEvents: h.subscribeChildEvents,
+    emitTaskRecord: (payload) => { updates.push(payload) },
+  })
+
+  assert.equal(sentMessages.length, 1, 'smooth-stop message sent once at taskTimeoutMs')
+  assert.match(sentMessages[0]!.text, /TIMEOUT NOTICE/)
+  assert.equal(h.getDisposed().length, 0, 'must not force-dispose when subagent wraps up within grace window')
+  const r = out.results[0]!
+  assert.equal(r.status, 'blocked')
+  assert.equal(r.timeoutPhase, 'graceful')
+  assert.equal(r.resumable, true)
+  assert.equal(r.subagentName, 'graceful-task')
+  assert.equal(r.childSessionId, 'child-graceful-task')
+  assert.deepEqual(r.filesChanged, ['src/part.ts'])
+  assert.equal(r.summary, 'Completed parser changes; tests remain.')
+  assert.match(r.partialContent ?? '', /Wrapped up cleanly/)
+  assert.ok(updates.some(u => u.op === 'update' && u.task.latestTool?.includes('graceful stop requested')))
+})
+
+test('runParallelTasks force-stops after grace expires and captures partial content & files from live events and snapshot', async () => {
+  // Case A: live events capture assistant text + edited file before force-dispose
+  const sentMessages: string[] = []
+  const hLive = makeSubagentHarness(async (_spec, { signal, emitEvent }) => {
+    await new Promise<void>(resolve => setImmediate(resolve))
+    emitEvent({ type: 'tool/call', data: { callId: 'e1', name: 'edit', arguments: JSON.stringify({ path: 'src/alpha.ts' }) } } as unknown as SessionEvent)
+    emitEvent({
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: 'Found root cause in alpha parser; refactoring helper now.' }] } },
+    } as unknown as SessionEvent)
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return { output: [], stopReason: 'aborted' }
+  })
+  hLive.subagents.sendMessage = async (_sender, _targetId, content) => {
+    sentMessages.push(JSON.stringify(content))
+    return 'msg-live'
+  }
+
+  const outLive = await runParallelTasks({
+    subagents: hLive.subagents,
+    parentAgent: {} as never,
+    parentSession: {} as never,
+    tasks: [task({ id: 'force-live', writes: ['src/alpha.ts'] })],
+    planGoal: '',
+    cwd: '/repo',
+    maxParallelTasks: 1,
+    taskTimeoutMs: 20,
+    taskGraceTimeoutMs: 40,
+    failurePolicy: 'continue',
+    signal: new AbortController().signal,
+    staggerMs: 0,
+    progressThrottleMs: 0,
+    subscribeChildEvents: hLive.subscribeChildEvents,
+    emitTaskRecord: () => {},
+  })
+
+  assert.equal(sentMessages.length, 1)
+  assert.equal(hLive.getDisposed().length, 1, 'force-disposed after grace window expired')
+  const rLive = outLive.results[0]!
+  assert.equal(rLive.status, 'failed')
+  assert.equal(rLive.timeoutPhase, 'forced')
+  assert.equal(rLive.resumable, true)
+  assert.equal(rLive.subagentName, 'force-live')
+  assert.match(rLive.error ?? '', /timeout.*forced/)
+  assert.deepEqual(rLive.filesChanged, ['src/alpha.ts'])
+  assert.match(rLive.partialContent ?? '', /Found root cause in alpha parser/)
+  assert.match(rLive.summary, /Found root cause in alpha parser/)
+
+  // Case B: snapshot fallback when no live subscriber received events and activation.result rejects
+  const hSnap = makeSubagentHarness(async (_spec, { signal }) => {
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    throw new Error('forced teardown error')
+  })
+  hSnap.subagents.sendMessage = async () => 'msg-snap'
+  const outSnap = await runParallelTasks({
+    subagents: hSnap.subagents,
+    parentAgent: {} as never,
+    parentSession: {} as never,
+    tasks: [task({ id: 'force-snap', writes: ['src/beta.ts'] })],
+    planGoal: '',
+    cwd: '/repo',
+    maxParallelTasks: 1,
+    taskTimeoutMs: 20,
+    taskGraceTimeoutMs: 30,
+    failurePolicy: 'continue',
+    signal: new AbortController().signal,
+    staggerMs: 0,
+    readChildSnapshot: () => [
+      { type: 'tool/call', data: { callId: 'w1', name: 'write', arguments: JSON.stringify({ file_path: 'src/beta.ts' }) } } as unknown as SessionEvent,
+      {
+        type: 'assistant/message',
+        data: { message: { content: [{ type: 'text', text: 'Snapshot progress: beta.ts written, pending lint.' }] } },
+      } as unknown as SessionEvent,
+    ],
+    emitTaskRecord: () => {},
+  })
+
+  const rSnap = outSnap.results[0]!
+  assert.equal(rSnap.status, 'failed')
+  assert.equal(rSnap.timeoutPhase, 'forced')
+  assert.equal(rSnap.resumable, true)
+  assert.equal(rSnap.subagentName, 'force-snap')
+  assert.deepEqual(rSnap.filesChanged, ['src/beta.ts'])
+  assert.match(rSnap.partialContent ?? '', /Snapshot progress: beta\.ts written/)
+  assert.match(rSnap.summary, /Snapshot progress: beta\.ts written/)
+})
+
+test('runParallelTasks falls back to force-stop when sendMessage rejects and cancels immediately on parent abort during grace', async () => {
+  // 1. sendMessage rejects -> falls back to immediate force-dispose without waiting for long grace window
+  const hReject = makeSubagentHarness(async (_spec, { signal }) => {
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return { output: [], stopReason: 'aborted' }
+  })
+  hReject.subagents.sendMessage = async () => { throw new Error('child unreachable') }
+  const startReject = Date.now()
+  const outReject = await runParallelTasks({
+    subagents: hReject.subagents,
+    parentAgent: {} as never,
+    parentSession: {} as never,
+    tasks: [task({ id: 'reject-msg' })],
+    planGoal: '',
+    cwd: '/repo',
+    maxParallelTasks: 1,
+    taskTimeoutMs: 20,
+    taskGraceTimeoutMs: 5000,
+    failurePolicy: 'continue',
+    signal: new AbortController().signal,
+    staggerMs: 0,
+    emitTaskRecord: () => {},
+  })
+  assert.ok(Date.now() - startReject < 1000, 'should not wait for 5s grace window when sendMessage fails')
+  assert.equal(hReject.getDisposed().length, 1)
+  assert.equal(outReject.results[0]!.timeoutPhase, 'forced')
+
+  // 2. Parent abort during grace window cancels immediately without waiting for 5s grace window
+  const parentCtrl = new AbortController()
+  const hParent = makeSubagentHarness(async (_spec, { signal }) => {
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    return { output: [], stopReason: 'aborted' }
+  })
+  hParent.subagents.sendMessage = async () => {
+    setTimeout(() => parentCtrl.abort(), 15)
+    return 'msg-grace'
+  }
+  const startAbort = Date.now()
+  const outAbort = await runParallelTasks({
+    subagents: hParent.subagents,
+    parentAgent: {} as never,
+    parentSession: {} as never,
+    tasks: [task({ id: 'abort-grace' })],
+    planGoal: '',
+    cwd: '/repo',
+    maxParallelTasks: 1,
+    taskTimeoutMs: 20,
+    taskGraceTimeoutMs: 5000,
+    failurePolicy: 'continue',
+    signal: parentCtrl.signal,
+    staggerMs: 0,
+    emitTaskRecord: () => {},
+  })
+  assert.ok(Date.now() - startAbort < 1000, 'parent abort must interrupt grace period immediately')
+  assert.equal(outAbort.cancelled, true)
+  assert.equal(outAbort.results[0]!.status, 'cancelled')
+})

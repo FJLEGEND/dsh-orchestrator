@@ -2210,7 +2210,7 @@ export default class Orchestrator extends Service {
 
     ctx.effect(() => this.executorToolRegistry.register(defineTool({
       name: RUN_TASKS,
-      description: 'Executor only. Run all ready subagent tasks from the active parallel DAG concurrently under their declared write scopes.',
+      description: 'Executor only. Call only when <orchestrator-state role="executor"> provides an active parallel task graph; runs ready subagent tasks concurrently under their declared write scopes.',
       parameters: {
         completedInlineIds: {
           type: 'array',
@@ -2236,19 +2236,42 @@ export default class Orchestrator extends Service {
           additionalProperties: true,
         },
         render: (_args, out) => {
-          const summary = out as { counts?: Record<string, number>, cancelled?: boolean, replanTriggered?: boolean, pendingInlineTasks?: Array<{ id: string }>, degraded?: boolean, message?: string }
+          const summary = out as {
+            counts?: Record<string, number>
+            cancelled?: boolean
+            replanTriggered?: boolean
+            pendingInlineTasks?: Array<{ id: string }>
+            results?: TaskResultSummary[]
+            degraded?: boolean
+            message?: string
+          }
           if (summary.degraded && typeof summary.message === 'string') {
             return [{ type: 'text', text: summary.message }]
           }
           const c = summary.counts ?? {}
           const inlineIds = (summary.pendingInlineTasks ?? []).map(t => t.id)
-          const text = [
-            `Parallel tasks settled: completed=${c.completed ?? 0}, failed=${c.failed ?? 0}, blocked=${c.blocked ?? 0}, cancelled=${c.cancelled ?? 0}, pending=${c.pending ?? 0}.`,
-            summary.cancelled ? 'Run was cancelled.' : '',
-            summary.replanTriggered ? 'Re-plan trigger fired — stop and report to planner.' : '',
-            inlineIds.length > 0 ? `Remaining inline tasks: ${inlineIds.join(', ')}.` : '',
-          ].filter(Boolean).join(' ')
-          return [{ type: 'text', text }]
+          const lines = [
+            [
+              `Parallel tasks settled: completed=${c.completed ?? 0}, failed=${c.failed ?? 0}, blocked=${c.blocked ?? 0}, cancelled=${c.cancelled ?? 0}, pending=${c.pending ?? 0}.`,
+              summary.cancelled ? 'Run was cancelled.' : '',
+              summary.replanTriggered ? 'Re-plan trigger fired — stop and report to planner.' : '',
+              inlineIds.length > 0 ? `Remaining inline tasks: ${inlineIds.join(', ')}.` : '',
+            ].filter(Boolean).join(' '),
+          ]
+          for (const r of summary.results ?? []) {
+            if (r.timeoutPhase === undefined && (r.status === 'completed' || (r.partialContent === undefined && r.subagentName === undefined))) {
+              continue
+            }
+            const meta = [
+              r.timeoutPhase === undefined ? r.status : `${r.status} (${r.timeoutPhase} timeout)`,
+              r.subagentName === undefined ? '' : `resumable via send_message({ agent: "${r.subagentName}", ... })`,
+              r.childSessionId === undefined ? '' : `childSessionId=${r.childSessionId}`,
+            ].filter(Boolean).join(', ')
+            const preview = (r.partialContent ?? r.summary ?? '').replace(/\s+/g, ' ').trim()
+            const shortPreview = preview.length > 240 ? `${preview.slice(0, 239)}…` : preview
+            lines.push(`- ${r.id} [${meta}]${shortPreview === '' ? '' : `: ${shortPreview}`}`)
+          }
+          return [{ type: 'text', text: lines.join('\n') }]
         },
       },
       execute: async (args, exec) => {
@@ -2293,7 +2316,7 @@ export default class Orchestrator extends Service {
         const existingResults = this.roundTaskResults.get(session)
         const planGoal = extractPlanGoal(state.plan ?? '')
         const rawTimeout = values.taskTimeoutMs
-        const taskTimeoutMs = rawTimeout === 0 ? 0 : limit(rawTimeout, 30000, 1800000)
+        const taskTimeoutMs = rawTimeout === 0 ? 0 : limit(rawTimeout, 30000, 3600000)
 
         const outcome = await runParallelTasks({
           subagents,
@@ -2341,6 +2364,10 @@ export default class Orchestrator extends Service {
           },
           emitTaskRecord: (payload) => {
             this.recordTask(session, payload)
+          },
+          readChildSnapshot: (childSessionId) => {
+            const sessions = (this.ctx.get as (key: string) => unknown)('sessions') as { get?: (id: unknown) => Session | undefined } | undefined
+            return sessions?.get?.(childSessionId)?.snapshotEvents()
           },
         })
 
@@ -3016,18 +3043,19 @@ export default class Orchestrator extends Service {
     return (this.ctx.get as (key: string) => unknown)('subagents') as SubagentRuntimeLike | undefined
   }
 
+  /**
+   * Keep `orchestrator_run_tasks` stably mounted across the entire active
+   * orchestrator session (whenever `parallelEnabled` is on and the host
+   * provides `subagents`) so the LLM `tools[]` list stays byte-invariant
+   * across Planner ↔ Executor transitions and `orchestrator_run_tasks`
+   * settlement. Planner calls are still blocked by `PLANNER_ALLOWED` /
+   * `roleDenial` and `execute()`'s own role/task guards.
+   */
   private executorParallelToolVisible(agent: Agent): boolean {
-    const session = agent.session
-    if (depthOf(session) !== 0) return false
-    const state = this.state(session)
-    if (state.role !== 'executor' || !state.parallelizable || state.tasks.length === 0) return false
-    const values = this.values(session, undefined, agent.model.current())
+    if (!this.plannerToolVisible(agent)) return false
+    const values = this.values(agent.session, undefined, agent.model.current())
     if (!values.parallelEnabled) return false
-    if (this.subagentsService() === undefined) return false
-    if (state.taskItems.length === 0) {
-      return state.tasks.some(t => (t.mode ?? 'subagent') !== 'inline')
-    }
-    return state.taskItems.some(item => item.mode !== 'inline' && item.status === 'pending')
+    return this.subagentsService() !== undefined
   }
 
   private syncAgentTools(agent: Agent): void {

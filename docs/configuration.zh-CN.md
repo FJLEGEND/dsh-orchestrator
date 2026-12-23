@@ -56,7 +56,7 @@ tab 栏上方常驻一条作用域栏，用于在全局与工作区之间切换�
 | `askStyle` | 需要用户拍板的决策类别：`''` = 未配置（首次询问一次并写入全局）、`none` = 全部由 agent 自行决策，其他值为 `、`/逗号分隔的类别列表；工作区留空表示继承全局 | 空 |
 | `parallelEnabled` | 并行 DAG 规划与子代理并发的总开关 | `true` |
 | `maxParallelTasks` | 每份计划最多并发多少个 executor 子代理（`1–8`） | `3` |
-| `taskTimeoutMs` | 单个任务超时（毫秒）：`0` = 不限时，或 `30000–1800000` | `300000` |
+| `taskTimeoutMs` | 单个任务超时（毫秒）：`0` = 不限时，或 `30000–3600000`（超时先发消息通知平滑停止，5 分钟未结束再强制停止） | `1200000` |
 | `parallelFailurePolicy` | 并行任务中某个兄弟任务失败时的处理：`continue` 或 `fail-fast` | `continue` |
 
 十个 `decision*` 键（含 `decisionLogRetentionDays`）都是全局配置，没有按工作区覆盖。`quotaEnabled` 与 `plannerSkills` 同样是全局配置，不在工作区覆盖的结构里。
@@ -90,7 +90,7 @@ tab 栏上方常驻一条作用域栏，用于在全局与工作区之间切换�
 
 **切换组合。** 在**模型（Models）** tab 的**组合（Combinations）**区域管理组合，然后用会话模型菜单中 **Enable Orchestrator** 旁的选择器，或 `/orchestrator on <名>` 切换当前会话（不带参数则用默认组合）。具名组合只在全局作用域编辑。切换即时生效，模型徽章显示 `Orchestrator · <名>`。细节见 [internals.md](internals.md)。
 
-**并行执行。** 打开 `parallelEnabled`（默认开启）后，planner 可以在交接时附带任务的依赖关系图，executor 通过 `orchestrator_run_tasks` 借助宿主的子代理服务把互不依赖的任务交给子代理并发执行。`maxParallelTasks` 限制并发数（1–8，默认 3），`taskTimeoutMs` 设单任务超时（0 = 不限时，或 30000–1800000，默认 300000），`parallelFailurePolicy` 决定兄弟任务失败时的处理：`continue` 让无关的兄弟任务跑完，`fail-fast` 立即取消在跑的兄弟任务。关闭 `parallelEnabled` 时全部串行执行，并行工具会拒绝运行；宿主没有提供子代理服务时也会退回串行步骤。这些设置位于**循环（Loop）** tab。
+**并行执行。** 打开 `parallelEnabled`（默认开启）后，planner 可以在交接时附带任务的依赖关系图，executor 通过 `orchestrator_run_tasks` 借助宿主的子代理服务把互不依赖的任务交给子代理并发执行。`maxParallelTasks` 限制并发数（1–8，默认 3），`taskTimeoutMs` 设单任务超时（0 = 不限时，或 30000–3600000，默认 1200000 / 20 分钟；超时后先发消息通知子代理平滑停止，5 分钟未结束再强制停止，并保留可继续会话与已产生内容），`parallelFailurePolicy` 决定兄弟任务失败时的处理：`continue` 让无关的兄弟任务跑完，`fail-fast` 立即取消在跑的兄弟任务。关闭 `parallelEnabled` 时全部串行执行，并行工具会拒绝运行；宿主没有提供子代理服务时也会退回串行步骤。这些设置位于**循环（Loop）** tab。
 
 **决策层。** 可选的决策层在单独的**决策层（Decision）** tab 里：一个总开关、每个调用点一个独立开关、后端与模型固定值、单次调用超时、日志保留天数、复核模式/阈值，以及只读的埋点统计表。所有决策键都是全局的，因此选中工作区作用域时整个 tab 禁用。它是 fail-open 的——缺 key、超时、HTTP 错误、或不可用的响应都归为「没有判断」，循环维持原有行为。后端与 gate 模式的细节见 [internals.md](internals.md)。
 

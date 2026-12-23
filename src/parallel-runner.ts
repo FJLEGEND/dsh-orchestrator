@@ -8,6 +8,7 @@ import { planTaskItemsOf, summarizeToolCall } from './projection.js'
 import type { WriteScope } from './write-scope-guard.js'
 import {
   TASK_ERROR_MAX_CHARS,
+  TASK_PARTIAL_CONTENT_MAX_CHARS,
   TASK_SUMMARY_MAX_CHARS,
   TASK_TOOL_SUMMARY_MAX_CHARS,
   TASK_VERIFY_SNIPPET_MAX_CHARS,
@@ -47,10 +48,31 @@ export interface SubagentActivationSpecLike {
   readonly outputSchema?: ObjectJsonSchema
 }
 
+/** Default grace window (5 min) after sending a smooth-stop message before force-stopping. */
+export const DEFAULT_TASK_GRACE_TIMEOUT_MS = 300_000
+
+const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'edit',
+  'write',
+  'create_file',
+  'delete_file',
+  'patch',
+  'multi_edit',
+  'replace_file_content',
+  'write_to_file',
+  'apply_patch',
+])
+
+const MAX_CAPTURED_ASSISTANT_SNIPPETS = 4
+const MAX_CAPTURED_SNIPPET_CHARS = 500
+const MAX_CAPTURED_RECENT_TOOLS = 5
+const MAX_CAPTURED_FILES = 20
+
 export interface SubagentRuntimeLike {
   readonly maxActiveSubagents?: number
   startActivation(spec: SubagentActivationSpecLike): Promise<SubagentActivationLike>
   capacityOf(caller: Agent): { readonly running: number, readonly limit: number }
+  sendMessage?(sender: Agent, targetId: SessionId | string, content: ContentBlock[], options: { signal: AbortSignal }): Promise<unknown>
 }
 
 export const WORKER_OUTPUT_SCHEMA: ObjectJsonSchema = {
@@ -137,6 +159,8 @@ export interface RunParallelTasksOptions {
   executorOptions?: AgentOptions
   maxParallelTasks: number
   taskTimeoutMs: number
+  /** Grace period after sending a smooth-stop message before force-stopping (default 5 min). */
+  taskGraceTimeoutMs?: number
   failurePolicy: ParallelFailurePolicy
   signal: AbortSignal
   staggerMs?: number
@@ -144,6 +168,8 @@ export interface RunParallelTasksOptions {
   registerChild?: (childSessionId: string, scope: WriteScope) => void
   unregisterChild?: (childSessionId: string) => void
   subscribeChildEvents?: (childSessionId: string, handler: (event: SessionEvent) => void) => () => void
+  /** Best-effort session event snapshot reader used as fallback content capture on settlement. */
+  readChildSnapshot?: (childSessionId: string) => readonly SessionEvent[] | undefined
   emitTaskRecord: (payload: TaskRecordPayload) => void
 }
 
@@ -167,20 +193,162 @@ function outputText(output: readonly ContentBlock[]): string {
   return parts.join('\n')
 }
 
+function formatDurationLabel(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) return `${ms / 60_000}m`
+  if (ms >= 60_000) return `${Math.round((ms / 60_000) * 10) / 10}m`
+  if (ms >= 1000 && ms % 1000 === 0) return `${ms / 1000}s`
+  return `${ms}ms`
+}
+
+function buildGracefulStopMessage(task: PlanTaskSpec, timeoutMs: number, graceMs: number): string {
+  return [
+    `[TIMEOUT NOTICE] Soft timeout (${formatDurationLabel(timeoutMs)}) reached for subtask "${task.id}": ${task.title}.`,
+    `You have up to ${formatDurationLabel(graceMs)} to wrap up cleanly before this run is force-stopped.`,
+    '- Do NOT start new work or new exploratory scans.',
+    '- Finish or cleanly leave off your current step immediately.',
+    '- Reply with a concise summary of: completed progress, remaining work, modified files, and verification status.',
+    '- Return the structured result schema (`status: "completed"` only if genuinely finished & verified; otherwise `"blocked"` or `"failed"` with clear next steps) and stop now.',
+  ].join('\n')
+}
+
+function extractTouchedPath(toolName: string, rawArgs: string): string | undefined {
+  if (!WRITE_TOOL_NAMES.has(toolName.toLowerCase())) return undefined
+  if (rawArgs === '') return undefined
+  try {
+    const parsed: unknown = JSON.parse(rawArgs)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+    const rec = parsed as Record<string, unknown>
+    for (const key of ['path', 'file_path', 'target_file', 'filePath', 'TargetFile']) {
+      const value = rec[key]
+      if (typeof value === 'string' && value.trim() !== '') return value.trim()
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function extractAssistantTextFromContent(content: unknown): string {
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    if (typeof block === 'object' && block !== null && (block as { type?: unknown }).type === 'text') {
+      const text = (block as { text?: unknown }).text
+      if (typeof text === 'string' && text.trim() !== '') parts.push(text.trim())
+    }
+  }
+  return parts.join('\n')
+}
+
+function pushBoundedText(target: string[], raw: string, maxItems: number, maxChars: number): void {
+  const cleaned = capText(raw, maxChars)
+  if (cleaned === '') return
+  if (target.at(-1) === cleaned) return
+  target.push(cleaned)
+  if (target.length > maxItems) target.splice(0, target.length - maxItems)
+}
+
+interface CapturedProgress {
+  assistantTexts: string[]
+  touchedFiles: Set<string>
+  recentTools: string[]
+}
+
+function captureFromEvent(event: SessionEvent, target: CapturedProgress): { toolName?: string, toolSummary?: string, reasoningBlocks: number, isToolError: boolean, callId?: string } {
+  if (event.type === 'tool/call') {
+    const data = event.data as { name?: string, callId?: string, arguments?: string }
+    const toolName = data.name ?? 'tool'
+    const rawArgs = typeof data.arguments === 'string' ? data.arguments : ''
+    const toolSummary = capText(`${toolName} ${summarizeToolCall(toolName, rawArgs)}`, TASK_TOOL_SUMMARY_MAX_CHARS)
+    const touched = extractTouchedPath(toolName, rawArgs)
+    if (touched !== undefined && target.touchedFiles.size < MAX_CAPTURED_FILES) {
+      target.touchedFiles.add(touched)
+    }
+    pushBoundedText(target.recentTools, toolSummary, MAX_CAPTURED_RECENT_TOOLS, TASK_TOOL_SUMMARY_MAX_CHARS)
+    return {
+      toolName,
+      toolSummary,
+      reasoningBlocks: 0,
+      isToolError: false,
+      ...(typeof data.callId === 'string' ? { callId: data.callId } : {}),
+    }
+  }
+  if (event.type === 'tool/result') {
+    const data = event.data as { message?: { isError?: boolean } }
+    return { reasoningBlocks: 0, isToolError: data?.message?.isError === true }
+  }
+  if (event.type === 'assistant/message') {
+    const content = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content
+    const text = extractAssistantTextFromContent(content)
+    if (text !== '') {
+      pushBoundedText(target.assistantTexts, text, MAX_CAPTURED_ASSISTANT_SNIPPETS, MAX_CAPTURED_SNIPPET_CHARS)
+    }
+    let blocks = 0
+    if (Array.isArray(content)) {
+      for (const b of content) {
+        if (typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'reasoning') blocks += 1
+      }
+    }
+    return { reasoningBlocks: blocks, isToolError: false }
+  }
+  return { reasoningBlocks: 0, isToolError: false }
+}
+
+function captureFromEvents(events: readonly SessionEvent[] | undefined, target: CapturedProgress): void {
+  if (events === undefined || events.length === 0) return
+  for (const event of events) {
+    captureFromEvent(event, target)
+  }
+}
+
+function buildCapturedText(primaryOutput: string, capture: CapturedProgress, toolCalls: number, latestTool: string | undefined): string {
+  const parts: string[] = []
+  if (primaryOutput.trim() !== '') {
+    parts.push(primaryOutput.trim())
+  } else if (capture.assistantTexts.length > 0) {
+    parts.push(capture.assistantTexts.join(' | '))
+  }
+  if (parts.length === 0 && capture.recentTools.length > 0) {
+    parts.push(`Recent tools (${toolCalls}): ${capture.recentTools.join(' → ')}`)
+  } else if (parts.length === 0 && latestTool !== undefined && latestTool.trim() !== '') {
+    parts.push(`Last tool (${toolCalls}): ${latestTool}`)
+  }
+  return capText(parts.join('\n'), TASK_PARTIAL_CONTENT_MAX_CHARS)
+}
+
+interface WorkerSettlementContext {
+  subagentName: string
+  resumable: boolean
+  gracefulTimeoutSent: boolean
+  forceTimedOut: boolean
+  aborted: boolean
+  taskTimeoutMs: number
+  graceMs: number
+  fallbackFiles: string[]
+  capturedText: string
+}
+
 function buildResultFromWorker(
   task: PlanTaskSpec,
   state: PhaseTaskItem,
   res: SubagentResultLike,
-  timedOut: boolean,
-  aborted: boolean,
+  ctx: WorkerSettlementContext,
 ): { item: PhaseTaskItem, summary: TaskResultSummary } {
   const durationMs = state.startedAt !== undefined && state.finishedAt !== undefined
     ? Math.max(0, state.finishedAt - state.startedAt)
     : state.durationMs
+  const identityFields = {
+    ...(state.childSessionId === undefined ? {} : { childSessionId: state.childSessionId }),
+    ...(ctx.subagentName === '' ? {} : { subagentName: ctx.subagentName }),
+    ...(ctx.resumable ? { resumable: true } : {}),
+  }
 
-  if (timedOut || aborted || res.stopReason === 'aborted') {
-    const err = timedOut ? `timeout after ${durationMs ?? 0}ms` : 'cancelled'
-    const status: TaskStatus = timedOut ? 'failed' : 'cancelled'
+  const isForcedTimeout = ctx.forceTimedOut || (ctx.gracefulTimeoutSent && res.stopReason === 'aborted' && !ctx.aborted)
+  if (isForcedTimeout || ctx.aborted || res.stopReason === 'aborted') {
+    const err = isForcedTimeout
+      ? `timeout after ${durationMs ?? ctx.taskTimeoutMs}ms (forced after ${ctx.graceMs}ms grace)`
+      : 'cancelled'
+    const status: TaskStatus = isForcedTimeout ? 'failed' : 'cancelled'
     const item: PhaseTaskItem = { ...state, status, error: err, verifyPassed: false }
     return {
       item,
@@ -191,10 +359,12 @@ function buildResultFromWorker(
         status,
         stopReason: res.stopReason,
         durationMs,
-        ...(state.childSessionId === undefined ? {} : { childSessionId: state.childSessionId }),
-        filesChanged: [],
+        ...identityFields,
+        ...(isForcedTimeout ? { timeoutPhase: 'forced' as const } : {}),
+        ...(ctx.capturedText !== '' ? { partialContent: ctx.capturedText } : {}),
+        filesChanged: ctx.fallbackFiles.slice(0, MAX_CAPTURED_FILES),
         verify: { cmd: task.verify, passed: false, snippet: err },
-        summary: capText(outputText(res.output), TASK_SUMMARY_MAX_CHARS) || err,
+        summary: capText(ctx.capturedText, TASK_SUMMARY_MAX_CHARS) || err,
         error: err,
         replanTrigger: null,
       },
@@ -215,9 +385,10 @@ function buildResultFromWorker(
     : stopCompleted
   const verifyCmd = typeof rawVerify?.cmd === 'string' && rawVerify.cmd.trim() !== '' ? rawVerify.cmd.trim() : task.verify
   const verifySnippet = capText(rawVerify?.snippet, TASK_VERIFY_SNIPPET_MAX_CHARS)
-  const filesChanged = Array.isArray(structured?.filesChanged)
-    ? structured.filesChanged.filter((f): f is string => typeof f === 'string' && f.trim() !== '').slice(0, 20)
+  const structuredFiles = Array.isArray(structured?.filesChanged)
+    ? structured.filesChanged.filter((f): f is string => typeof f === 'string' && f.trim() !== '').slice(0, MAX_CAPTURED_FILES)
     : []
+  const filesChanged = structuredFiles.length > 0 ? structuredFiles : ctx.fallbackFiles.slice(0, MAX_CAPTURED_FILES)
   const replanTrigger = typeof structured?.replanTrigger === 'string' && structured.replanTrigger.trim() !== ''
     ? capText(structured.replanTrigger, TASK_ERROR_MAX_CHARS)
     : null
@@ -236,15 +407,18 @@ function buildResultFromWorker(
     status = 'completed'
   }
 
-  const fallbackText = capText(outputText(res.output), TASK_SUMMARY_MAX_CHARS)
+  const fallbackText = capText(ctx.capturedText || outputText(res.output), TASK_SUMMARY_MAX_CHARS)
   const summaryText = structured !== undefined && typeof structured.summary === 'string' && structured.summary.trim() !== ''
     ? capText(structured.summary, TASK_SUMMARY_MAX_CHARS)
     : (fallbackText || (status === 'completed' ? 'completed' : `ended with stopReason=${res.stopReason}`))
 
   const finalError = status === 'completed'
     ? null
-    : (rawErr ?? (!stopCompleted ? `subagent stopReason=${res.stopReason}` : 'verification failed'))
+    : (rawErr ?? (ctx.gracefulTimeoutSent
+      ? `graceful timeout wrap-up (stopReason=${res.stopReason})`
+      : (!stopCompleted ? `subagent stopReason=${res.stopReason}` : 'verification failed')))
 
+  const includePartial = ctx.capturedText !== '' && (status !== 'completed' || structured === undefined)
   const item: PhaseTaskItem = {
     ...state,
     status,
@@ -258,7 +432,9 @@ function buildResultFromWorker(
     status,
     stopReason: res.stopReason,
     durationMs,
-    ...(state.childSessionId === undefined ? {} : { childSessionId: state.childSessionId }),
+    ...identityFields,
+    ...(ctx.gracefulTimeoutSent ? { timeoutPhase: 'graceful' as const } : {}),
+    ...(includePartial ? { partialContent: ctx.capturedText } : {}),
     filesChanged,
     verify: {
       cmd: verifyCmd,
@@ -307,6 +483,7 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
     executorOptions,
     maxParallelTasks,
     taskTimeoutMs,
+    taskGraceTimeoutMs = DEFAULT_TASK_GRACE_TIMEOUT_MS,
     failurePolicy,
     signal,
     staggerMs = 200,
@@ -314,8 +491,10 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
     registerChild,
     unregisterChild,
     subscribeChildEvents,
+    readChildSnapshot,
     emitTaskRecord,
   } = options
+  const graceMs = Math.max(0, Math.trunc(taskGraceTimeoutMs))
 
   const taskById = new Map<string, PlanTaskSpec>()
   const dependentsByDep = new Map<string, string[]>()
@@ -428,14 +607,19 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
     task: PlanTaskSpec
     activation: SubagentActivationLike
     childSessionId: string
+    subagentName: string
     startController: AbortController
-    timedOut: boolean
+    gracefulTimeoutSent: boolean
+    forceTimedOut: boolean
     abortedByPolicyOrParent: boolean
     timeoutTimer?: ReturnType<typeof setTimeout>
+    graceTimer?: ReturnType<typeof setTimeout>
+    graceAbortController?: AbortController
     unsubscribe?: () => void
     lastProgressEmit: number
     dirtyProgress: boolean
     bashCallIds: string[]
+    capture: CapturedProgress
   }
 
   const activeRuns = new Map<string, ActiveRun>()
@@ -492,6 +676,15 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
     const runs = [...activeRuns.values()]
     for (const run of runs) {
       if (markPolicyOrParent) run.abortedByPolicyOrParent = true
+      if (run.timeoutTimer !== undefined) {
+        clearTimeout(run.timeoutTimer)
+        run.timeoutTimer = undefined
+      }
+      if (run.graceTimer !== undefined) {
+        clearTimeout(run.graceTimer)
+        run.graceTimer = undefined
+      }
+      run.graceAbortController?.abort()
       run.startController.abort()
     }
     await Promise.allSettled(runs.map(r => r.activation.dispose().catch(() => {})))
@@ -597,47 +790,43 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
           task: candidate,
           activation,
           childSessionId,
+          subagentName: activation.name || sanitizeSubagentName(candidate.id),
           startController,
-          timedOut: false,
+          gracefulTimeoutSent: false,
+          forceTimedOut: false,
           abortedByPolicyOrParent: false,
           lastProgressEmit: Date.now(),
           dirtyProgress: false,
           bashCallIds: [],
+          capture: {
+            assistantTexts: [],
+            touchedFiles: new Set<string>(),
+            recentTools: [],
+          },
         }
 
         if (subscribeChildEvents !== undefined) {
           run.unsubscribe = subscribeChildEvents(childSessionId, (event) => {
             const st = states.get(candidate.id)
             if (st === undefined || st.status !== 'running') return
+            const captured = captureFromEvent(event, run.capture)
             let changed = false
             let next = st
             if (event.type === 'tool/call') {
-              const data = event.data as { name?: string, callId?: string, arguments?: string }
-              const toolName = data.name ?? 'tool'
-              if (toolName === 'bash' && typeof data.callId === 'string') {
-                run.bashCallIds.push(data.callId)
+              if (captured.toolName === 'bash' && captured.callId !== undefined) {
+                run.bashCallIds.push(captured.callId)
               }
-              const summary = capText(`${toolName} ${summarizeToolCall(toolName, data.arguments ?? '')}`, TASK_TOOL_SUMMARY_MAX_CHARS)
-              next = { ...next, toolCalls: next.toolCalls + 1, latestTool: summary }
+              next = { ...next, toolCalls: next.toolCalls + 1, latestTool: captured.toolSummary }
               changed = true
             } else if (event.type === 'tool/result') {
-              const data = event.data as { message?: { isError?: boolean, source?: { callId?: string }, content?: unknown } }
-              const isErr = data?.message?.isError === true
-              if (isErr) {
+              if (captured.isToolError) {
                 next = { ...next, toolFailures: next.toolFailures + 1 }
                 changed = true
               }
             } else if (event.type === 'assistant/message') {
-              const content = (event.data as { message?: { content?: unknown } } | undefined)?.message?.content
-              if (Array.isArray(content)) {
-                let blocks = 0
-                for (const b of content) {
-                  if (typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'reasoning') blocks += 1
-                }
-                if (blocks > 0) {
-                  next = { ...next, reasoningBlocks: next.reasoningBlocks + blocks }
-                  changed = true
-                }
+              if (captured.reasoningBlocks > 0) {
+                next = { ...next, reasoningBlocks: next.reasoningBlocks + captured.reasoningBlocks }
+                changed = true
               }
             }
             if (!changed) return
@@ -663,8 +852,46 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
 
         if (taskTimeoutMs > 0) {
           run.timeoutTimer = setTimeout(() => {
-            run.timedOut = true
-            void activation.dispose().catch(() => {})
+            if (!activeRuns.has(candidate.id) || run.abortedByPolicyOrParent || signal.aborted) return
+            run.gracefulTimeoutSent = true
+            if (typeof subagents.sendMessage === 'function' && graceMs > 0) {
+              const noticeLine = `timeout: graceful stop requested (${formatDurationLabel(graceMs)} grace)`
+              const st = states.get(candidate.id)
+              if (st !== undefined && st.status === 'running') {
+                states.set(candidate.id, { ...st, latestTool: noticeLine })
+              }
+              emitTaskRecord({ op: 'update', task: { id: candidate.id, latestTool: noticeLine } })
+
+              const graceCtrl = new AbortController()
+              run.graceAbortController = graceCtrl
+              run.graceTimer = setTimeout(() => {
+                if (!activeRuns.has(candidate.id) || run.abortedByPolicyOrParent || signal.aborted) return
+                run.forceTimedOut = true
+                graceCtrl.abort()
+                void activation.dispose().catch(() => {})
+              }, graceMs)
+
+              const sendSignal = AbortSignal.any([signal, graceCtrl.signal])
+              Promise.resolve()
+                .then(() => subagents.sendMessage!(
+                  parentAgent,
+                  activation.childId,
+                  [{ type: 'text', text: buildGracefulStopMessage(candidate, taskTimeoutMs, graceMs) }],
+                  { signal: sendSignal },
+                ))
+                .catch(() => {
+                  if (!activeRuns.has(candidate.id) || signal.aborted || run.abortedByPolicyOrParent || run.forceTimedOut) return
+                  if (run.graceTimer !== undefined) {
+                    clearTimeout(run.graceTimer)
+                    run.graceTimer = undefined
+                  }
+                  run.forceTimedOut = true
+                  void activation.dispose().catch(() => {})
+                })
+            } else {
+              run.forceTimedOut = true
+              void activation.dispose().catch(() => {})
+            }
           }, taskTimeoutMs)
         }
 
@@ -701,7 +928,15 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
         const run = activeRuns.get(settled.taskId)
         if (run === undefined) continue
         activeRuns.delete(settled.taskId)
-        if (run.timeoutTimer !== undefined) clearTimeout(run.timeoutTimer)
+        if (run.timeoutTimer !== undefined) {
+          clearTimeout(run.timeoutTimer)
+          run.timeoutTimer = undefined
+        }
+        if (run.graceTimer !== undefined) {
+          clearTimeout(run.graceTimer)
+          run.graceTimer = undefined
+        }
+        run.graceAbortController?.abort()
         run.unsubscribe?.()
         unregisterChild?.(run.childSessionId)
 
@@ -713,6 +948,19 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
           durationMs: curState.startedAt !== undefined ? Math.max(0, finishedAt - curState.startedAt) : undefined,
         }
 
+        // Pull fallback progress from session snapshot if live capture or output is sparse.
+        if (readChildSnapshot !== undefined) {
+          try {
+            captureFromEvents(readChildSnapshot(run.childSessionId), run.capture)
+          } catch {
+            // best-effort snapshot capture
+          }
+        }
+        const fallbackFiles = [...run.capture.touchedFiles].slice(0, MAX_CAPTURED_FILES)
+        const primaryOutput = settled.result !== undefined ? outputText(settled.result.output) : ''
+        const capturedText = buildCapturedText(primaryOutput, run.capture, baseState.toolCalls, baseState.latestTool)
+        const resumable = run.childSessionId !== ''
+
         let nextItem: PhaseTaskItem
         let summary: TaskResultSummary
         if (settled.result !== undefined) {
@@ -720,18 +968,28 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
             run.task,
             baseState,
             settled.result,
-            run.timedOut,
-            run.abortedByPolicyOrParent || signal.aborted,
+            {
+              subagentName: run.subagentName,
+              resumable,
+              gracefulTimeoutSent: run.gracefulTimeoutSent,
+              forceTimedOut: run.forceTimedOut,
+              aborted: run.abortedByPolicyOrParent || signal.aborted,
+              taskTimeoutMs,
+              graceMs,
+              fallbackFiles,
+              capturedText,
+            },
           )
           nextItem = built.item
           summary = built.summary
         } else {
-          const msg = run.timedOut
-            ? `timeout after ${baseState.durationMs ?? taskTimeoutMs}ms`
+          const isTimeout = run.forceTimedOut || run.gracefulTimeoutSent
+          const msg = isTimeout
+            ? `timeout after ${baseState.durationMs ?? taskTimeoutMs}ms (forced after ${graceMs}ms grace)`
             : (run.abortedByPolicyOrParent || signal.aborted)
               ? 'cancelled'
               : capText(settled.error instanceof Error ? settled.error.message : String(settled.error), TASK_ERROR_MAX_CHARS) || 'worker failed'
-          const st: TaskStatus = (run.abortedByPolicyOrParent || signal.aborted) && !run.timedOut ? 'cancelled' : 'failed'
+          const st: TaskStatus = (run.abortedByPolicyOrParent || signal.aborted) && !isTimeout ? 'cancelled' : 'failed'
           nextItem = { ...baseState, status: st, error: msg, verifyPassed: false }
           summary = {
             id: run.task.id,
@@ -740,9 +998,13 @@ export async function runParallelTasks(options: RunParallelTasksOptions): Promis
             status: st,
             durationMs: baseState.durationMs,
             childSessionId: run.childSessionId,
-            filesChanged: [],
+            ...(run.subagentName === '' ? {} : { subagentName: run.subagentName }),
+            ...(resumable ? { resumable: true } : {}),
+            ...(isTimeout ? { timeoutPhase: 'forced' as const } : {}),
+            ...(capturedText !== '' ? { partialContent: capturedText } : {}),
+            filesChanged: fallbackFiles,
             verify: { cmd: run.task.verify, passed: false, snippet: msg },
-            summary: msg,
+            summary: capText(capturedText, TASK_SUMMARY_MAX_CHARS) || msg,
             error: msg,
             replanTrigger: null,
           }

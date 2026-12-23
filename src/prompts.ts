@@ -8,6 +8,7 @@
 import {
   PLAN_MAX_CHARS,
   TASK_ERROR_MAX_CHARS,
+  TASK_PARTIAL_CONTENT_MAX_CHARS,
   TASK_RESULTS_BUDGET_CHARS,
   TASK_SUMMARY_MAX_CHARS,
   TASK_VERIFY_SNIPPET_MAX_CHARS,
@@ -115,7 +116,7 @@ Check the executor's report (the last assistant message before the review notice
 - **Reviewing parallel task runs** (when \`<task_results>\` is attached in \`<orchestrator-state>\`):
   - Trust the plugin-provided \`<task_results>\` ledger over executor prose if they disagree (e.g., if a task shows \`status !== 'completed'\` or \`verify.passed === false\`, treat it as unverified).
   - Cross-check \`filesChanged\` across tasks against \`git_inspect\` (\`status --short\` and \`diff --stat\`) for stray or out-of-scope edits.
-  - Drill down on failures or critical contract changes with \`read\` or \`session_event_read\` on \`childSessionId\` before deciding.
+  - Drill down on failures, timed-out runs, or critical contract changes with \`partialContent\` / \`filesChanged\` or \`read\` / \`session_event_read\` on \`childSessionId\` before deciding. Resumable subagents expose \`subagentName\` for continuation by the executor via \`send_message\`.
   - On partial failure, hand back a targeted sub-plan fixing only the failed/blocked tasks rather than re-running already completed work.
 - On a "progress review" or "tool failures" notice, make the same review decision.
 - Whenever a review pass inspects diffs, files, or logs (\`git_inspect\` / \`read\` / \`session_event_read\`, etc.), call \`todo_write\` first (or first in the batch) with 2–4 short review items (e.g. inspect diff/files, verify acceptance criteria & proof evidence, decide deliver vs send-back) and tick them off as you check; skip only for a zero-tool-call acceptance reply.`
@@ -129,6 +130,7 @@ Carry out the active plan in the latest \`<orchestrator-state role="executor">\`
 - **Parallel task execution** (when \`<orchestrator-state>\` provides a parallel task graph and \`orchestrator_run_tasks\` is available):
   - Call \`orchestrator_run_tasks()\` first to execute all ready \`subagent\` tasks concurrently under their write scopes instead of doing them serially or calling raw \`subagent\`.
   - If \`orchestrator_run_tasks\` returns \`pendingInlineTasks\` that unblock downstream \`subagent\` tasks, run those \`inline\` steps yourself and then call \`orchestrator_run_tasks({ completedInlineIds: [...] })\` (or report \`failedInline\`).
+  - Timed-out or stopped parallel subagents keep their session resumable and return captured \`partialContent\` / \`filesChanged\` / \`subagentName\` / \`childSessionId\`; use \`send_message({ agent: "<subagentName>", message: "..." })\` to continue a resumable subagent when appropriate instead of redoing its work from scratch.
   - After \`subagent\` tasks settle, run any remaining \`inline\` integration/build/proof checks and verify workspace state (\`git status\` / \`git diff\`).
   - Report honestly with integration verification results; never hide failed/blocked tasks. For pure read-only parallel tasks with no \`inline\` integration step and \`Proof: none\`, summarize concisely without unnecessary extra tool calls.
 - Keep your progress synced with \`todo_write\` matching the plan's steps (set the current step \`in_progress\` and each finished step \`completed\`) so the phase card reflects live progress.
@@ -221,6 +223,10 @@ export function formatTaskResultsForNotice(
     ...(r.stopReason === undefined ? {} : { stopReason: r.stopReason }),
     ...(r.durationMs === undefined ? {} : { durationMs: r.durationMs }),
     ...(r.childSessionId === undefined ? {} : { childSessionId: r.childSessionId }),
+    ...(r.subagentName === undefined ? {} : { subagentName: r.subagentName }),
+    ...(r.resumable === undefined ? {} : { resumable: r.resumable }),
+    ...(r.timeoutPhase === undefined ? {} : { timeoutPhase: r.timeoutPhase }),
+    ...(r.partialContent === undefined ? {} : { partialContent: clampStr(r.partialContent, TASK_PARTIAL_CONTENT_MAX_CHARS) }),
     filesChanged: r.filesChanged.slice(0, 20),
     verify: {
       cmd: clampStr(r.verify.cmd, 120),
@@ -236,11 +242,15 @@ export function formatTaskResultsForNotice(
   let json = JSON.stringify(entries)
   if (json.length <= budgetChars) return json
 
-  // Progressively trim verbose summary/snippet fields while preserving valid JSON.
-  for (const [sumCap, snipCap] of [[140, 80], [60, 40], [0, 0]] as const) {
+  // Progressively trim verbose summary/snippet/partialContent fields while preserving valid JSON.
+  for (const [sumCap, snipCap, partialCap] of [[140, 80, 400], [60, 40, 160], [0, 0, 0]] as const) {
     for (const item of entries) {
       item.summary = sumCap === 0 ? '' : clampStr(item.summary, sumCap)
       item.verify.snippet = snipCap === 0 ? '' : clampStr(item.verify.snippet, snipCap)
+      if (item.partialContent !== undefined) {
+        if (partialCap === 0) delete item.partialContent
+        else item.partialContent = clampStr(item.partialContent, partialCap)
+      }
       if (sumCap === 0) item.filesChanged = item.filesChanged.slice(0, 5)
     }
     json = JSON.stringify(entries)

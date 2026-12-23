@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.13.0 (2026-12-23)
+
+### Changed
+
+- **Default parallel task timeout raised to 20m**: updated `taskTimeoutMs` default from `300000` (5 min) to `1200000` (20 min) and raised the max ceiling from `1800000` (30 min) to `3600000` (60 min) across config, runtime clamping, client UI, docs, and tests.
+
+### Added
+
+- **Two-phase graceful subagent timeout, resumability & partial content capture**: when a parallel subagent reaches `taskTimeoutMs`, `runParallelTasks` sends a smooth-stop steering message via `subagents.sendMessage` and waits up to a 5 min grace period (`DEFAULT_TASK_GRACE_TIMEOUT_MS = 300_000`) for clean wrap-up before falling back to `activation.dispose()`. Settled `TaskResultSummary` records now preserve `subagentName`, `resumable`, `timeoutPhase` (`'graceful' | 'forced'`), `partialContent`, and `filesChanged` captured from live child events and `readChildSnapshot` fallback (including when `activation.result` rejects or force-stops). Rendered `orchestrator_run_tasks` output, `<task_results>`, and prompt rules surface continuation hints via `send_message`.
+
+### Fixed
+
+- **Stable `orchestrator_run_tasks` tool mounting for KV-cache invariance**: fixed `executorParallelToolVisible()` so `orchestrator_run_tasks` remains stably mounted throughout active orchestrator sessions whenever `parallelEnabled` is on and `subagents` is available, matching `plannerToolVisible()` instead of toggling on/off mid-session across role transitions and task settlement. Planner calls remain blocked by `PLANNER_ALLOWED` / `roleDenial` and `execute()` guards.
+
 ## 1.12.0 (2026-12-23)
 
 ### Added

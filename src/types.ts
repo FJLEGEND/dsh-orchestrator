@@ -119,6 +119,10 @@ export interface TaskResultSummary {
   stopReason?: string
   durationMs?: number
   childSessionId?: string
+  subagentName?: string
+  resumable?: boolean
+  timeoutPhase?: 'graceful' | 'forced'
+  partialContent?: string
   filesChanged: string[]
   verify: {
     cmd: string
@@ -411,6 +415,9 @@ export const TASK_ERROR_MAX_CHARS = 240
 
 /** Maximum chars for a single task's verify snippet. */
 export const TASK_VERIFY_SNIPPET_MAX_CHARS = 200
+
+/** Maximum chars for captured partial content from a stopped/timed-out subagent. */
+export const TASK_PARTIAL_CONTENT_MAX_CHARS = 1200
 
 /** Maximum chars for a single task's live latestTool line. */
 export const TASK_TOOL_SUMMARY_MAX_CHARS = 120
