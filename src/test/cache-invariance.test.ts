@@ -606,3 +606,68 @@ test('cache-invariance: Stop recovery restores the planner notice with extra too
     await env.dispose()
   }
 })
+
+test('cache-invariance: orchestrator_run_tasks stays mounted identically across Planner/Executor transitions and task settlement', async () => {
+  const env = await mountRealSessionOrchestrator(
+    { parallelEnabled: true },
+    {
+      subagents: {
+        maxActiveSubagents: 4,
+        capacityOf: () => ({ running: 0, limit: 4 }),
+        startActivation: async () => ({
+          childId: 'child-1',
+          name: 't1',
+          result: Promise.resolve({ output: [], stopReason: 'completed' }),
+          dispose: async () => {},
+        }),
+      },
+    },
+  )
+  const visibleToolSet = (agent: unknown) => ['orchestrator_handoff', 'git_inspect', 'orchestrator_run_tasks']
+    .filter(name => env.toolWhen.get(name)?.({ agent, modelSelection: undefined }) === true)
+    .sort()
+
+  try {
+    const session = await createSession(env, 's-cache-run-tasks-invariant')
+    const agent = makeFakeAgent(session, { provider: 'zai', model: 'glm-5.4' })
+    env.agents.set(session.header.id, agent)
+    agent.model.select({ provider: ROUTE, model: 'orchestrator' })
+    await new Promise(resolve => setImmediate(resolve))
+
+    const expected = ['git_inspect', 'orchestrator_handoff', 'orchestrator_run_tasks']
+    // 1. Initial Planner step (before any handoff)
+    assert.deepEqual(visibleToolSet(agent), expected)
+    // Planner trying to call orchestrator_run_tasks must still be denied by pre-execute policy
+    const denied = await runPreExecute(env, agent, 'orchestrator_run_tasks', {})
+    assert.equal(denied.kind, 'deny')
+
+    // 2. Parallel DAG handoff → Executor
+    await env.tools.get('orchestrator_handoff')!.execute({
+      dependencyAnalysis: 't1 and t2 are independent.',
+      tasks: [
+        { id: 't1', dependsOn: [], writes: ['src/a.ts'], title: 'A', instruction: 'Edit src/a.ts', verify: 'pnpm test' },
+        { id: 't2', dependsOn: [], writes: ['src/b.ts'], title: 'B', instruction: 'Edit src/b.ts', verify: 'pnpm test' },
+      ],
+      plan: '# Parallel\n## Steps\n1. A\n2. B',
+    }, { agent, signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'executor')
+    assert.deepEqual(visibleToolSet(agent), expected)
+
+    // 3. Mid-Executor TASK_RECORD updates leaving zero pending subagent tasks
+    const recordTask = (env.orchestrator as unknown as { recordTask: (s: unknown, p: unknown) => void }).recordTask.bind(env.orchestrator)
+    recordTask(session, { op: 'update', task: { id: 't1', status: 'running', toolCalls: 1 } })
+    assert.deepEqual(visibleToolSet(agent), expected)
+    recordTask(session, { op: 'update', task: { id: 't1', status: 'completed', verifyPassed: true } })
+    recordTask(session, { op: 'update', task: { id: 't2', status: 'completed', verifyPassed: true } })
+    assert.deepEqual(visibleToolSet(agent), expected)
+
+    // 4. Return to Planner review pass
+    const stopHook = env.listeners.get('agent/turn-stopping')?.[0]
+    assert.ok(stopHook)
+    await stopHook({ agent, signal: new AbortController().signal })
+    assert.equal(env.orchestrator.state(session).role, 'planner')
+    assert.deepEqual(visibleToolSet(agent), expected)
+  } finally {
+    await env.dispose()
+  }
+})

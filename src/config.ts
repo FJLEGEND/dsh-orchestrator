@@ -158,7 +158,7 @@ export interface Config {
   parallelEnabled: Volatile<boolean>
   /** Maximum concurrent executor subagents per plan (1–8, default 3). */
   maxParallelTasks: Volatile<number>
-  /** Per-task timeout in milliseconds (0 = no timeout, or 30000–1800000, default 300000). */
+  /** Per-task timeout in milliseconds (0 = no timeout, or 30000–3600000, default 1200000 (20 min)). */
   taskTimeoutMs: Volatile<number>
   /** Behavior when a parallel sibling fails ('continue' | 'fail-fast'). */
   parallelFailurePolicy: Volatile<ParallelFailurePolicy>
@@ -249,6 +249,6 @@ export const Config = z.object({
   askStyle: z.string().default('').volatile(),
   parallelEnabled: z.boolean().default(true).volatile(),
   maxParallelTasks: z.number().default(3).volatile(),
-  taskTimeoutMs: z.number().default(300000).volatile(),
+  taskTimeoutMs: z.number().default(1200000).volatile(),
   parallelFailurePolicy: z.union([z.const('continue'), z.const('fail-fast')]).default('continue').volatile(),
 })

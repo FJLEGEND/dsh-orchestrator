@@ -13,7 +13,7 @@ const GLOBAL = {
   askStyle: '',
   parallelEnabled: true,
   maxParallelTasks: 3,
-  taskTimeoutMs: 300000,
+  taskTimeoutMs: 1200000,
   parallelFailurePolicy: 'continue' as const,
   plannerExtraTools: [] as string[],
 }
@@ -122,7 +122,7 @@ test('applyOverride keeps the base object when the override is absent', () => {
     askStyle: '',
     parallelEnabled: true,
     maxParallelTasks: 3,
-    taskTimeoutMs: 300000,
+    taskTimeoutMs: 1200000,
     parallelFailurePolicy: 'continue' as const,
     plannerExtraTools: [] as string[],
   }

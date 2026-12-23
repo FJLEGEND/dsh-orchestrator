@@ -434,7 +434,7 @@ const draft = (over: Partial<Draft> = {}): Draft => ({
   maxReviewRounds: 10,
   parallelEnabled: true,
   maxParallelTasks: 3,
-  taskTimeoutMs: 300000,
+  taskTimeoutMs: 1200000,
   parallelFailurePolicy: 'continue',
   quotaEnabled: true,
   decisionEnabled: false,
@@ -521,7 +521,7 @@ describe('draft normalization', () => {
       maxReviewRounds: 10,
       parallelEnabled: true,
       maxParallelTasks: 3,
-      taskTimeoutMs: 300000,
+      taskTimeoutMs: 1200000,
       parallelFailurePolicy: 'continue',
       quotaEnabled: false,
       decisionEnabled: false,
@@ -6754,7 +6754,7 @@ describe('parallel UI: settings, 6-state card, and dock badge', () => {
     const def = __test.normalize(undefined)
     assert.equal(def.parallelEnabled, true)
     assert.equal(def.maxParallelTasks, 3)
-    assert.equal(def.taskTimeoutMs, 300000)
+    assert.equal(def.taskTimeoutMs, 1200000)
     assert.equal(def.parallelFailurePolicy, 'continue')
 
     assert.deepEqual(__test.diffOps(draft(), draft({ parallelEnabled: false, maxParallelTasks: 5, taskTimeoutMs: 0, parallelFailurePolicy: 'fail-fast' })), [
