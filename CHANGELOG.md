@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0 (2026-12-23)
+
+### Added
+
+- **Tier-B OpenTUI Slot plugin entry (`opentui/index.mjs`)**: added zero-build pure ESM `dsh.opentui` (`apiVersion: 1`) plugin declaring `session.dock`, `session.transcript.card`, and `session.panel` slots (with pure view-model builders `buildDockSummary`, `buildCardSummary`, `buildInspectorTabs` and `createOpenTuiPlugin()`), plus unit tests in `src/test/opentui-tierb.test.ts`. Existing Tier-A `src/ui-surface.ts` remains intact for hosts without Tier-B.
+
 ## 1.13.0 (2026-12-23)
 
 ### Changed
