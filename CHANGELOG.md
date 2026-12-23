@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.0 (2026-12-23)
+
+### Added
+
+- **Optional Tier-A `ctx.uiSurface` integration for `dsh-opentui`**: added zero-dependency `src/ui-surface.ts` registering a scoped dock `status` (badges, DAG/Todos progress, `inspect` action), status pill `role`, 3-tab `inspector` panel (`Overview & Plan` / `Tasks & DAG` / `Phases & Activity` with `refresh`), `onSessionReplay` sync, Cordis 4-safe `resolveUiSurface` (`forPlugin('@aiwayds/dsh-orchestrator')`), and `/orchestrator ui|view` command with text fallback when no surface is mounted.
+
 ## 1.11.2 (2026-12-21)
 
 ### Added
