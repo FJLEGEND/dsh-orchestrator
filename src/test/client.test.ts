@@ -7647,3 +7647,176 @@ describe('phase card fold memory and downward inheritance', () => {
     assert.equal(resilient.mod.__test.cardFoldStore.get('executorReport'), undefined)
   })
 })
+
+describe('per-round reply metadata (time & round)', () => {
+  const tWithParams: Translate = (key, params) => key + JSON.stringify(params ?? {})
+  const hhmm = (at: number) => {
+    const d = new Date(at)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+
+  it('renders HH:MM and Round N chips on planner replies, omits them for legacy replies, and keeps FinalReplyCard clean', () => {
+    const t1 = new Date(2026, 11, 23, 23, 17, 43).getTime()
+    const t2 = new Date(2026, 11, 23, 23, 24, 3).getTime()
+    resetFakeState()
+    const el = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 10, time: t1, closeTime: t2,
+          role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
+          plan: '# P', model: 'volvo-auto', closed: true, closedReason: 'review',
+          closedCard: {
+            openSeq: 10, role: 'planner', startedAt: t1,
+            latestTool: null, asks: [], todos: [],
+            replies: [
+              { seq: 12, text: '已核对两个 MR。', time: t1, round: 17 },
+              { seq: 14, text: '退回修正 3 处文档缺陷。', time: t2, round: 20 },
+            ],
+          },
+          phase: { toolCalls: 4, toolFailures: 0, reasoningBlocks: 2 },
+          phaseSteps: 0,
+        },
+      },
+    }))
+    const times = textsOf(el)
+    assert.equal(propsOf(el, 'dsh-orc-replyTime').length, 2)
+    assert.equal(propsOf(el, 'dsh-orc-replyRound').length, 2)
+    assert.ok(times.includes(hhmm(t1)))
+    assert.ok(times.includes(hhmm(t2)))
+    assert.ok(times.some(s => s.includes('replyRound') && s.includes('"17"')))
+    assert.ok(times.some(s => s.includes('replyRound') && s.includes('"20"')))
+
+    // Legacy replies without time/round render no empty chips
+    resetFakeState()
+    const legacyEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 10, time: t1, closeTime: t2,
+          role: 'planner', prev: 'executor', reason: 'review', reviewRound: 1,
+          plan: '# P', model: 'volvo-auto', closed: true, closedReason: 'review',
+          closedCard: {
+            openSeq: 10, role: 'planner', startedAt: t1,
+            latestTool: null, asks: [], todos: [],
+            replies: [
+              { seq: 12, text: 'Old reply 1' },
+              { seq: 14, text: 'Old reply 2' },
+            ],
+          },
+          phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 0 },
+          phaseSteps: 0,
+        },
+      },
+    }))
+    assert.equal(propsOf(legacyEl, 'dsh-orc-replyTime').length, 0)
+    assert.equal(propsOf(legacyEl, 'dsh-orc-replyRound').length, 0)
+
+    // FinalReplyCard stays clean (Option 1: no cross-phase round list injected)
+    resetFakeState()
+    const finalEl = renderWithState(() => __test.FinalReplyCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 99, time: t2, role: 'final', reason: 'done',
+          reviewRound: 1, model: 'volvo-auto',
+          summary: '复核通过，本片交付完成。',
+          phase: { toolCalls: 12, toolFailures: 0, reasoningBlocks: 3 },
+          phaseSteps: 5,
+        },
+      },
+    }))
+    assert.equal(propsOf(finalEl, 'dsh-orc-reply').length, 0)
+    assert.equal(propsOf(finalEl, 'dsh-orc-replyRound').length, 0)
+  })
+
+  it('renders first-pass planner with planning work or handoff as per-round reply rows (not answerLabel)', () => {
+    const t1 = new Date(2026, 11, 23, 23, 17, 43).getTime()
+    const t2 = new Date(2026, 11, 23, 23, 24, 3).getTime()
+    resetFakeState()
+    const handoffEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 20, time: t1, closeTime: t2,
+          role: 'planner', prev: 'off', reason: 'user', reviewRound: 0,
+          plan: '', model: 'volvo-auto', closed: true, closedReason: 'handoff',
+          closedCard: {
+            openSeq: 20, role: 'planner', startedAt: t1,
+            latestTool: { callId: 't1', name: 'orchestrator_handoff', content: 'handoff', status: 'done' },
+            asks: [],
+            todos: [{ no: 1, text: 'Check gitops repo', status: 'completed' }],
+            replies: [
+              { seq: 21, text: '已定位工作区。', time: t1, round: 1 },
+              { seq: 25, text: '计划已定稿，移交 Executor。', time: t2, round: 12 },
+            ],
+          },
+          phase: { toolCalls: 5, toolFailures: 0, reasoningBlocks: 2 },
+          phaseSteps: 0,
+        },
+      },
+    }))
+    assert.equal(textsOf(handoffEl).some(text => text.startsWith('answerLabel')), false)
+    assert.equal(propsOf(handoffEl, 'dsh-orc-reply').length, 2)
+    assert.equal(propsOf(handoffEl, 'dsh-orc-replyBtn').length, 1)
+    assert.ok(textsOf(handoffEl).some(s => s.includes('replyRound') && s.includes('"12"')))
+  })
+
+  it('renders time and round chips inside Executor internalReport, thoughtListNode, and OrchestratorInspector', () => {
+    const t1 = new Date(2026, 11, 23, 23, 31, 51).getTime()
+    const t2 = new Date(2026, 11, 23, 23, 34, 37).getTime()
+    // Executor report (slot 1 showReport defaults to true) + thought list (slot 7 showThoughts = true)
+    resetFakeState()
+    currentFakeState[7] = true
+    const execEl = renderWithState(() => __test.OrchestratorPhaseCard({
+      t: tWithParams,
+      node: {
+        data: {
+          seq: 40, time: t1, closeTime: t2,
+          role: 'executor', prev: 'planner', reason: 'handoff', reviewRound: 0,
+          plan: '# P', model: 'cheap', closed: true, closedReason: 'review',
+          closedCard: {
+            openSeq: 40, role: 'executor', startedAt: t1,
+            latestTool: null, asks: [], todos: [],
+            replies: [
+              { seq: 41, text: '阶段进度汇报。', time: t1, round: 11 },
+              { seq: 45, text: '两个 MR 已提交。', time: t2, round: 16 },
+            ],
+            thoughts: [
+              { seq: 42, text: 'Checking YAML diff…', time: t1, round: 12 },
+            ],
+          },
+          phase: { toolCalls: 3, toolFailures: 0, reasoningBlocks: 1 },
+          phaseSteps: 2,
+        },
+      },
+    }))
+    const execTexts = textsOf(execEl)
+    assert.equal(propsOf(execEl, 'dsh-orc-replyBtn').filter(p => p['data-action'] !== 'toggle-thoughts').length, 0)
+    assert.ok(execTexts.some(s => s.includes('replyRound') && s.includes('"16"')), 'report header shows latest round chip')
+    assert.ok(execTexts.some(s => s.includes('replyRound') && s.includes('"11"') && s.includes('阶段进度汇报。')), 'preview line prefixes time/round')
+    assert.ok(execTexts.some(s => s.includes('replyRound') && s.includes('"12"')), 'thought item renders round chip')
+
+    // OrchestratorInspector renders chips on merged reply/thought rows
+    resetFakeState()
+    const inspEl = renderWithState(() => __test.OrchestratorInspector({
+      t: tWithParams,
+      tab: 'replies',
+      onTab: () => {},
+      onClose: () => {},
+      raw: {
+        phaseLog: [{
+          openSeq: 10, role: 'planner', openReason: 'user', closedReason: 'handoff',
+          reviewRound: 0, startedAt: t1, closedAt: t2,
+          replies: [{ seq: 15, text: 'Plan ready', time: t2, round: 6 }],
+          thoughts: [{ seq: 12, text: 'Thinking…', time: t1, round: 2 }],
+        }],
+      },
+    }))
+    const inspTexts = textsOf(inspEl)
+    assert.equal(propsOf(inspEl, 'dsh-orc-replyTime').length, 2)
+    assert.equal(propsOf(inspEl, 'dsh-orc-replyRound').length, 2)
+    assert.ok(inspTexts.some(s => s.includes('replyRound') && s.includes('"2"')))
+    assert.ok(inspTexts.some(s => s.includes('replyRound') && s.includes('"6"')))
+  })
+})

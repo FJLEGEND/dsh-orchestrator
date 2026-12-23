@@ -57,6 +57,8 @@ const phaseTodoItemSchema = z.object({
 const phaseReplySchema = z.object({
   seq: z.number(),
   text: z.string(),
+  time: z.number().optional(),
+  round: z.number().int().positive().optional(),
 })
 
 const taskStatusSchema = z.enum(['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'])
@@ -613,11 +615,11 @@ function samePhaseLog(left: PhaseLogEntry[], right: PhaseLogEntry[]): boolean {
     if (aThoughts.length !== bThoughts.length) return false
     for (let j = 0; j < aThoughts.length; j++) {
       const ta = aThoughts[j], tb = bThoughts[j]
-      if (!ta || !tb || ta.seq !== tb.seq || ta.text !== tb.text) return false
+      if (!ta || !tb || ta.seq !== tb.seq || ta.text !== tb.text || ta.time !== tb.time || ta.round !== tb.round) return false
     }
     for (let j = 0; j < a.replies.length; j++) {
       const ra = a.replies[j], rb = b.replies[j]
-      if (!ra || !rb || ra.seq !== rb.seq || ra.text !== rb.text) return false
+      if (!ra || !rb || ra.seq !== rb.seq || ra.text !== rb.text || ra.time !== rb.time || ra.round !== rb.round) return false
     }
   }
   return true
@@ -651,11 +653,11 @@ function sameCard(left: PhaseCardSnapshot | null, right: PhaseCardSnapshot | nul
   if (leftThoughts.length !== rightThoughts.length) return false
   for (let i = 0; i < leftThoughts.length; i++) {
     const a = leftThoughts[i], b = rightThoughts[i]
-    if (!a || !b || a.seq !== b.seq || a.text !== b.text) return false
+    if (!a || !b || a.seq !== b.seq || a.text !== b.text || a.time !== b.time || a.round !== b.round) return false
   }
   for (let i = 0; i < left.replies.length; i++) {
     const a = left.replies[i], b = right.replies[i]
-    if (!a || !b || a.seq !== b.seq || a.text !== b.text) return false
+    if (!a || !b || a.seq !== b.seq || a.text !== b.text || a.time !== b.time || a.round !== b.round) return false
   }
   return true
 }
@@ -785,7 +787,8 @@ export const roleProjectionDefinition = {
   // 12 → 13: `phaseLog` joins the state for the client 3-tab Inspector.
   // 13 → 14: optional per-round `thoughts` on `PhaseCardSnapshot` and `PhaseLogEntry` for reasoning-only rounds.
   // 14 → 15: planner `todo/write` now folds into `activeCard.todos` while `sessionTodos` stays strictly isolated to executor.
-  stateVersion: 15,
+  // 15 → 16: optional `time` and `round` metadata on `PhaseReply` entries (`replies` & `thoughts`) for per-round timeline rendering.
+  stateVersion: 16,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -1256,12 +1259,16 @@ export const roleProjectionDefinition = {
         const blocks = reasoningBlocksOf(event)
         const text = assistantTextOf(event)
         let activeCard = state.activeCard
+        const replyMeta: Pick<PhaseReply, 'time' | 'round'> = {
+          ...(typeof event.time === 'number' && Number.isFinite(event.time) && event.time > 0 ? { time: event.time } : {}),
+          ...(state.sessionSteps > 0 ? { round: state.sessionSteps } : {}),
+        }
         if (text !== '' && activeCard !== null) {
           const seq = Number(event.seq)
           if (!activeCard.replies.some(r => r.seq === seq)) {
             activeCard = {
               ...activeCard,
-              replies: fitReplies([...activeCard.replies, { seq, text }]),
+              replies: fitReplies([...activeCard.replies, { seq, text, ...replyMeta }]),
             }
           }
         } else if (text === '' && activeCard !== null) {
@@ -1272,7 +1279,7 @@ export const roleProjectionDefinition = {
             if (!prevThoughts.some(t => t.seq === seq)) {
               activeCard = {
                 ...activeCard,
-                thoughts: [...prevThoughts, { seq, text: capReplyText(reasoning, THOUGHT_MAX_CHARS) }].slice(-PHASE_REPLIES_CAP),
+                thoughts: [...prevThoughts, { seq, text: capReplyText(reasoning, THOUGHT_MAX_CHARS), ...replyMeta }].slice(-PHASE_REPLIES_CAP),
               }
             }
           }

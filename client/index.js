@@ -301,6 +301,7 @@ window.__ModuleLoader__.load({
         askPending: '待用户选择…',
         askCancelled: '已跳过/取消',
         replyLabel: 'LLM 回复',
+        replyRound: 'Round {round}',
         replyLiveLabel: '回复中',
         replyExpand: '点击展开',
         replyCollapse: '收起',
@@ -643,6 +644,7 @@ window.__ModuleLoader__.load({
         askPending: 'Waiting…',
         askCancelled: 'Skipped',
         replyLabel: 'LLM reply',
+        replyRound: 'Round {round}',
         replyLiveLabel: 'Streaming reply',
         replyExpand: 'Expand',
         replyCollapse: 'Collapse',
@@ -4203,6 +4205,35 @@ window.__ModuleLoader__.load({
       return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
     }
 
+    /** Short `HH:MM` clock label for compact per-round reply rows. */
+    function shortClockOf(at) {
+      const full = clockOf(at)
+      return full.length >= 5 ? full.slice(0, 5) : full
+    }
+
+    /** Normalize optional `time` and 1-based `round` metadata on a reply/thought entry. */
+    function normalizeReplyEntry(r, idx) {
+      const entry = {
+        seq: Number.isInteger(r.seq) ? r.seq : idx,
+        text: r.text,
+      }
+      if (typeof r.time === 'number' && Number.isFinite(r.time) && r.time > 0) entry.time = r.time
+      if (Number.isInteger(r.round) && r.round > 0) entry.round = r.round
+      return entry
+    }
+
+    /** Optional `HH:MM` and `Round N` chip nodes for one reply/thought row (empty for legacy logs). */
+    function replyMetaNodes(item, t) {
+      const out = []
+      if (!item || typeof item !== 'object') return out
+      const clock = shortClockOf(item.time)
+      if (clock !== '') out.push(h('span', { key: 'tm', className: 'dsh-orc-replyTime' }, clock))
+      if (Number.isInteger(item.round) && item.round > 0) {
+        out.push(h('span', { key: 'rd', className: 'dsh-orc-replyRound' }, t('replyRound', { round: String(item.round) })))
+      }
+      return out
+    }
+
     /** Reason transitions the timeline row describes; equal roles are folded away by `match`. */
     function roleText(role, t) {
       return t(role === 'executor' ? 'roleExecutor' : 'rolePlanner')
@@ -4283,18 +4314,12 @@ window.__ModuleLoader__.load({
       const replies = Array.isArray(raw.replies)
         ? raw.replies
           .filter(r => r !== null && typeof r === 'object' && typeof r.text === 'string' && r.text !== '')
-          .map((r, idx) => ({
-            seq: Number.isInteger(r.seq) ? r.seq : idx,
-            text: r.text,
-          }))
+          .map(normalizeReplyEntry)
         : []
       const thoughts = Array.isArray(raw.thoughts)
         ? raw.thoughts
           .filter(r => r !== null && typeof r === 'object' && typeof r.text === 'string' && r.text !== '')
-          .map((r, idx) => ({
-            seq: Number.isInteger(r.seq) ? r.seq : idx,
-            text: r.text,
-          }))
+          .map(normalizeReplyEntry)
         : []
       const TASK_STATUSES = new Set(['pending', 'running', 'completed', 'failed', 'blocked', 'cancelled'])
       const tasks = Array.isArray(raw.tasks)
@@ -4941,7 +4966,7 @@ window.__ModuleLoader__.load({
      * A planner with a plan keeps the old collapsed reply rows.
      */
     function isAnswerPhase(data) {
-      return data.role !== 'executor' && data.plan === ''
+      return data.role !== 'executor' && data.plan === '' && data.closedReason !== 'handoff'
     }
 
     /**
@@ -5081,8 +5106,15 @@ window.__ModuleLoader__.load({
       // (answer body / internal report / review replies), falling back to handoff
       // plan/notes for plan-only handoff cards.
       const copyData = hasHandoff ? { replies, handoffPlan, handoffNotes } : (card ? { replies } : {})
-      const isAnswer = isAnswerPhase(data)
       const isExecutor = role === 'executor'
+      const isPlanningWork = !isExecutor && (
+        data.closedReason === 'handoff'
+        || todos.length > 0
+        || latestTool !== null
+        || asks.length > 0
+        || thoughts.length > 0
+      )
+      const isAnswer = isAnswerPhase(data) && !isPlanningWork
       // TUI-aligned reply display (orchestrator-cards.ts expandLast/dropLast):
       // a planner card sealed by `done` drops its LAST reply only — the final
       // card that immediately follows renders that same text as its summary,
@@ -5151,10 +5183,13 @@ window.__ModuleLoader__.load({
               className: 'dsh-orc-finalBody',
               'data-kind': 'answer',
             },
-            h('div', { className: 'dsh-orc-answerTag' }, t(closed ? 'answerLabel' : 'answerLiveLabel')),
+            h('div', { className: 'dsh-orc-answerTag' },
+              t(closed ? 'answerLabel' : 'answerLiveLabel'),
+              ...(shownReplies.length > 1 ? replyMetaNodes(reply, t) : [])),
             h(CardMarkdown, { text: reply.text, variant: 'body', t }))))
           : null
       } else if (isExecutor && replies.length > 0) {
+        const latestExecReply = expandedReply ?? replies[replies.length - 1]
         repliesNode = h('div', { className: 'dsh-orc-internalReport', 'data-open': showReport ? '1' : '0' },
           h('button', {
             type: 'button',
@@ -5170,14 +5205,22 @@ window.__ModuleLoader__.load({
             h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
               h('path', { d: 'm9 18 6-6-6-6' }))),
           h('span', { className: 'dsh-orc-replyTag' }, t('internalReportLabel')),
+          ...replyMetaNodes(latestExecReply, t),
           h('span', { className: 'dsh-orc-replyHint' }, showReport ? t('replyCollapse') : t('internalReportExpand'))),
           showReport
             ? h('div', { className: 'dsh-orc-reportBody' },
-              ...previewReplies.map(reply => h('div', {
-                key: String(reply.seq),
-                className: 'dsh-orc-reportPreview',
-                title: reply.text,
-              }, stripMarkdownLine(reply.text) || reply.text.trim())),
+              ...previewReplies.map((reply) => {
+                const prefixParts = []
+                const clk = shortClockOf(reply.time)
+                if (clk !== '') prefixParts.push(clk)
+                if (Number.isInteger(reply.round) && reply.round > 0) prefixParts.push(t('replyRound', { round: String(reply.round) }))
+                const prefix = prefixParts.length > 0 ? `${prefixParts.join(' · ')} · ` : ''
+                return h('div', {
+                  key: String(reply.seq),
+                  className: 'dsh-orc-reportPreview',
+                  title: reply.text,
+                }, `${prefix}${stripMarkdownLine(reply.text) || reply.text.trim()}`)
+              }),
               expandedReply !== null
                 ? h(CardMarkdown, { key: String(expandedReply.seq), text: expandedReply.text, variant: 'compact', t })
                 : null)
@@ -5198,6 +5241,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                 h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
                   h('path', { d: 'm9 18 6-6-6-6' }))),
+              ...replyMetaNodes(reply, t),
               h('span', { className: 'dsh-orc-replyTag' }, t('replyLabel')),
               h('span', { className: 'dsh-orc-replyPreview' }, preview),
               h('span', { className: 'dsh-orc-replyHint' }, t(open ? 'replyCollapse' : 'replyExpand'))),
@@ -5212,6 +5256,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                   h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
                     h('path', { d: 'm9 18 6-6-6-6' }))),
+                ...replyMetaNodes(expandedReply, t),
                 h('span', { className: 'dsh-orc-replyTag' }, t('replyLabel'))),
               h('div', { className: 'dsh-orc-replyBody' },
                 h(CardMarkdown, { text: expandedReply.text, variant: 'compact', t })))
@@ -5407,6 +5452,7 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'dsh-orc-thoughtItems' },
               ...thoughts.map((item, idx) => h('div', { key: `th-${item.seq}`, className: 'dsh-orc-thoughtItem' },
                 h('span', { className: 'dsh-orc-replyTag' }, `${t('thoughtLabel')} #${idx + 1}`),
+                ...replyMetaNodes(item, t),
                 h('div', { className: 'dsh-orc-thoughtItemText' }, item.text))))
             : null)
         : null
@@ -5759,6 +5805,8 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-replyChev{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-tertiary);transition:transform .15s ease;white-space:nowrap}
 .dsh-orc-reply[data-open="1"] .dsh-orc-replyChev{transform:rotate(90deg);color:var(--orc-accent)}
 .dsh-orc-replyTag{flex:none;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dsh-orc-replyTime{flex:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dsh-orc-replyRound{flex:none;font-size:10.5px;font-weight:600;line-height:16px;padding:0 5px;border-radius:4px;background:var(--orc-chip-bg);border:1px solid var(--orc-border-soft);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-orc-replyPreview{flex:1 1 0%;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dsh-orc-reply[data-open="1"] .dsh-orc-replyPreview{color:var(--dsw-alias-label-primary);font-weight:500}
 .dsh-orc-replyHint{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
@@ -5771,7 +5819,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-streamCaret{display:inline-block;width:6px;height:13px;background:currentColor;vertical-align:text-bottom;margin-left:2px;opacity:.7;animation:dsh-orc-pulse 1s steps(1) infinite}
 .dsh-orc-replyAuto{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;min-width:0}
 .dsh-orc-reportPreview{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.dsh-orc-answerTag{flex:none;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
+.dsh-orc-answerTag{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary);margin-bottom:4px}
 .dsh-orc-answers{display:flex;flex-direction:column;gap:8px;min-width:0}
 .dsh-orc-internalReport{border:1px solid var(--orc-border-soft);border-radius:8px;background:var(--orc-surface-sub);min-width:0;overflow:hidden}
 .dsh-orc-reportBtn{width:100%;display:flex;align-items:center;gap:7px;padding:6px 9px;border:0;background:transparent;cursor:pointer;text-align:left;color:inherit;font:inherit;min-width:0}
@@ -6459,16 +6507,10 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
           if (item.role !== 'planner' && item.role !== 'executor') continue
           const openSeq = Number.isInteger(item.openSeq) ? item.openSeq : out.length
           const replies = Array.isArray(item.replies)
-            ? item.replies.filter(r => r && typeof r.text === 'string' && r.text !== '').map((r, i) => ({
-              seq: Number.isInteger(r.seq) ? r.seq : i,
-              text: r.text,
-            }))
+            ? item.replies.filter(r => r && typeof r.text === 'string' && r.text !== '').map(normalizeReplyEntry)
             : []
           const thoughts = Array.isArray(item.thoughts)
-            ? item.thoughts.filter(r => r && typeof r.text === 'string' && r.text !== '').map((r, i) => ({
-              seq: Number.isInteger(r.seq) ? r.seq : i,
-              text: r.text,
-            }))
+            ? item.thoughts.filter(r => r && typeof r.text === 'string' && r.text !== '').map(normalizeReplyEntry)
             : []
           const entry = {
             openSeq,
@@ -6656,8 +6698,8 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
                 let replySeq = 0
                 let thoughtSeq = 0
                 const mergedItems = [
-                  ...entry.replies.map(r => ({ kind: 'reply', seq: r.seq, text: r.text })),
-                  ...entry.thoughts.map(th => ({ kind: 'thought', seq: th.seq, text: th.text })),
+                  ...entry.replies.map(r => ({ kind: 'reply', seq: r.seq, text: r.text, time: r.time, round: r.round })),
+                  ...entry.thoughts.map(th => ({ kind: 'thought', seq: th.seq, text: th.text, time: th.time, round: th.round })),
                 ].sort((a, b) => a.seq - b.seq).map((item) => {
                   if (item.kind === 'reply') {
                     replySeq += 1
@@ -6692,6 +6734,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
                         h('span', { className: 'dsh-orc-replyChev', 'aria-hidden': 'true' },
                           h('svg', { width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
                             h('path', { d: 'm9 18 6-6-6-6' }))),
+                        ...replyMetaNodes(item, t),
                         h('span', { className: 'dsh-orc-replyTag' }, item.tag),
                         open ? null : h('span', { className: 'dsh-orc-replyPreview' }, preview),
                         h('span', { className: 'dsh-orc-replyHint' }, t(open ? 'replyCollapse' : 'replyExpand'))),

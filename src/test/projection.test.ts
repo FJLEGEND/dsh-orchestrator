@@ -544,7 +544,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 15)
+  assert.equal(roleProjectionDefinition.stateVersion, 16)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)
@@ -1085,4 +1085,81 @@ test('planner todo_write folds into activeCard.todos and closedCard.todos withou
     { text: 'Implement', status: 'pending' },
     { text: 'Test', status: 'pending' },
   ])
+})
+
+test('PhaseReply records optional time and 1-based round across replies, thoughts, fitReplies, phaseLog, and view cache', () => {
+  let state = roleProjectionDefinition.init({} as never, 0 as never)
+  state = fold([
+    roleEv({ role: 'planner', reason: 'activate', plan: null, notes: null, reviewRound: 0, prev: null, selection: PLANNER }),
+  ], state)
+
+  // Before any step/start, round is omitted; time is still captured when positive.
+  const preStepTime = 1_700_000_001_000
+  state = fold([
+    { ...ev('assistant/message', { message: { content: [{ type: 'text', text: 'Pre-step note' }] } }), time: preStepTime },
+  ], state)
+  assert.equal(state.activeCard?.replies[0]?.time, preStepTime)
+  assert.equal(state.activeCard?.replies[0]?.round, undefined)
+
+  // Round 1: reasoning-only thought captures time and round: 1
+  const r1Time = 1_700_000_010_000
+  state = fold([
+    ev('step/start', { turn: 1, step: 1 }),
+    { ...ev('assistant/message', { message: { content: [{ type: 'reasoning', text: 'Inspecting files…' }] } }), time: r1Time },
+  ], state)
+  assert.equal(state.activeCard?.thoughts?.[0]?.time, r1Time)
+  assert.equal(state.activeCard?.thoughts?.[0]?.round, 1)
+
+  // Round 2: long reply captures time and round: 2; Round 3 demotes Round 2 while preserving metadata
+  const r2Time = 1_700_000_020_000
+  const r3Time = 1_700_000_030_000
+  state = fold([
+    ev('step/start', { turn: 1, step: 2 }),
+    { ...ev('assistant/message', { message: { content: [{ type: 'text', text: 'L'.repeat(REPLY_MAX_CHARS + 200) }] } }), time: r2Time },
+    ev('step/start', { turn: 1, step: 3 }),
+    { ...ev('assistant/message', { message: { content: [{ type: 'text', text: 'Ready to hand off.' }] } }), time: r3Time },
+  ], state)
+  const demoted = state.activeCard?.replies[1]
+  const newest = state.activeCard?.replies[2]
+  assert.equal(demoted?.time, r2Time)
+  assert.equal(demoted?.round, 2)
+  assert.ok(demoted?.text.endsWith('…'))
+  assert.equal(newest?.time, r3Time)
+  assert.equal(newest?.round, 3)
+
+  // View cache invalidates when only reply metadata (time/round) changes
+  const viewA = orchestratorView(state)
+  const tweaked: typeof state = {
+    ...state,
+    activeCard: {
+      ...state.activeCard!,
+      replies: state.activeCard!.replies.map((r, i) => (i === 0 ? { ...r, round: 9 } : r)),
+    },
+  }
+  const viewB = orchestratorView(tweaked)
+  assert.notEqual(viewB, viewA, 'reply metadata change must invalidate view cache')
+
+  // Closing the phase preserves time & round on phaseLog entries
+  state = roleProjectionDefinition.apply(state, roleEv(roleEvent(state, 'executor', 'handoff', { plan: '# P', selection: EXECUTOR })))
+  assert.equal(state.phaseLog.length, 1)
+  assert.equal(state.phaseLog[0]?.thoughts?.[0]?.round, 1)
+  assert.equal(state.phaseLog[0]?.thoughts?.[0]?.time, r1Time)
+  assert.equal(state.phaseLog[0]?.replies[1]?.round, 2)
+  assert.equal(state.phaseLog[0]?.replies[1]?.time, r2Time)
+  assert.equal(state.phaseLog[0]?.replies[2]?.round, 3)
+  assert.equal(state.phaseLog[0]?.replies[2]?.time, r3Time)
+
+  // Legacy phaseLog entries without time/round remain valid against the projection schema
+  const legacyEntry = {
+    openSeq: 1,
+    role: 'planner' as const,
+    openReason: 'activate' as const,
+    closedReason: 'handoff' as const,
+    reviewRound: 0,
+    startedAt: 100,
+    closedAt: 200,
+    replies: [{ seq: 10, text: 'Legacy reply' }],
+    thoughts: [{ seq: 11, text: 'Legacy thought' }],
+  }
+  assert.ok(roleProjectionDefinition.stateSchema.safeParse({ ...state, phaseLog: [legacyEntry] }).success)
 })
