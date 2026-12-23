@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.15.0 (2026-12-24)
+
+### Added
+
+- **Per-round `time` & `round` metadata on replies and thoughts (`stateVersion` 15 → 16)**: `PhaseReply` now captures optional `event.time` and 1-based session round (`sessionSteps`) on both `replies` and `thoughts` across `activeCard`, `fitReplies`, and `phaseLog` (backward-compatible with legacy records). Desktop phase cards (`Planner`, `Executor` internal report, `thoughtListNode`) and `OrchestratorInspector` render `HH:MM` and `Round N` chips per entry while keeping `FinalReplyCard` clean.
+- **Planner multi-round progress prompt guidance**: added a byte-invariant rule in `PLANNER_TOOLS` (`src/prompts.ts`) instructing the Planner to include a brief 1–2 sentence declarative progress note alongside tool calls across multi-round planning/review passes (never standalone text-only mid-pass, never prose questions).
+
+### Fixed
+
+- **First-pass Planner card reply rendering**: Planner cards with `plan: ''` that perform planning work (`todos`, `latestTool`, `asks`, `thoughts`) or close via `handoff` now render per-round `dsh-orc-replies` rows instead of mislabeling progress updates as direct-answer blocks.
+
 ## 1.14.0 (2026-12-23)
 
 ### Added

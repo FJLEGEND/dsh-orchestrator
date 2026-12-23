@@ -73,6 +73,10 @@ export interface PhaseTodoItem {
 export interface PhaseReply {
   seq: number
   text: string
+  /** Epoch ms when the assistant/message landed (absent on pre-v16 records). */
+  time?: number
+  /** 1-based session-level LLM round counter (absent on pre-v16 records). */
+  round?: number
 }
 
 export type TaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'blocked' | 'cancelled'

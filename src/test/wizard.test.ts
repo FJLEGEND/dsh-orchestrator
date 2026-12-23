@@ -234,3 +234,10 @@ test('planner prompt requires todo_write before exploration and tail notices rei
   const exhausted = plannerStateNotice({ plan: '# P', reviewRound: 2, maxReviewRounds: 2, interrupted: false, planTruncated: false })
   assert.doesNotMatch(exhausted, /send back/i)
 })
+
+test('planner prompt guides brief multi-round progress updates alongside tool calls', () => {
+  const sys = staticOrchestratorPrompt()
+  assert.match(sys, /Progress updates \(multi-round visibility\)/)
+  assert.match(sys, /SAME assistant message alongside your tool calls/)
+  assert.match(sys, /NEVER send a standalone text-only message mid-pass/)
+})
