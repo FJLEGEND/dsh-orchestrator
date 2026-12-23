@@ -58,6 +58,8 @@ import { writeScopeDenial } from './write-scope-guard.js'
 import type { WriteScope } from './write-scope-guard.js'
 import { runParallelTasks } from './parallel-runner.js'
 import type { SubagentRuntimeLike } from './parallel-runner.js'
+import { mountOrchestratorUiSurface } from './ui-surface.js'
+import type { MountedOrchestratorUiSurface, OrchestratorUiMeta, OrchestratorUiSnapshot } from './ui-surface.js'
 import { GIT_INSPECT, gitInspectTool } from './git-inspect.js'
 import type { AskUserQuestionAnswerItem, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-skill'
@@ -714,6 +716,10 @@ export default class Orchestrator extends Service {
   private readonly roundTaskResults = new WeakMap<Session, Map<string, TaskResultSummary>>()
   /** False until the boot restore has settled; no snapshot writes before then. */
   private restoreSettled = false
+  /** Optional Tier-A declarative UI surface handle (active only under dsh-opentui). */
+  private uiSurfaceMount: MountedOrchestratorUiSurface | undefined
+  /** Most recent root session synced to `uiSurface` for lazy panel refreshes. */
+  private lastUiSession: Session | undefined
   /** `/orchestrator on` issued during an open turn: activate at the next accepted pre-step. */
   private readonly pendingActivate = new WeakSet<Session>()
   /** `/orchestrator off` issued during an open turn: deactivate at the next accepted pre-step. */
@@ -1418,6 +1424,13 @@ export default class Orchestrator extends Service {
     }
     this.watchConfigForSnapshot()
     this.handle = await ctx.sessionProjections.register(roleProjectionDefinition)
+    this.uiSurfaceMount = mountOrchestratorUiSurface(ctx, {
+      getLatestView: () => this.buildUiSnapshot(this.lastUiSession),
+    })
+    ctx.effect(() => () => {
+      this.uiSurfaceMount?.dispose()
+      this.uiSurfaceMount = undefined
+    }, 'dsh-orchestrator: uiSurface')
 
     ctx.on('agent/created', ({ agent }) => {
       try {
@@ -1538,6 +1551,18 @@ export default class Orchestrator extends Service {
       if (pluginType === ROLE_RECORD || pluginType === TASK_RECORD) {
         const agent = ctx.agents.get(session.header.id)
         if (agent !== undefined) this.syncAgentTools(agent)
+      }
+      if (
+        pluginType === ROLE_RECORD
+        || pluginType === TASK_RECORD
+        || pluginType === PHASE_RECORD
+        || pluginType === ASK_RECORD
+        || event.type === 'turn/start'
+        || event.type === 'turn/end'
+        || event.type === 'tool/call'
+        || event.type === 'tool/result'
+      ) {
+        this.syncUiSurface(session)
       }
       // A real user message (including a late answer) wins over a pending
       // Stop-recovery marker: it is a fresh intent, not a continuation.
@@ -2361,8 +2386,8 @@ export default class Orchestrator extends Service {
       commandCtx.commands.register({
         definitionId: '@aiwayds/dsh-orchestrator' as CommandDefinitionId,
         name: 'orchestrator',
-        description: 'Planner → executor loop: on [combo] | off | status | config',
-        input: { hint: '[on [combo]|off|status|config]' },
+        description: 'Planner → executor loop: on [combo] | off | status | ui | config',
+        input: { hint: '[on [combo]|off|status|ui|config]' },
         handler: (invocation) => this.command(invocation.agent, invocation.rawInput.trim(), invocation.signal),
       })
     })
@@ -3773,7 +3798,44 @@ export default class Orchestrator extends Service {
     this.off(session, agent)
   }
 
-  /** `/orchestrator on|off|status|config`; `config` opens the ticket-010 wizard. */
+  private buildUiMeta(session: Session): OrchestratorUiMeta {
+    const agent = this.ctx.agents.get(session.header.id)
+    const current = agent?.model.current()
+    const combo = this.comboOfSession.get(session)
+      ?? (current?.provider === ROUTE && isVirtualModel(current.model) ? current.model : undefined)
+    try {
+      const maxReviewRounds = this.values(session, combo, current).maxReviewRounds
+      return { ...(combo !== undefined ? { combo } : {}), maxReviewRounds }
+    } catch {
+      return combo !== undefined ? { combo } : {}
+    }
+  }
+
+  private buildUiSnapshot(session: Session | undefined): OrchestratorUiSnapshot | null {
+    if (session === undefined || this.handle === undefined) return null
+    try {
+      return {
+        sessionId: String(session.header.id),
+        view: this.state(session),
+        meta: this.buildUiMeta(session),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private syncUiSurface(session: Session): void {
+    try {
+      if (this.uiSurfaceMount === undefined || this.handle === undefined) return
+      this.lastUiSession = session
+      const view = this.state(session)
+      this.uiSurfaceMount.syncSession(String(session.header.id), view, this.buildUiMeta(session))
+    } catch {
+      // Fail-open: optional UI surface must never disrupt orchestration.
+    }
+  }
+
+  /** `/orchestrator on|off|status|ui|config`; `config` opens the ticket-010 wizard. */
   private async command(agent: Agent, input: string, signal: AbortSignal | undefined): Promise<CommandResult> {
     const session = agent.session
     // Some clients pass the whole line back as the argument (`/orchestrator`
@@ -3781,6 +3843,18 @@ export default class Orchestrator extends Service {
     const [verb = ''] = input.trim().replace(/^\/?orchestrator\b/i, '').trim().split(/\s+/).filter(Boolean)
     if (verb === 'config') return this.wizard(agent, signal)
     try {
+      if (verb === 'ui' || verb === 'view') {
+        this.lastUiSession = session
+        const state = this.state(session)
+        const meta = this.buildUiMeta(session)
+        const opened = this.uiSurfaceMount?.openInspector(String(session.header.id), state, meta) === true
+        if (opened) return { kind: 'success', text: 'Opened Orchestrator Inspector.' }
+        if (state.role === null) return { kind: 'success', text: 'Orchestrator is off.' }
+        const combo = meta.combo ?? DEFAULT_COMBO
+        const round = state.plan === null ? '' : `, review round ${state.reviewRound}/${meta.maxReviewRounds ?? this.values(session, undefined, agent.model.current()).maxReviewRounds}`
+        const text = `Orchestrator: ${state.role} (${state.reason}${round}), ${state.executorSteps} executor steps, ${state.consecutiveFailures} consecutive failures, combo: ${combo}.`
+        return { kind: 'success', text: `${text}\n${await this.decisionStatus()}` }
+      }
       if (verb === 'status' || verb === '') {
         const state = this.state(session)
         if (state.role === null) return { kind: 'success', text: 'Orchestrator is off.' }
@@ -3830,6 +3904,7 @@ export default class Orchestrator extends Service {
           this.adapter.setRole(session, 'planner', this.routesOf(values))
           this.ensureVirtual(agent, combo)
         }
+        this.syncUiSurface(session)
         return { kind: 'success', text: `Orchestrator on (${combo}) — you are the planner. Use /orchestrator off to leave.` }
       }
       if (verb === 'off') {
@@ -3847,9 +3922,10 @@ export default class Orchestrator extends Service {
           // back from the projection's restore snapshot when there is one.
           this.restoreSelection(session, agent, this.state(session).restore)
         }
+        this.syncUiSurface(session)
         return { kind: 'success', text: 'Orchestrator is off.' }
       }
-      return { kind: 'error', text: 'Usage: /orchestrator on [combo]|off|status|config' }
+      return { kind: 'error', text: 'Usage: /orchestrator on [combo]|off|status|ui|config' }
     } catch (error: unknown) {
       return { kind: 'error', text: this.recordFailure(session, 'command', error) }
     }
