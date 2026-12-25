@@ -65,7 +65,7 @@ tab 栏上方常驻一条作用域栏，用于在全局与工作区之间切换�
 
 ```yaml
 - id: dsh-orchestrator
-  name: '@aiwayds/dsh-orchestrator'
+  name: '@fjlegend/dsh-orchestrator'
   config:
     enabled: true
     planner:  { provider: opencode-go, model: hy4-flash-free, effort: high }

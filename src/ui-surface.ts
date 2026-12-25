@@ -6,13 +6,13 @@
  * `ctx.uiSurface` is absent, `mountOrchestratorUiSurface()` degrades cleanly
  * to a safe no-op handle (and `/orchestrator ui` returns status text).
  *
- * @module @aiwayds/dsh-orchestrator/ui-surface
+ * @module @fjlegend/dsh-orchestrator/ui-surface
  */
 
 import type { OrchestratorView, PhaseLogEntry, RoleActivity } from './types.js'
 import { PHASE_RECORD, ROLE_RECORD } from './types.js'
 
-export const ORCHESTRATOR_PLUGIN_ID = '@aiwayds/dsh-orchestrator'
+export const ORCHESTRATOR_PLUGIN_ID = '@fjlegend/dsh-orchestrator'
 export const DOCK_ID = 'status'
 export const STATUS_ID = 'role'
 export const PANEL_ID = 'inspector'
@@ -528,7 +528,7 @@ export interface MountOrchestratorUiSurfaceHooks {
 }
 
 /**
- * Mount optional Tier-A `ctx.uiSurface` integration for `@aiwayds/dsh-orchestrator`.
+ * Mount optional Tier-A `ctx.uiSurface` integration for `@fjlegend/dsh-orchestrator`.
  * Resolves `ctx.uiSurface` lazily so Cordis plugin startup order cannot drop it.
  */
 export function mountOrchestratorUiSurface(

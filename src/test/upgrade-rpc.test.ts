@@ -287,8 +287,8 @@ describe('upgrade-rpc: run guard chain', () => {
 
   it('refuses a second run while the first pnpm is still in flight', async () => {
     const dir = scratchProfile()
-    mkdirSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator'), { recursive: true })
-    writeFileSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@aiwayds/dsh-orchestrator', version: '9.9.9' }))
+    mkdirSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@fjlegend/dsh-orchestrator', version: '9.9.9' }))
     let spawned = 0
     let releaseFirst: ((code: number) => void) | undefined
     const handler = registeredHandler(service(ctxOf(dir), {
@@ -314,8 +314,8 @@ describe('upgrade-rpc: run guard chain', () => {
 
   it('completes a stubbed run: spawn args, registry flag, and the verified version', async () => {
     const dir = scratchProfile()
-    mkdirSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator'), { recursive: true })
-    writeFileSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@aiwayds/dsh-orchestrator', version: '9.9.9' }))
+    mkdirSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@fjlegend/dsh-orchestrator', version: '9.9.9' }))
     const calls: Array<{ command: string, args: readonly string[], options: { cwd: string } }> = []
     const handler = registeredHandler(service(ctxOf(dir), {
       moduleUrl: MODULE_URL,
@@ -329,7 +329,7 @@ describe('upgrade-rpc: run guard chain', () => {
     assert.equal(json.result.value.version, '9.9.9')
     assert.equal(calls.length, 1)
     assert.equal(calls[0].command, '/opt/homebrew/bin/pnpm')
-    assert.deepEqual(calls[0].args, ['add', '@aiwayds/dsh-orchestrator@9.9.9', '--registry=https://registry.npmjs.org'])
+    assert.deepEqual(calls[0].args, ['add', '@fjlegend/dsh-orchestrator@9.9.9', '--registry=https://registry.npmjs.org'])
     assert.equal(calls[0].options.cwd, dir)
   })
 
@@ -356,8 +356,8 @@ describe('upgrade-rpc: run guard chain', () => {
 
   it('fails verify when pnpm reports success but the installed version does not match', async () => {
     const dir = scratchProfile()
-    mkdirSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator'), { recursive: true })
-    writeFileSync(join(dir, 'node_modules', '@aiwayds', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@aiwayds/dsh-orchestrator', version: '0.7.2' }))
+    mkdirSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', '@fjlegend', 'dsh-orchestrator', 'package.json'), JSON.stringify({ name: '@fjlegend/dsh-orchestrator', version: '0.7.2' }))
     const handler = registeredHandler(service(ctxOf(dir), {
       moduleUrl: MODULE_URL,
       spawn: () => fakeChild(0),

@@ -207,7 +207,7 @@ interface Draft {
 }
 type Translate = (key: string, params?: Record<string, unknown>) => string
 
-const ROW_KEY = '@aiwayds/dsh-orchestrator#dsh-orchestrator'
+const ROW_KEY = '@fjlegend/dsh-orchestrator#dsh-orchestrator'
 
 /** A fake `t` that returns the key so assertions never depend on copy. */
 const t: Translate = (key) => key
@@ -457,7 +457,7 @@ const { __test } = mod
 
 describe('client bundle contract', () => {
   it('loads under the package name so the loader attaches it to the bundle row', () => {
-    assert.equal(id, '@aiwayds/dsh-orchestrator')
+    assert.equal(id, '@fjlegend/dsh-orchestrator')
     // connection is read via ctx.get, not injected, so surfaces without it still load the bundle.
     assert.deepEqual(mod.inject, ['slots', 'locale', 'remote', 'remote.models', 'remote.session', 'uiConversation'])
   })
@@ -469,7 +469,7 @@ describe('client bundle contract', () => {
     assert.equal(registrations.length, 9)
     assert.equal(registrations[0]?.options.name, 'plugins.row.config')
     assert.equal(registrations[0]?.options.key, ROW_KEY)
-    assert.equal(registrations[0]?.options.key, `${'@aiwayds/dsh-orchestrator'}#${'dsh-orchestrator'}`)
+    assert.equal(registrations[0]?.options.key, `${'@fjlegend/dsh-orchestrator'}#${'dsh-orchestrator'}`)
     assert.equal(registrations[0]?.options.locale, 'dshOrchestrator')
     assert.equal(typeof registrations[0]?.Component, 'function')
     const chatKeys = registrations
@@ -504,7 +504,7 @@ describe('client bundle contract', () => {
   it('keeps the row key in sync with the bundle patch row id', () => {
     const patch = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
     assert.match(patch, /id: dsh-orchestrator/)
-    assert.equal(__test.ROW_KEY, `@aiwayds/dsh-orchestrator#dsh-orchestrator`)
+    assert.equal(__test.ROW_KEY, `@fjlegend/dsh-orchestrator#dsh-orchestrator`)
   })
 })
 
@@ -4317,14 +4317,14 @@ describe('mute phase replies', () => {
     assert.equal(muted(afterSwitch), false, 'a model-changed row also ends muting')
   })
 
-  it('mutes reasoning and tool calls, and leaves the role rows alone', () => {
+  it('keeps native reasoning visible, mutes replies and tool calls, and leaves the role rows alone', () => {
     const handoff = role('handoff')
     const reason1 = reasoning()
     const t1 = tool()
     const r1 = response()
     const root = siblings([handoff, reason1, t1, r1])
     __test.mutePhaseReplies(root)
-    assert.equal(muted(reason1), true, 'thinking blocks are part of what the card replaces')
+    assert.equal(muted(reason1), false, 'native Think rows stay visible for full reasoning + DSH built-in translation')
     assert.equal(muted(t1), true, 'the command rows are counted on the card, not shown inline')
     assert.equal(handoff.getAttribute('data-orchestrator-muted'), null, 'the role row stays visible')
     assert.equal(muted(r1), true)
@@ -4359,14 +4359,14 @@ describe('mute phase replies', () => {
     assert.equal(closing.getAttribute('data-orchestrator-muted'), null, 'the user row itself is never muted')
   })
 
-  it('mutes reasoning and response after user when a Planner card precedes user (direct-answer / Turn 1)', () => {
+  it('keeps reasoning visible and mutes the response after user when a Planner card precedes user (direct-answer / Turn 1)', () => {
     const planner = role('activate')
     const u = user()
     const reason1 = reasoning()
     const resp1 = response()
     const root = siblings([planner, u, reason1, resp1])
     __test.mutePhaseReplies(root)
-    assert.equal(muted(reason1), true)
+    assert.equal(muted(reason1), false)
     assert.equal(muted(resp1), true, 'host rows stay muted under option B; the card carries the answer')
     assert.equal(planner.getAttribute('data-orchestrator-muted'), null)
   })
@@ -4410,7 +4410,7 @@ describe('mute phase replies', () => {
     assert.equal(r0.getAttribute('data-orchestrator-muted'), null, 'normal reply before first activation stays visible')
     assert.equal(t0.getAttribute('data-orchestrator-muted'), null, 'normal tool call before first activation stays visible')
     assert.equal(r1.getAttribute('data-orchestrator-muted'), null, 'normal reply after switching off stays visible')
-    assert.equal(muted(reason2), true, 'orchestrated reasoning while active stays muted')
+    assert.equal(muted(reason2), false, 'orchestrated reasoning while active stays visible')
     assert.equal(muted(resp2), true, 'orchestrated reply while active stays muted')
     assert.equal(reason3.getAttribute('data-orchestrator-muted'), null, 'normal reasoning after done + off stays visible')
     assert.equal(t3.getAttribute('data-orchestrator-muted'), null, 'normal tool call after done + off stays visible')
@@ -4470,7 +4470,7 @@ describe('mute phase replies', () => {
     assert.equal(muted(t1), true, 'the tool row beside them is still collapsed')
   })
 
-  it('also mutes wrapping [data-step-process] group containers inside active phases, but leaves them visible in normal turns', () => {
+  it('mutes tool/reply-only [data-step-process] groups inside active phases but keeps groups that contain reasoning visible', () => {
     const groupOf = (children: FakeNode[], turn: string) => {
       const group = node({ 'data-chat-group-key': `g-${turn}`, 'data-step-process': 'true', 'data-chat-turn': turn }, '')
       group.children = children
@@ -4485,21 +4485,27 @@ describe('mute phase replies', () => {
     const handoff = role('handoff')
     const orcReason = reasoning()
     const orcTool = tool()
-    const orcGroup = groupOf([orcReason, orcTool], '2')
+    const orcResp = response()
+    const orcGroup = groupOf([orcReason, orcTool, orcResp], '2')
+    const orcToolOnly = tool()
+    const orcToolGroup = groupOf([orcToolOnly], '2b')
 
     const off = offRow()
     const uAfter = user()
     const afterTool = tool()
     const afterGroup = groupOf([afterTool], '3')
 
-    const root = siblings([uNormal, normalGroup, handoff, orcGroup, off, uAfter, afterGroup])
+    const root = siblings([uNormal, normalGroup, handoff, orcGroup, orcToolGroup, off, uAfter, afterGroup])
     __test.mutePhaseReplies(root)
 
     assert.equal(normalGroup.getAttribute('data-orchestrator-muted'), null)
     assert.equal(normalTool.getAttribute('data-orchestrator-muted'), null)
-    assert.equal(muted(orcGroup), true, 'step-process summary header container inside phase is hidden')
-    assert.equal(muted(orcReason), true)
-    assert.equal(muted(orcTool), true)
+    assert.equal(muted(orcGroup), false, 'a wrapper holding a reasoning row must stay visible or it would hide the native Think row')
+    assert.equal(muted(orcReason), false, 'native reasoning stays visible inside an active phase')
+    assert.equal(muted(orcTool), true, 'tool rows inside the mixed wrapper are still individually muted')
+    assert.equal(muted(orcResp), true, 'reply rows inside the mixed wrapper are still individually muted')
+    assert.equal(muted(orcToolGroup), true, 'a wrapper with no reasoning rows inside an active phase is hidden')
+    assert.equal(muted(orcToolOnly), true)
     assert.equal(afterGroup.getAttribute('data-orchestrator-muted'), null)
     assert.equal(afterTool.getAttribute('data-orchestrator-muted'), null)
   })
@@ -4512,7 +4518,7 @@ describe('mute phase replies', () => {
 
   it('the mute rule matches every marked element kind itself', () => {
     // The mark is set on the row element itself, which carries either
-    // data-chat-group-part (response / reasoning) or only data-chat-flow-kind
+    // data-chat-group-part (response) or only data-chat-flow-kind
     // (tool-call, which has no group part at all). A response-only selector
     // left the command rows on screen, which is exactly what the user saw.
     const match = /^([^{}\n]*data-orchestrator-muted[^{}\n]*)\{([^}]*)\}/m.exec(__test.DOCK_CSS)
@@ -4520,12 +4526,16 @@ describe('mute phase replies', () => {
     const selectors = (match?.[1] ?? '').split(',').map((s) => s.trim())
     for (const selector of [
       '[data-orchestrator-muted][data-chat-group-part="response"]',
-      '[data-orchestrator-muted][data-chat-group-part="reasoning"]',
       '[data-orchestrator-muted][data-chat-flow-kind="tool-call"]',
       '[data-orchestrator-muted][data-step-process]',
     ]) {
       assert.ok(selectors.includes(selector), `the rule must match the marked element itself: ${selector}`)
     }
+    assert.equal(
+      selectors.includes('[data-orchestrator-muted][data-chat-group-part="reasoning"]'),
+      false,
+      'native reasoning rows must stay visible for the complete Think row and DSH built-in translation',
+    )
     assert.match(match?.[2] ?? '', /display\s*:\s*none\s*!important/)
   })
 

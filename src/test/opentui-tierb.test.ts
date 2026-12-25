@@ -40,7 +40,7 @@ test('opentui/index.mjs exports createOpenTuiPlugin with working dock/card/panel
     }>
   }
 
-  assert.equal(mod.PLUGIN_ID, '@aiwayds/dsh-orchestrator')
+  assert.equal(mod.PLUGIN_ID, '@fjlegend/dsh-orchestrator')
 
   // Pure summary helpers
   assert.equal(mod.buildDockSummary({ role: null }).active, false)
@@ -85,7 +85,7 @@ test('opentui/index.mjs exports createOpenTuiPlugin with working dock/card/panel
     insert: (node: { children: unknown[] }, child: unknown) => { node.children.push(child) },
   }
   const plugin = await mod.createOpenTuiPlugin({ runtime })
-  assert.equal(plugin.id, '@aiwayds/dsh-orchestrator')
+  assert.equal(plugin.id, '@fjlegend/dsh-orchestrator')
   assert.equal(typeof plugin.slots['session.dock'], 'function')
   assert.equal(typeof plugin.slots['session.transcript.card'], 'function')
   assert.equal(typeof plugin.slots['session.panel'], 'function')

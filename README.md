@@ -1,22 +1,20 @@
 <div align="center">
   <img src="icon.svg" width="72" height="72" alt="Orchestrator icon">
-  <h1 align="center">@aiwayds/dsh-orchestrator</h1>
+  <h1 align="center">@fjlegend/dsh-orchestrator</h1>
   <p><strong>A strong model thinks, a cheap model types.</strong><br>A planner → executor → review loop for DeepSeek Harness.</p>
   <p>
-    <a href="https://www.npmjs.com/package/@aiwayds/dsh-orchestrator"><img src="https://img.shields.io/npm/v/@aiwayds/dsh-orchestrator" alt="npm version"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/fan56/dsh-orchestrator/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/blob/master/package.json"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/stargazers"><img src="https://img.shields.io/github/stars/fan56/dsh-orchestrator" alt="GitHub stars"></a>
+    <a href="https://github.com/FJLEGEND/dsh-orchestrator/blob/main/package.json"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
   </p>
   <p>English | <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
-<div align="center">
-  <h3>Found it useful? <a href="https://github.com/fan56/dsh-orchestrator/stargazers">Give it a Star on GitHub</a>,<br>and follow the author on <a href="https://xhslink.cn/o/Qf1iWPJZiM">Xiaohongshu</a>.</h3>
-</div>
+> **Fork notice**: This is an independently maintained fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.15.0`, published under the package name `@fjlegend/dsh-orchestrator` and the original Apache-2.0 license. The upstream project and its content remain the property of its original author.
+>
+> Compared with upstream, this fork keeps DSH's native Think / reasoning rows visible inside Orchestrator phases, so the complete reasoning and DSH's built-in reasoning translation stay available. Reply and tool-call rows are still collapsed into the phase cards. Everything else matches upstream.
 
 ## Highlights
 
+- **Native reasoning and built-in translation preserved.** Orchestrator phases no longer hide DSH's native Think rows; replies and tool calls remain folded into the phase cards, with no duplication.
 - **Strong model plans, cheap model works.** The planner does not run commands or write files (it can write long-term memory): it reads, asks, writes the plan and reviews. Files, commands and tests are carried out by the executor.
 - **Every plan is reviewed.** The planner checks the result against the plan and sends it back when it is not good enough — up to 10 send-backs by default, 20 at most.
 - **Requirements first.** Interview-style skills (grilling, domain modeling, wayfinder) make the planner pin down what is actually wanted before any code moves.
@@ -42,19 +40,18 @@ The executor works through the plan.
 
 ## Install
 
-Pick your build and copy one command:
-
-**Web**
+This repository is distributed via GitHub and is not yet published to npm. Clone it and install from the local checkout:
 
 ```bash
-dsh plugin --profile web add @aiwayds/dsh-orchestrator
+git clone https://github.com/FJLEGEND/dsh-orchestrator.git
+cd dsh-orchestrator
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm build
+dsh plugin --profile desktop add "link:$(pwd)"
 ```
 
-**Desktop**
-
-```bash
-dsh plugin --profile desktop add @aiwayds/dsh-orchestrator
-```
+On Windows, replace `link:$(pwd)` with the absolute path (for example `link:D:/path/to/dsh-orchestrator`); for the Web profile use `--profile web` instead of `desktop`. You can also add the local directory from DSH's Plugins page.
 
 Restart the app after installing.
 
@@ -82,7 +79,5 @@ If the requirement is unclear, the planner asks you questions first; if the revi
 ---
 
 <div align="center">
-  <p><strong>If this loop saves you time</strong></p>
-  <p><a href="https://github.com/fan56/dsh-orchestrator/stargazers">Star it on GitHub</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">Follow the author on Xiaohongshu</a></p>
-  <p><sub>Apache-2.0 License · <a href="https://github.com/fan56/dsh-orchestrator">fan56/dsh-orchestrator</a></sub></p>
+  <p><sub>Apache-2.0 License · <a href="https://github.com/FJLEGEND/dsh-orchestrator">FJLEGEND/dsh-orchestrator</a> · based on <a href="https://github.com/fan56/dsh-orchestrator">fan56/dsh-orchestrator</a></sub></p>
 </div>

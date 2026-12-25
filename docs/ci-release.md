@@ -17,7 +17,7 @@ Runs on every push to `master` and every pull request:
 
 ## Release — [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 
-Triggered by pushing a `v*` tag. Only the upstream repository (`fan56/dsh-orchestrator`) publishes; forks skip the job.
+Triggered by pushing a `v*` tag. Only this repository (`FJLEGEND/dsh-orchestrator`) publishes; other forks skip the job.
 
 - Gate first: same build, check, test and boot smoke as CI.
 - `package.json` is stamped to the tag version (`npm version --allow-same-version`), so a patch release needs no version-bump commit.

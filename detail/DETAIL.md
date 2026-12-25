@@ -1,4 +1,4 @@
-### Found it useful? [Give it a Star on GitHub](https://github.com/fan56/dsh-orchestrator/stargazers), and follow the author on [Xiaohongshu](https://xhslink.cn/o/Qf1iWPJZiM).
+> **FJLEGEND fork**: An independent fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.15.0`, under the Apache-2.0 license. It keeps DSH's native Think rows visible inside Orchestrator phases for complete reasoning and DSH's built-in reasoning translation; everything else matches upstream.
 
 ![Orchestrator feature preview](preview.svg)
 
@@ -27,21 +27,18 @@ The executor works through the plan and reports progress:
 
 ## Install
 
-Pick your build and copy one command.
-
-**Web**
+This repository is distributed via GitHub and is not yet published to npm. Clone and build it, then install from the local path:
 
 ```bash
-dsh plugin --profile web add @aiwayds/dsh-orchestrator
+git clone https://github.com/FJLEGEND/dsh-orchestrator.git
+cd dsh-orchestrator
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm build
+dsh plugin --profile desktop add "link:$(pwd)"
 ```
 
-**Desktop**
-
-```bash
-dsh plugin --profile desktop add @aiwayds/dsh-orchestrator
-```
-
-Restart the app after installing.
+On Windows, replace `link:$(pwd)` with the absolute checkout path; for the Web profile use `desktop` → `web`. Restart the app after installing.
 
 ## Turn it on
 

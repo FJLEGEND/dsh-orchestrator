@@ -1,4 +1,4 @@
-### 觉得有用，就去 GitHub [点个 Star](https://github.com/fan56/dsh-orchestrator/stargazers)；想看作者的其他分享，关注[作者小红书主页](https://xhslink.cn/o/Qf1iWPJZiM)。
+> **FJLEGEND fork**：基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0`，遵循 Apache-2.0 许可。本分支在 Orchestrator 阶段保留 DSH 原生 Think 行，可使用完整思考与内置「思考过程翻译」；其余功能与上游一致。
 
 ![Orchestrator 功能预览](preview.zh.svg)
 
@@ -25,23 +25,20 @@ Executor 按计划执行，进度可见：
 
 ![Executor 按计划执行任务并汇报进度](screenshots/orchestrator-2.png)
 
-## 一键安装
+## 安装
 
-选你的版本，复制一条命令。
-
-**Web**
+本仓库通过 GitHub 分发，尚未发布到 npm。克隆并构建后以本地路径安装：
 
 ```bash
-dsh plugin --profile web add @aiwayds/dsh-orchestrator
+git clone https://github.com/FJLEGEND/dsh-orchestrator.git
+cd dsh-orchestrator
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm build
+dsh plugin --profile desktop add "link:$(pwd)"
 ```
 
-**Desktop**
-
-```bash
-dsh plugin --profile desktop add @aiwayds/dsh-orchestrator
-```
-
-装完重启应用即可。
+Windows 请把 `link:$(pwd)` 换成仓库绝对路径；Web 配置把 `desktop` 改为 `web`。装完重启应用即可。
 
 ## 开启
 

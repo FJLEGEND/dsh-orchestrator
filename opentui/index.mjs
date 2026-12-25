@@ -1,5 +1,5 @@
 /**
- * Tier-B OpenTUI Slot plugin entry for `@aiwayds/dsh-orchestrator` (ADR-0015).
+ * Tier-B OpenTUI Slot plugin entry for `@fjlegend/dsh-orchestrator` (ADR-0015).
  *
  * Pure zero-build ESM using `@opentui/solid`'s runtime reconciler primitives
  * (`createElement`, `setProp`, `insert`) injected as host singletons by
@@ -8,7 +8,7 @@
  * `runtime` stub or inspect pure view-model helpers directly.
  */
 
-export const PLUGIN_ID = '@aiwayds/dsh-orchestrator'
+export const PLUGIN_ID = '@fjlegend/dsh-orchestrator'
 export const API_VERSION = 1
 
 /** Build a compact single-line summary for the `session.dock` slot. */

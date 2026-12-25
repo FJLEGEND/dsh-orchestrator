@@ -16,7 +16,7 @@
  * host, so an accepted write hot-reloads the plugin without a remount.
  */
 window.__ModuleLoader__.load({
-  id: '@aiwayds/dsh-orchestrator',
+  id: '@fjlegend/dsh-orchestrator',
   factory(require) {
     'use strict'
     const React = require('react')
@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
     /** Main-panel key and sidebar entry id: one id, so the row opens the panel the sidebar names. */
     const PANEL_ID = 'orchestrator'
     /** Key the Plugins page dispatches for this bundle's row (see cordis.patch.yml). */
-    const ROW_KEY = '@aiwayds/dsh-orchestrator#dsh-orchestrator'
+    const ROW_KEY = '@fjlegend/dsh-orchestrator#dsh-orchestrator'
     /** The plugin's own virtual route; a role must never point at it. */
     const VIRTUAL = 'dsh-orchestrator'
     /** Scope sentinel for the global layer; workspace scopes are absolute paths. */
@@ -5843,7 +5843,7 @@ body[data-ds-dark-theme] .dsh-orc-reply{background:var(--orc-surface-sub)}
 .dsh-orc-cardMetrics,.dsh-orc-finalMetrics{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:18px;font-variant-numeric:tabular-nums}
 .dsh-orc-finalMetrics{margin-top:10px;padding-top:8px;border-top:1px solid var(--orc-border-soft)}
 .dsh-orc-nodeMetric[data-warn="1"]{color:var(--orc-err)}
-[data-orchestrator-muted][data-chat-group-part="response"],[data-orchestrator-muted][data-chat-group-part="reasoning"],[data-orchestrator-muted][data-chat-flow-kind="tool-call"],[data-orchestrator-muted][data-step-process]{display:none!important}
+[data-orchestrator-muted][data-chat-group-part="response"],[data-orchestrator-muted][data-chat-flow-kind="tool-call"],[data-orchestrator-muted][data-step-process]{display:none!important}
 .dsh-orc-dock{box-sizing:border-box;width:calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset));margin:0 auto;display:flex;flex-direction:column;font-size:12px}
 .dsh-orc-bar{isolation:isolate;box-sizing:border-box;width:100%;max-width:calc(var(--dsh-composer-card-max-width) - 4 * var(--dsh-composer-dock-inset));--dsw-elevation-stroke-color:var(--orc-border);border-radius:var(--dsw-radius-md);height:32px;box-shadow:var(--dsw-elevation-panel),0 0 0 1px var(--orc-border-soft);border:0;align-items:center;gap:6px;margin:0 auto;padding:3px 9px;display:flex;position:relative;background:0 0;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;min-width:0;overflow:visible}
 .dsh-orc-bar:before{z-index:-1;border-radius:inherit;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);content:"";pointer-events:none;position:absolute;inset:0}
@@ -6229,8 +6229,11 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
     }
 
     /**
-     * Collapse EVERYTHING a phase produced, so after a user message the only
-     * rows left are the user row, the role rows and the status card.
+     * Collapse the phase's replies and tool calls, so after a user message the
+     * rows left are the user row, the role rows, the status card and the
+     * native reasoning rows. This local patch keeps native `reasoning` rows
+     * visible so the full thinking and DSH's built-in reasoning translation
+     * stay available inside Orchestrator phases.
      *
      * The transcript is a flat list of `[data-chat-flow-kind]` rows (the role
      * rows are ours, kind `orchestrator-role`). A PHASE opens at a role row or
@@ -6238,8 +6241,10 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
      * row. Inside a phase these rows are muted, whichever phase state it is in:
      *   - `assistant-step` with group part `response`  (the replies, including
      *     the phase's FINAL report: the card is the only thing the user reads)
-     *   - `assistant-step` with group part `reasoning` (the thinking blocks)
      *   - `tool-call`                                  (the command rows)
+     * `assistant-step` with group part `reasoning` is deliberately left
+     * untouched: the native Think row is where DSH renders the complete
+     * reasoning and its built-in translation controls.
      * `context` / `turn-process` / `turn-tail` are empty or pure metadata and
      * stay untouched, as do the user row and the role rows themselves.
      *
@@ -6249,7 +6254,10 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
      * are never muted.
      * The host folds tool/reasoning rows into a turn's process disclosure
      * (`hidden="until-found"` + `data-turn-process-hidden`) only AFTER the turn
-     * ends, so this rule must mark them itself — during a run they are visible.
+     * ends. A `[data-step-process]` wrapper that contains a reasoning row is
+     * therefore left alone as well: hiding the wrapper would hide the native
+     * Think row with it. Wrappers without reasoning rows are still muted so
+     * collapsed tool/reply-only steps do not leak back into the transcript.
      * Idempotent: recomputes every range, then only toggles marks that changed.
      */
     function mutePhaseReplies(container) {
@@ -6263,14 +6271,25 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
       }
       const isOffRow = row => flowKindOf(row) === 'orchestrator-off'
       const isUserRow = row => flowKindOf(row) === 'user' || flowKindOf(row) === 'steering'
-      /** Rows the status card replaces: replies, reasoning blocks, tool calls. */
+      /** Rows the status card replaces: replies and tool calls. Reasoning stays visible for DSH's native Think row + translation. */
       const isPhaseOutput = row => {
         const kind = flowKindOf(row)
         if (kind === 'tool-call') return true
         if (kind !== 'assistant-step') return false
         if (typeof row.getAttribute !== 'function') return false
         const part = row.getAttribute('data-chat-group-part')
-        return part === 'response' || part === 'reasoning'
+        return part === 'response'
+      }
+      const isReasoningRow = row => {
+        if (flowKindOf(row) !== 'assistant-step' || typeof row.getAttribute !== 'function') return false
+        return row.getAttribute('data-chat-group-part') === 'reasoning'
+      }
+      /** Step-process wrappers that hold a reasoning row must stay visible so the native Think row can render. */
+      const reasoningGroups = new Set()
+      for (const row of rows) {
+        if (!isReasoningRow(row)) continue
+        const group = typeof row.closest === 'function' ? row.closest('[data-step-process]') : null
+        if (group) reasoningGroups.add(group)
       }
       const boundaries = []
       rows.forEach((row, index) => { if (isRoleRow(row) || isOffRow(row) || isUserRow(row)) boundaries.push(index) })
@@ -6294,7 +6313,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
           if (isPhaseOutput(row)) {
             targets.add(row)
             const group = typeof row.closest === 'function' ? row.closest('[data-step-process]') : null
-            if (group) targets.add(group)
+            if (group && !reasoningGroups.has(group)) targets.add(group)
           }
         }
       }

@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'))
-const ownName = pkg.name // @aiwayds/dsh-orchestrator
+const ownName = pkg.name // @fjlegend/dsh-orchestrator
 
 const work = mkdtempSync(path.join(tmpdir(), 'dsh-orchestrator-smoke-'))
 const home = path.join(work, 'dsh-home')

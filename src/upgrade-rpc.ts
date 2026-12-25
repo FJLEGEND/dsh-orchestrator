@@ -32,9 +32,9 @@ export const UPGRADE_API_PATH = '/api/dsh-orchestrator/upgrade'
 const METHOD = UPGRADE_API_PATH.slice('/api/'.length)
 
 /** This package's own name; the chip checks and upgrades exactly this package. */
-const PACKAGE_NAME = '@aiwayds/dsh-orchestrator'
+const PACKAGE_NAME = '@fjlegend/dsh-orchestrator'
 /** dist-tags is a tiny stable document; the full packument is megabytes. */
-const DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@aiwayds%2fdsh-orchestrator/dist-tags'
+const DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@fjlegend%2fdsh-orchestrator/dist-tags'
 const CHECK_TIMEOUT_MS = 8000
 const RUN_TIMEOUT_MS = 10 * 60 * 1000
 /** The node_modules layout this profile's tree was installed with; a mismatch refuses the run. */

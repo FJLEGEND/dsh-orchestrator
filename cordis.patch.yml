@@ -2,5 +2,5 @@
 # The row injects the host's `llm` service before the plugin's apply() runs.
 - insert:
     - id: dsh-orchestrator
-      name: '@aiwayds/dsh-orchestrator'
+      name: '@fjlegend/dsh-orchestrator'
       inject: [llm]

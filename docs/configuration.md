@@ -65,7 +65,7 @@ The same thing as YAML (profile `cordis.patch.yml`):
 
 ```yaml
 - id: dsh-orchestrator
-  name: '@aiwayds/dsh-orchestrator'
+  name: '@fjlegend/dsh-orchestrator'
   config:
     enabled: true
     planner:  { provider: opencode-go, model: hy4-flash-free, effort: high }

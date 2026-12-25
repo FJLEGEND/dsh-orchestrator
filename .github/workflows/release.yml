@@ -19,7 +19,7 @@ jobs:
     name: Gate, Smoke & Publish
     # Only the upstream repo publishes; forks skip this job (and the release
     # job below is skipped with it via needs).
-    if: github.repository == 'fan56/dsh-orchestrator'
+    if: github.repository == 'FJLEGEND/dsh-orchestrator'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -157,7 +157,7 @@ jobs:
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           npm version "${TAG_VERSION}" --no-git-tag-version --allow-same-version
-          echo "publishing @aiwayds/dsh-orchestrator@${TAG_VERSION} (tag ${GITHUB_REF_NAME})"
+          echo "publishing @fjlegend/dsh-orchestrator@${TAG_VERSION} (tag ${GITHUB_REF_NAME})"
 
       - name: Publish to npm
         # Idempotent: if the version is already on the registry, warn and
@@ -184,8 +184,8 @@ jobs:
             *) NPM_TAG="latest" ;;
           esac
           echo "npm dist-tag: ${NPM_TAG}"
-          if npm view "@aiwayds/dsh-orchestrator@${TAG_VERSION}" version >/dev/null 2>&1; then
-            echo "::warning::@aiwayds/dsh-orchestrator@${TAG_VERSION} is already on npm — skipping publish"
+          if npm view "@fjlegend/dsh-orchestrator@${TAG_VERSION}" version >/dev/null 2>&1; then
+            echo "::warning::@fjlegend/dsh-orchestrator@${TAG_VERSION} is already on npm — skipping publish"
             exit 0
           fi
           set +e
@@ -213,14 +213,14 @@ jobs:
         run: |
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           for attempt in $(seq 1 30); do
-            if npm view "@aiwayds/dsh-orchestrator@${TAG_VERSION}" version >/dev/null 2>&1; then
-              echo "verified: @aiwayds/dsh-orchestrator@${TAG_VERSION} is visible on the registry (attempt ${attempt})"
+            if npm view "@fjlegend/dsh-orchestrator@${TAG_VERSION}" version >/dev/null 2>&1; then
+              echo "verified: @fjlegend/dsh-orchestrator@${TAG_VERSION} is visible on the registry (attempt ${attempt})"
               exit 0
             fi
             echo "attempt ${attempt}/30: not visible yet; waiting 10s"
             sleep 10
           done
-          echo "::error::publish reported success but npm view never saw @aiwayds/dsh-orchestrator@${TAG_VERSION} after ~5 min — inspect the registry manually before trusting this release"
+          echo "::error::publish reported success but npm view never saw @fjlegend/dsh-orchestrator@${TAG_VERSION} after ~5 min — inspect the registry manually before trusting this release"
           exit 1
 
   release:

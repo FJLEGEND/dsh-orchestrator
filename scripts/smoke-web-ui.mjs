@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Real Web UI smoke: boots a scratch `dsh` profile with `dsh-web-app` +
- * `@aiwayds/dsh-orchestrator`, opens the served Web UI in headless Chrome over
+ * `@fjlegend/dsh-orchestrator`, opens the served Web UI in headless Chrome over
  * raw CDP (zero npm test dependencies), navigates to the Orchestrator sidebar
  * panel, and verifies that the Planner/Executor Provider dropdowns populate
  * from the real host `remote.models.catalog()` without `catalogError`.

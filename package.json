@@ -1,7 +1,7 @@
 {
-  "name": "@aiwayds/dsh-orchestrator",
+  "name": "@fjlegend/dsh-orchestrator",
   "version": "1.15.0",
-  "description": "A strong model plans and reviews; a cheap model does the work.",
+  "description": "A strong model plans and reviews; a cheap model does the work. FJLEGEND fork: native Think rows stay visible for DSH built-in reasoning translation.",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -17,13 +17,16 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fan56/dsh-orchestrator.git"
+    "url": "git+https://github.com/FJLEGEND/dsh-orchestrator.git"
   },
-  "homepage": "https://github.com/fan56/dsh-orchestrator#readme",
+  "homepage": "https://github.com/FJLEGEND/dsh-orchestrator#readme",
   "bugs": {
-    "url": "https://github.com/fan56/dsh-orchestrator/issues"
+    "url": "https://github.com/FJLEGEND/dsh-orchestrator/issues"
   },
   "author": "fliu56",
+  "contributors": [
+    "FJLEGEND"
+  ],
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
   },
@@ -47,6 +50,7 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",
+    "LOCAL-PATCH.md",
     "icon.svg"
   ],
   "scripts": {

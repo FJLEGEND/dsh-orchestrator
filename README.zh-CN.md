@@ -1,22 +1,20 @@
 <div align="center">
   <img src="icon.svg" width="72" height="72" alt="Orchestrator 图标">
-  <h1 align="center">@aiwayds/dsh-orchestrator</h1>
+  <h1 align="center">@fjlegend/dsh-orchestrator</h1>
   <p><strong>强模型想，便宜模型写。</strong><br>给 DeepSeek Harness 的 planner → executor → review 循环。</p>
   <p>
-    <a href="https://www.npmjs.com/package/@aiwayds/dsh-orchestrator"><img src="https://img.shields.io/npm/v/@aiwayds/dsh-orchestrator" alt="npm 版本"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/actions/workflows/ci.yml"><img src="https://github.com/fan56/dsh-orchestrator/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/blob/master/package.json"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
-    <a href="https://github.com/fan56/dsh-orchestrator/stargazers"><img src="https://img.shields.io/github/stars/fan56/dsh-orchestrator" alt="GitHub stars"></a>
+    <a href="https://github.com/FJLEGEND/dsh-orchestrator/blob/main/package.json"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
   </p>
   <p><a href="README.md">English</a> | 简体中文</p>
 </div>
 
-<div align="center">
-  <h3>觉得有用，就去 GitHub <a href="https://github.com/fan56/dsh-orchestrator/stargazers">点个 Star</a>；<br>想看作者的其他分享，关注<a href="https://xhslink.cn/o/Qf1iWPJZiM">作者小红书主页</a>。</h3>
-</div>
+> **Fork 说明**：本项目是基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0` 的独立维护分支，包名为 `@fjlegend/dsh-orchestrator`，遵循原项目的 Apache-2.0 许可。原项目及其内容归原作者所有。
+>
+> 与上游相比，本分支在 Orchestrator 阶段保留 DSH 原生的 Think / 思考行，因此可以展开查看完整思考并使用 DSH 内置的「思考过程翻译」；回复与工具调用行仍由阶段卡片承载。其余功能与上游一致。
 
 ## 功能亮点
 
+- **保留原生完整思考与内置翻译。** Orchestrator 阶段不再隐藏 DSH 原生 Think 行；回复和工具调用仍折叠到阶段卡片，不重复展示。
 - **贵模型只动脑，执行交给便宜模型。** Planner 不跑命令、不写文件（可写长期记忆），只负责阅读、提问、写计划并评审；文件、命令、测试由 Executor 执行。
 - **每份计划都过评审。** 干完由 Planner 对照计划验收，不合格自动打回重做——默认最多 10 次，硬上限 20 次。
 - **动手前先把需求问清。** 访谈类技能（grilling、domain modeling、wayfinder）让 Planner 先问明白「到底要什么」，再写计划。
@@ -40,21 +38,20 @@ Planner 先提问，再出计划。
 
 Executor 按计划执行，进度可见。
 
-## 一键安装
+## 安装
 
-选你的版本，复制一条命令：
-
-**Web**
+本仓库目前通过 GitHub 分发，尚未发布到 npm。克隆后本地安装：
 
 ```bash
-dsh plugin --profile web add @aiwayds/dsh-orchestrator
+git clone https://github.com/FJLEGEND/dsh-orchestrator.git
+cd dsh-orchestrator
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm build
+dsh plugin --profile desktop add "link:$(pwd)"
 ```
 
-**Desktop**
-
-```bash
-dsh plugin --profile desktop add @aiwayds/dsh-orchestrator
-```
+Windows 用户把 `link:$(pwd)` 换成仓库绝对路径（例如 `link:D:/path/to/dsh-orchestrator`）；Web 配置将 `--profile desktop` 改为 `--profile web`。也可以直接在 DSH 的插件页添加本地目录。
 
 装完重启应用即可。
 
@@ -82,7 +79,5 @@ dsh plugin --profile desktop add @aiwayds/dsh-orchestrator
 ---
 
 <div align="center">
-  <p><strong>如果这套循环帮你省下了时间</strong></p>
-  <p><a href="https://github.com/fan56/dsh-orchestrator/stargazers">去 GitHub 点个 Star</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">关注作者小红书主页</a></p>
-  <p><sub>Apache-2.0 License · <a href="https://github.com/fan56/dsh-orchestrator">fan56/dsh-orchestrator</a></sub></p>
+  <p><sub>Apache-2.0 License · <a href="https://github.com/FJLEGEND/dsh-orchestrator">FJLEGEND/dsh-orchestrator</a> · 基于 <a href="https://github.com/fan56/dsh-orchestrator">fan56/dsh-orchestrator</a></sub></p>
 </div>

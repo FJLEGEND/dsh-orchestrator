@@ -488,7 +488,7 @@ export const ORCHESTRATOR_REASONING: NonNullable<LlmResolvedModelInfo['reasoning
 export function describeOrchestratorError(phase: string, error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error)
   if (detail.includes('Receiver must be an instance of class Session')) {
-    return `dsh-orchestrator (${phase}) failed: ${detail} — @aiwayds/dsh-orchestrator loaded a different @deepseek-ai/dsh-session instance than the host (remove any nested node_modules/@deepseek-ai inside the plugin or cross-host pnpm link, then restart).`
+    return `dsh-orchestrator (${phase}) failed: ${detail} — @fjlegend/dsh-orchestrator loaded a different @deepseek-ai/dsh-session instance than the host (remove any nested node_modules/@deepseek-ai inside the plugin or cross-host pnpm link, then restart).`
   }
   return `dsh-orchestrator (${phase}) failed: ${detail}`
 }
@@ -2411,7 +2411,7 @@ export default class Orchestrator extends Service {
 
     ctx.inject(['commands'], (commandCtx) => {
       commandCtx.commands.register({
-        definitionId: '@aiwayds/dsh-orchestrator' as CommandDefinitionId,
+        definitionId: '@fjlegend/dsh-orchestrator' as CommandDefinitionId,
         name: 'orchestrator',
         description: 'Planner → executor loop: on [combo] | off | status | ui | config',
         input: { hint: '[on [combo]|off|status|ui|config]' },
