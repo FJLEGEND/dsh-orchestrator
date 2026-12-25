@@ -1,3 +1,4 @@
+// Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (rework-rate counter cases and stateVersion 17). See NOTICE.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -185,6 +186,41 @@ test('switches and the timeline fold from the role records, capped at twenty', (
   }
   assert.equal(state.history.length, 20)
   assert.equal(state.history.at(-1)?.role, 'executor')
+})
+
+test('totalRounds and reworkRounds count Planner→Executor handoffs since activation', () => {
+  let state = fold([role({ role: 'planner', reason: 'activate' })])
+  assert.equal(state.totalRounds, 0)
+  assert.equal(state.reworkRounds, 0)
+
+  // First handoff: reviewRound 0 is the initial implementation round, not a rework.
+  state = fold([roleEv({ role: 'executor', reason: 'handoff', plan: '# p', notes: null, reviewRound: 0, prev: 'planner', selection: EXECUTOR })], state)
+  assert.equal(state.totalRounds, 1)
+  assert.equal(state.reworkRounds, 0)
+
+  // Review returns to the planner without starting a round.
+  state = fold([roleEv({ role: 'planner', reason: 'review', plan: '# p', notes: null, reviewRound: 0, prev: 'executor', selection: PLANNER })], state)
+  assert.equal(state.totalRounds, 1)
+  assert.equal(state.reworkRounds, 0)
+
+  // Every later handoff with reviewRound > 0 is a rework round.
+  state = fold([roleEv({ role: 'executor', reason: 'handoff', plan: '# p', notes: null, reviewRound: 1, prev: 'planner', selection: EXECUTOR })], state)
+  assert.equal(state.totalRounds, 2)
+  assert.equal(state.reworkRounds, 1)
+  state = fold([roleEv({ role: 'executor', reason: 'handoff', plan: '# p', notes: null, reviewRound: 2, prev: 'planner', selection: EXECUTOR })], state)
+  assert.equal(state.totalRounds, 3)
+  assert.equal(state.reworkRounds, 2)
+
+  // A user reset clears the plan/review round but keeps this activation's round counters.
+  state = fold([roleEv({ role: 'planner', reason: 'user', plan: null, notes: null, reviewRound: 0, prev: 'executor', selection: PLANNER })], state)
+  state = fold([roleEv({ role: 'executor', reason: 'handoff', plan: '# q', notes: null, reviewRound: 0, prev: 'planner', selection: EXECUTOR })], state)
+  assert.equal(state.totalRounds, 4)
+  assert.equal(state.reworkRounds, 2)
+
+  // A fresh activation starts the counters over, like switches/history.
+  state = fold([role({ role: 'planner', reason: 'activate' })], state)
+  assert.equal(state.totalRounds, 0)
+  assert.equal(state.reworkRounds, 0)
 })
 
 test('the projection publishes a client view: wire schema, host-only fields dropped, identity kept', () => {
@@ -544,7 +580,7 @@ test('an abort while the loop is inactive (no plan) never reaches the guard pred
 })
 
 test('v8 activeCard & whole-session fields track latestTool, asks, todos, replies, running, and session totals', () => {
-  assert.equal(roleProjectionDefinition.stateVersion, 16)
+  assert.equal(roleProjectionDefinition.stateVersion, 17)
   const initState = roleProjectionDefinition.init({} as never, 0 as never)
   assert.equal(initState.activeCard, null)
   assert.equal(initState.sessionSteps, 0)

@@ -6,10 +6,11 @@
 
 ## 本 fork 改了什么
 
-除包身份外，本 fork 有两项功能改动：
+除包身份外，本 fork 有三项功能改动：
 
 1. **Orchestrator 阶段保留 DSH 原生 Think / 思考行**（让完整思考与 DSH 内置翻译可用）。
 2. **自动检查原包更新**：插件设置页打开时会自动请求 npm 上原包 `@aiwayds/dsh-orchestrator` 的 `latest`，与 fork 基线 `UPSTREAM_BASELINE_VERSION`（当前 `1.15.0`）比较，在设置页头部显示「原包 v1.15.0 · 已是最新」或「原包 v1.15.0 → vX.Y.Z」徽标。它和本包自己的更新检查共用 `upgrade-rpc` 的一次 `check` 请求（`upstream` 字段），只读查询 npm registry，不会自动安装或修改任何东西。
+3. **返工率**：投影新增 `totalRounds` / `reworkRounds` 计数器（`stateVersion` 16 → 17），在当前激活内每次 Planner→Executor `handoff` 计一轮；`reviewRound > 0` 的后续交接计为返工；新的 `activate` 会重开计数。底部 Orchestrator 状态条显示 `返工 {rework}/{total} · {percent}%`（有交接后出现），「详情 → Activity」显示「返工率 P%（返工 R 次 / 交接 T 次）」并带口径说明。该口径是「复核后再次派工」，不等同于逐任务验收失败率；用户在新需求下的再次派工也会按 `reviewRound > 0` 计入。
 
 ### 原生思考显示的实现位置
 
@@ -20,6 +21,7 @@
 - `client/index.js` `DOCK_CSS`：隐藏规则去掉 `[data-orchestrator-muted][data-chat-group-part="reasoning"]`，保留 response、tool-call、step-process 三项。
 - `src/test/client.test.ts`：更新静音相关断言，新增「含 reasoning 的混合分组保持可见、仅含工具的分组仍隐藏」等用例。
 - `src/upgrade-rpc.ts` / `client/index.js`：`check` 增加 `upstream: { name, baseline, latest, updateAvailable }`（`UPSTREAM_PACKAGE_NAME = '@aiwayds/dsh-orchestrator'`、`UPSTREAM_BASELINE_VERSION = '1.15.0'`）；原包查询与本包查询互相独立，本包未发布 npm 时仍能显示原包状态，原包查询失败时只是隐藏原包徽标、不影响本包检查。`src/test/upgrade-rpc.test.ts` 与 `src/test/client.test.ts` 已补相应用例。
+- `src/projection.ts` / `src/types.ts` / `client/index.js`：新增 `totalRounds` / `reworkRounds` 计数器与 `reworkRateOf()`；`OrchestratorDock` 增加 `data-metric="rework"` 徽标，`OrchestratorInspector` 的 Activity 页签增加 `data-role="rework-rate"` 行（无交接时显示空状态）。`src/test/projection.test.ts` 覆盖计数、`reviewRound > 0` 口径、user 重置与新激活清零；`src/test/client.test.ts` 覆盖百分比、空状态、dock/Inspector 渲染与中英文字典。
 - 包身份改为 `@fjlegend/dsh-orchestrator`：`package.json`、`cordis.patch.yml`、客户端 bundle id / `ROW_KEY`、OpenTUI `PLUGIN_ID`、Host 的 `ORCHESTRATOR_PLUGIN_ID` / `definitionId`、自更新包名、脚本与文档。
 
 ### 为兼容已有会话/配置而保留的内部标识
@@ -32,9 +34,10 @@
 
 - `node --check client/index.js` 通过。
 - `tsc --noEmit -p tsconfig.json` 通过。
-- `node --test lib/test/client.test.js`：306/306 通过（含原包更新徽标用例）。
+- `node --test lib/test/client.test.js`：310/310 通过（含原包更新徽标与返工率用例）。
+- `node --test lib/test/projection.test.js`：通过（含返工轮次计数新用例）。
 - `node --test lib/test/upgrade-rpc.test.js`：29/29 通过（含原包更新与独立失败隔离用例）。
-- 全量 `node --test "lib/test/*.test.js"`：819 项中 812 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关。
+- 全量 `node --test "lib/test/*.test.js"`：824 项中 817 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关。
 
 ## 构建与测试
 

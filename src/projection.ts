@@ -1,6 +1,7 @@
 /**
  * Pure fold of the `orchestrator` projection. No runtime dsh imports so the
  * unit tests (`src/test/`) run against the compiled output with `node --test`.
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (rework-round counters; stateVersion 17). See NOTICE.
  */
 import { z } from 'zod'
 import type { ZodType } from 'zod'
@@ -188,6 +189,8 @@ const roleUnitStateObject = z.object({
   lastStepText: z.string(),
   lastStepAsked: z.boolean(),
   switches: z.number().int().nonnegative(),
+  totalRounds: z.number().int().nonnegative(),
+  reworkRounds: z.number().int().nonnegative(),
   activity: activitySchema,
   phase: activitySchema,
   activeCard: phaseCardSchema.nullable(),
@@ -729,6 +732,8 @@ function sameView(left: OrchestratorView, right: OrchestratorView): boolean {
     && left.sessionSteps === right.sessionSteps
     && left.running === right.running
     && left.switches === right.switches
+    && left.totalRounds === right.totalRounds
+    && left.reworkRounds === right.reworkRounds
     && sameActivity(left.activity, right.activity)
     && sameActivity(left.sessionActivity, right.sessionActivity)
     // `phase` is the live card's own counter source, so it is part of what the
@@ -788,7 +793,8 @@ export const roleProjectionDefinition = {
   // 13 → 14: optional per-round `thoughts` on `PhaseCardSnapshot` and `PhaseLogEntry` for reasoning-only rounds.
   // 14 → 15: planner `todo/write` now folds into `activeCard.todos` while `sessionTodos` stays strictly isolated to executor.
   // 15 → 16: optional `time` and `round` metadata on `PhaseReply` entries (`replies` & `thoughts`) for per-round timeline rendering.
-  stateVersion: 16,
+  // 16 → 17: `totalRounds` / `reworkRounds` counters track Planner→Executor handoffs for the rework-rate display.
+  stateVersion: 17,
   stateSchema: roleUnitStateSchema,
   /**
    * Publish the fold to the client. Without `wire` the unit is host-only: the
@@ -816,6 +822,8 @@ export const roleProjectionDefinition = {
     lastStepText: '',
     lastStepAsked: false,
     switches: 0,
+    totalRounds: 0,
+    reworkRounds: 0,
     history: [],
     activity: emptyActivity(),
     phase: emptyActivity(),
@@ -845,6 +853,9 @@ export const roleProjectionDefinition = {
       const activating = record.role !== null && (record.reason === 'activate' || record.prev === null)
       const switched = record.prev !== null && record.role !== null && record.prev !== record.role
       const switches = activating ? 0 : state.switches + (switched ? 1 : 0)
+      const countsRound = !activating && record.role === 'executor' && record.reason === 'handoff'
+      const totalRounds = activating ? 0 : state.totalRounds + (countsRound ? 1 : 0)
+      const reworkRounds = activating ? 0 : state.reworkRounds + (countsRound && record.reviewRound > 0 ? 1 : 0)
       const history = [...(activating ? [] : state.history), { role: record.role, reason: record.reason, at: event.time }].slice(-20)
       // A record that opens a fresh user turn restarts the activity counters;
       // handoffs and progress returns continue the same turn.
@@ -940,6 +951,8 @@ export const roleProjectionDefinition = {
         lastStepText: '',
         lastStepAsked: false,
         switches,
+        totalRounds,
+        reworkRounds,
         history,
         activity: resetActivity ? emptyActivity() : state.activity,
         // A phase closes here: the card's snapshot was frozen into the record

@@ -1,4 +1,6 @@
 /**
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (rework-round counters on RoleUnitState). See NOTICE.
+ *
  * `plugin:dsh-orchestrator/role` — the logged collaboration state of the planner →
  * executor → review loop (spec: wayfinder ticket 004 v2).
  *
@@ -268,6 +270,10 @@ export interface RoleUnitState extends RoleEvent {
   lastStepAsked: boolean
   /** Role changes since activation (planner ⇄ executor), for the status bar. */
   switches: number
+  /** Planner→Executor handoffs since activation: the first round plus every subsequent round. */
+  totalRounds: number
+  /** Handoffs with reviewRound > 0 since activation (a further round after a plan already existed). */
+  reworkRounds: number
   /** Last transitions, oldest first, capped by the projection. */
   history: RoleTransition[]
   /** Tool / failure / reasoning counts since the last user message. */

@@ -28,8 +28,14 @@ Modifications made by FJLEGEND relative to upstream v1.15.0:
   and compares its latest release with UPSTREAM_BASELINE_VERSION, showing an
   "upstream" update chip independently of this fork's own (unpublished) npm
   status. This is a read-only check; it never installs or changes anything.
-- src/test/client.test.ts: updated mute-related assertions and added cases
-  for reasoning rows, mixed/step-only groups and the upstream update chip.
+- src/projection.ts, src/types.ts and client/index.js: added totalRounds and
+  reworkRounds counters to the orchestrator projection state (stateVersion
+  16 -> 17), plus reworkRateOf() and a rework-rate metric in the dock and the
+  Inspector Activity tab. Rework means a Planner→Executor handoff after the
+  first round (reviewRound > 0) within the current activation.
+- src/test/client.test.ts, src/test/projection.test.ts and
+  src/test/ui-surface.test.ts: updated/added cases for native reasoning rows,
+  mixed/step-only groups, the upstream update chip and rework-rate counters.
 - README.md, README.zh-CN.md, detail/DETAIL.md, detail/DETAIL.zh-CN.md,
   docs/configuration.md, docs/configuration.zh-CN.md, docs/ci-release.md,
   LOCAL-PATCH.md, scripts/smoke-boot.mjs, scripts/smoke-web-ui.mjs and

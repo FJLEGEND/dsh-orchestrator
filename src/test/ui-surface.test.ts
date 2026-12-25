@@ -1,3 +1,4 @@
+// Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (view fixture includes the new round counters). See NOTICE.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -35,6 +36,8 @@ function makeView(overrides: Partial<OrchestratorView> = {}): OrchestratorView {
     executorSteps: 0,
     turnSteps: 0,
     switches: 1,
+    totalRounds: 0,
+    reworkRounds: 0,
     history: [],
     activity: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 0, byTool: {} },
     phase: { toolCalls: 0, toolFailures: 0, reasoningBlocks: 0, byTool: {} },

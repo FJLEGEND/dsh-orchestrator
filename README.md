@@ -16,6 +16,7 @@
 
 - **Native reasoning and built-in translation preserved.** Orchestrator phases no longer hide DSH's native Think rows; replies and tool calls remain folded into the phase cards, with no duplication.
 - **Automatic upstream update check.** Opening the plugin settings page also queries npm's `latest` for the original package `@aiwayds/dsh-orchestrator` and compares it with this fork's baseline (1.15.0). When newer, it shows `upstream v1.15.0 → vX.Y.Z` — no manual npm lookup needed.
+- **Rework rate at a glance.** The bottom Orchestrator dock shows `rework 3/4 · 75%`, and Details → Activity shows `Rework rate 75% (3 rework / 4 handoffs)`. Counted per Planner→Executor handoff in the current activation: the first round is not rework; later handoffs with `reviewRound > 0` are.
 - **Strong model plans, cheap model works.** The planner does not run commands or write files (it can write long-term memory): it reads, asks, writes the plan and reviews. Files, commands and tests are carried out by the executor.
 - **Every plan is reviewed.** The planner checks the result against the plan and sends it back when it is not good enough — up to 10 send-backs by default, 20 at most.
 - **Requirements first.** Interview-style skills (grilling, domain modeling, wayfinder) make the planner pin down what is actually wanted before any code moves.

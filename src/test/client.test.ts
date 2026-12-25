@@ -85,6 +85,7 @@ interface Mod {
     mutePhaseReplies: (container: unknown) => void
     activityOf: (raw: unknown) => { toolCalls: number, toolFailures: number, reasoningBlocks: number, byTool: Record<string, number> }
     sessionActivityOf: (raw: unknown) => { toolCalls: number, toolFailures: number, reasoningBlocks: number, byTool: Record<string, number> }
+    reworkRateOf?: (raw: unknown) => { total: number, rework: number, percent: number } | null
     sessionTodosOf: (raw: unknown) => { no: number, text: string, status: string }[]
     selectionPartsOf: (selection: unknown) => { model: string, effort: string }
     dockTaskBadgeOf: (raw: unknown, todos: unknown[], isRunning: boolean, t: Translate) => { kind: string, state: string, text: string }
@@ -7886,5 +7887,80 @@ describe('per-round reply metadata (time & round)', () => {
     assert.equal(propsOf(inspEl, 'dsh-orc-replyRound').length, 2)
     assert.ok(inspTexts.some(s => s.includes('replyRound') && s.includes('"2"')))
     assert.ok(inspTexts.some(s => s.includes('replyRound') && s.includes('"6"')))
+  })
+})
+
+describe('rework rate statistics', () => {
+  const tParams: Translate = (key, params) => key + JSON.stringify(params ?? {})
+
+  it('reworkRateOf computes the percentage from the round counters and ignores missing or invalid data', () => {
+    assert.deepEqual(__test.reworkRateOf!({ totalRounds: 4, reworkRounds: 3 }), { total: 4, rework: 3, percent: 75 })
+    assert.deepEqual(__test.reworkRateOf!({ totalRounds: 3, reworkRounds: 0 }), { total: 3, rework: 0, percent: 0 })
+    assert.deepEqual(__test.reworkRateOf!({ totalRounds: 3, reworkRounds: 99 }), { total: 3, rework: 3, percent: 100 })
+    assert.equal(__test.reworkRateOf!({ totalRounds: 0, reworkRounds: 0 }), null)
+    assert.equal(__test.reworkRateOf!(null), null)
+    assert.equal(__test.reworkRateOf!({ role: 'planner' }), null)
+    assert.deepEqual(__test.reworkRateOf!({ totalRounds: 2 }), { total: 2, rework: 0, percent: 0 })
+  })
+
+  it('dock shows the rework-rate metric once a Planner→Executor handoff exists', () => {
+    const raw = {
+      role: 'planner',
+      reason: 'review',
+      plan: '# p',
+      reviewRound: 2,
+      selection: { provider: 'p', model: 'm' },
+      running: false,
+      switches: 4,
+      totalRounds: 4,
+      reworkRounds: 3,
+      sessionSteps: 10,
+      sessionActivity: { toolCalls: 10, toolFailures: 0, reasoningBlocks: 2, byTool: {} },
+      history: [],
+      phaseLog: [],
+      activeCard: null,
+    }
+    mod.apply(fakeContext().ctx)
+    resetFakeState()
+    const dock = renderWithState(() => __test.OrchestratorDock({ t: tParams, useProjection: () => raw }))
+    const metric = propsOf(dock, 'dsh-orc-metric').find(p => p['data-metric'] === 'rework')
+    assert.ok(metric, 'dock renders a rework metric after a handoff')
+    assert.equal(metric!['data-rework-rate'], '75')
+    assert.ok(textsOf(dock).some(text => text.includes('dockRework') && text.includes('"percent":"75"') && text.includes('"rework":"3"') && text.includes('"total":"4"')))
+  })
+
+  it('Inspector Activity tab renders rework rate and a clear empty state before the first handoff', () => {
+    mod.apply(fakeContext().ctx)
+    const raw = {
+      role: 'planner', reason: 'review', running: false, switches: 2,
+      totalRounds: 4, reworkRounds: 1,
+      sessionActivity: { toolCalls: 5, toolFailures: 0, reasoningBlocks: 1, byTool: {} },
+      history: [], phaseLog: [],
+    }
+    resetFakeState()
+    const el = renderWithState(() => __test.OrchestratorInspector({ raw, t: tParams, tab: 'activity', onTab: () => {}, onClose: () => {} }))
+    const rate = propsOf(el, 'dsh-orc-cardMetrics').find(p => p['data-role'] === 'rework-rate')
+    assert.ok(rate, 'Inspector activity tab renders the rework-rate row')
+    assert.equal(rate!['data-rework-rate'], '25')
+    assert.ok(textsOf(el).some(text => text.includes('reworkRateSummary') && text.includes('"percent":"25"') && text.includes('"rework":"1"') && text.includes('"total":"4"')))
+
+    resetFakeState()
+    const emptyEl = renderWithState(() => __test.OrchestratorInspector({ raw: { ...raw, totalRounds: 0, reworkRounds: 0 }, t: tParams, tab: 'activity', onTab: () => {}, onClose: () => {} }))
+    const emptyRate = propsOf(emptyEl, 'dsh-orc-cardMetrics').find(p => p['data-role'] === 'rework-rate')
+    assert.ok(emptyRate, 'Inspector shows the empty rework-rate row too')
+    assert.equal(emptyRate!['data-rework-rate'], '')
+    assert.ok(textsOf(emptyEl).some(text => text.includes('reworkRateNone')))
+  })
+
+  it('ships rework-rate labels and placeholders in both locales', () => {
+    for (const locale of ['zh', 'en'] as const) {
+      for (const key of ['dockRework', 'reworkRateSummary', 'reworkRateNone', 'reworkRateHint']) {
+        assert.ok(__test.dictionaries[locale]?.[key], `missing ${locale}.${key}`)
+      }
+      for (const key of ['rework', 'total', 'percent']) {
+        assert.match(__test.dictionaries[locale]!.dockRework!, new RegExp(`\\{${key}\\}`))
+        assert.match(__test.dictionaries[locale]!.reworkRateSummary!, new RegExp(`\\{${key}\\}`))
+      }
+    }
   })
 })

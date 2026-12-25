@@ -356,6 +356,10 @@ window.__ModuleLoader__.load({
         dockPlanReviewing: '复核中',
         dockTotalTools: '工具 {count}',
         dockTotalSteps: '{steps} 步',
+        dockRework: '返工 {rework}/{total} · {percent}%',
+        reworkRateSummary: '返工率 {percent}%（返工 {rework} 次 / 交接 {total} 次）',
+        reworkRateNone: '返工率 —（尚无 Planner→Executor 交接）',
+        reworkRateHint: '统计口径：每次 Planner→Executor 交接算一轮；首轮之外（reviewRound > 0）的后续交接算返工。',
         dockThinkDefault: '默认',
         dockSessionActivityTitle: '当前会话汇总',
         dockSessionActivityTotal: '工具 {commands} · 失败 {failures} · 步骤 {steps} · 思考块 {blocks}',
@@ -701,6 +705,10 @@ window.__ModuleLoader__.load({
         dockPlanReviewing: 'Reviewing',
         dockTotalTools: '{count} tools',
         dockTotalSteps: '{steps} steps',
+        dockRework: 'rework {rework}/{total} · {percent}%',
+        reworkRateSummary: 'Rework rate {percent}% ({rework} rework / {total} handoffs)',
+        reworkRateNone: 'Rework rate — (no Planner→Executor handoff yet)',
+        reworkRateHint: 'Counted per Planner→Executor handoff: the first round is not rework; later handoffs with reviewRound > 0 are.',
         dockThinkDefault: 'default',
         dockSessionActivityTitle: 'Session totals',
         dockSessionActivityTotal: '{commands} tools · {failures} failed · {steps} steps · {blocks} thinking blocks',
@@ -4118,6 +4126,20 @@ window.__ModuleLoader__.load({
       return normalizeActivity(hasSession ? raw.sessionActivity : (raw !== null && typeof raw === 'object' ? raw.activity : {}))
     }
 
+    /**
+     * Rework rate since the current activation: Planner→Executor handoffs with
+     * reviewRound > 0 divided by all handoffs (the initial round 0 included).
+     * Returns null until the first handoff, and tolerates older payloads that
+     * predate the counters.
+     */
+    function reworkRateOf(raw) {
+      const total = raw !== null && typeof raw === 'object' && Number.isInteger(raw.totalRounds) && raw.totalRounds > 0 ? raw.totalRounds : 0
+      if (total === 0) return null
+      const rawRework = raw !== null && typeof raw === 'object' && Number.isInteger(raw.reworkRounds) && raw.reworkRounds > 0 ? raw.reworkRounds : 0
+      const rework = Math.min(rawRework, total)
+      return { total, rework, percent: Math.round((rework / total) * 100) }
+    }
+
     /** Whole-session Todo list (falls back to activeCard todos or parsed plan steps). */
     function sessionTodosOf(raw) {
       if (raw !== null && typeof raw === 'object' && Array.isArray(raw.sessionTodos) && raw.sessionTodos.length > 0) {
@@ -6650,6 +6672,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
       const planText = typeof raw.plan === 'string' ? raw.plan.trim() : ''
       const notesText = typeof raw.notes === 'string' ? raw.notes.trim() : ''
       const sessionAct = sessionActivityOf(raw)
+      const rework = reworkRateOf(raw)
       const filtered = allEntries
         .filter(entry => roleFilter === 'all' || entry.role === roleFilter)
         .slice()
@@ -6697,7 +6720,15 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
                   commands: String(sessionAct.toolCalls),
                   failures: String(sessionAct.toolFailures),
                   blocks: String(sessionAct.reasoningBlocks),
-                })))),
+                }))),
+              h('div', {
+                className: 'dsh-orc-cardMetrics',
+                'data-role': 'rework-rate',
+                'data-rework-rate': rework === null ? '' : String(rework.percent),
+                title: t('reworkRateHint'),
+              }, rework === null
+                ? t('reworkRateNone')
+                : t('reworkRateSummary', { rework: String(rework.rework), total: String(rework.total), percent: String(rework.percent) }))),
           history.length > 0
             ? h('div', { className: 'dsh-orc-drawerList' },
               ...history.map((item, idx) => {
@@ -6905,6 +6936,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
       const todos = sessionTodosOf(raw)
       const taskBadge = dockTaskBadgeOf(raw, todos, isRunning, t)
       const sessionAct = sessionActivityOf(raw)
+      const rework = reworkRateOf(raw)
       const totalSteps = Number.isInteger(raw.sessionSteps) && raw.sessionSteps >= 0
         ? raw.sessionSteps
         : (Number.isInteger(raw.turnSteps) && raw.turnSteps >= 0
@@ -6962,6 +6994,14 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
         }, dockIcon('tools'), t('dockTotalTools', { count: String(sessionAct.toolCalls) })),
         h('span', { className: 'dsh-orc-metric', 'data-metric': 'steps' },
           dockIcon('steps'), t('dockTotalSteps', { steps: String(totalSteps) })),
+        rework === null
+          ? null
+          : h('span', {
+            className: 'dsh-orc-metric',
+            'data-metric': 'rework',
+            'data-rework-rate': String(rework.percent),
+            title: t('reworkRateHint'),
+          }, dockIcon('steps'), t('dockRework', { rework: String(rework.rework), total: String(rework.total), percent: String(rework.percent) })),
         h('span', { className: 'dsh-orc-right' },
           h('span', {
             className: 'dsh-orc-modelWrap',
@@ -7423,7 +7463,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
         flowKindOf, reasoningTextOf, liveThinkTextOf, responseTextOf, liveResponseTextOf, sameReplyPreview, THINK_SPAN_BOUNDARY_KINDS,
         inspectorStore, OrchestratorInspector, phaseLogOf, inspectorReplyCountOf,
         CARD_FOLD_KEY, CARD_FOLD_KEYS, cardFoldStore,
-        activityOf, sessionActivityOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
+        activityOf, sessionActivityOf, reworkRateOf, sessionTodosOf, selectionPartsOf, dockTaskBadgeOf, phaseOf, toolPairs, mutedSummaries, MUTED_LIMIT, MUTED_CHARS,
         effortIds, modelOf, displayNameOf, modelLabelOf, createCatalog, scopedOf, overridesOf, applied, workspaceOps, leafAt, LEAF_PATHS, GLOBAL_SCOPE,
         ASK_STYLE_FIXED, askStyleParts, encodeAskStyle,
         EXTRA_TOOL_NAME_RE, EXTRA_TOOL_SPLIT, DANGEROUS_PLANNER_TOOLS, extraToolsOf, parseExtraToolsText,
