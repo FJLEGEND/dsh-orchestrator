@@ -1,4 +1,4 @@
-> **FJLEGEND fork**: An independent fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.15.0`, under the Apache-2.0 license. It keeps DSH's native Think rows visible inside Orchestrator phases for complete reasoning and DSH's built-in reasoning translation; everything else matches upstream.
+> **FJLEGEND fork**: An independent fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.16.0`, under the Apache-2.0 license. It keeps DSH's native Think rows visible inside Orchestrator phases for complete reasoning and DSH's built-in reasoning translation; everything else matches upstream.
 
 ![Orchestrator feature preview](preview.svg)
 

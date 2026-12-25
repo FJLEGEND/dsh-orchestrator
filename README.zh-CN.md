@@ -8,14 +8,14 @@
   <p><a href="README.md">English</a> | 简体中文</p>
 </div>
 
-> **Fork 说明**：本项目是基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0` 的独立维护分支，包名为 `@fjlegend/dsh-orchestrator`，遵循原项目的 Apache-2.0 许可。原项目及其内容归原作者所有。许可证全文见 [LICENSE](LICENSE)，归属与修改声明见 [NOTICE](NOTICE)。
+> **Fork 说明**：本项目是基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.16.0` 的独立维护分支，包名为 `@fjlegend/dsh-orchestrator`，遵循原项目的 Apache-2.0 许可。原项目及其内容归原作者所有。许可证全文见 [LICENSE](LICENSE)，归属与修改声明见 [NOTICE](NOTICE)。
 >
 > 与上游相比，本分支在 Orchestrator 阶段保留 DSH 原生的 Think / 思考行，因此可以展开查看完整思考并使用 DSH 内置的「思考过程翻译」；回复与工具调用行仍由阶段卡片承载。其余功能与上游一致。
 
 ## 功能亮点
 
 - **保留原生完整思考与内置翻译。** Orchestrator 阶段不再隐藏 DSH 原生 Think 行；回复和工具调用仍折叠到阶段卡片，不重复展示。
-- **自动检查原包更新。** 打开插件设置页时会额外查询 npm 上原包 `@aiwayds/dsh-orchestrator` 的 `latest`，与当前 fork 基线（1.15.0）比较；有新版本时显示「原包 v1.15.0 → v新版本」，不用手动去 npm 查。
+- **自动检查原包更新。** 打开插件设置页时会额外查询 npm 上原包 `@aiwayds/dsh-orchestrator` 的 `latest`，与当前 fork 基线（1.16.0）比较；有新版本时显示「原包 v1.16.0 → v新版本」，不用手动去 npm 查。
 - **返工率一眼可见。** 底部 Orchestrator 状态条会显示「返工 3/4 · 75%」，打开「详情 → Activity」可看到「返工率 75%（返工 3 次 / 交接 4 次）」。口径：当前激活内每次 Planner→Executor 交接算一轮，首轮不算返工，之后 `reviewRound > 0` 的再交接算返工。
 - **贵模型只动脑，执行交给便宜模型。** Planner 不跑命令、不写文件（可写长期记忆），只负责阅读、提问、写计划并评审；文件、命令、测试由 Executor 执行。
 - **每份计划都过评审。** 干完由 Planner 对照计划验收，不合格自动打回重做——默认最多 10 次，硬上限 20 次。

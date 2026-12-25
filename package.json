@@ -1,6 +1,6 @@
 {
   "name": "@fjlegend/dsh-orchestrator",
-  "version": "1.15.2",
+  "version": "1.16.0",
   "description": "A strong model plans and reviews; a cheap model does the work. FJLEGEND fork: native Think rows stay visible for DSH built-in reasoning translation.",
   "type": "module",
   "main": "./lib/index.js",
@@ -46,6 +46,7 @@
     "opentui",
     "locale/*.json",
     "detail",
+    "prompts",
     "skills",
     "cordis.patch.yml",
     "README.md",

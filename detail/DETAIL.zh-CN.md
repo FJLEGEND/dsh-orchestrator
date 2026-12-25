@@ -1,4 +1,4 @@
-> **FJLEGEND fork**：基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0`，遵循 Apache-2.0 许可。本分支在 Orchestrator 阶段保留 DSH 原生 Think 行，可使用完整思考与内置「思考过程翻译」；其余功能与上游一致。
+> **FJLEGEND fork**：基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.16.0`，遵循 Apache-2.0 许可。本分支在 Orchestrator 阶段保留 DSH 原生 Think 行，可使用完整思考与内置「思考过程翻译」；其余功能与上游一致。
 
 ![Orchestrator 功能预览](preview.zh.svg)
 

@@ -42,7 +42,7 @@ const DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@fjlegend%2fdsh-orch
 /** The original upstream package this fork tracks for update notices. */
 export const UPSTREAM_PACKAGE_NAME = '@aiwayds/dsh-orchestrator'
 /** The upstream release our fork currently incorporates. Bump this when merging a newer upstream release. */
-export const UPSTREAM_BASELINE_VERSION = '1.15.0'
+export const UPSTREAM_BASELINE_VERSION = '1.16.0'
 /** dist-tags of the original package — tiny and cache-friendly like our own. */
 const UPSTREAM_DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@aiwayds%2fdsh-orchestrator/dist-tags'
 const CHECK_TIMEOUT_MS = 8000

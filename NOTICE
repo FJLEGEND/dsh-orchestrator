@@ -1,6 +1,6 @@
 @fjlegend/dsh-orchestrator
 
-Original project: dsh-orchestrator (https://github.com/fan56/dsh-orchestrator), v1.15.0.
+Original project: dsh-orchestrator (https://github.com/fan56/dsh-orchestrator), v1.16.0.
 Original project Copyright (c) fliu56 and the dsh-orchestrator contributors.
 This fork's modifications Copyright (c) FJLEGEND and contributors.
 
@@ -8,7 +8,7 @@ Licensed under the Apache License, Version 2.0. See LICENSE.
 The upstream project did not ship a NOTICE file; this NOTICE is added by the fork
 maintainer to document attribution and changes.
 
-Modifications made by FJLEGEND relative to upstream v1.15.0:
+Modifications made by FJLEGEND relative to upstream v1.16.0:
 
 - Renamed the package from @aiwayds/dsh-orchestrator to @fjlegend/dsh-orchestrator
   and updated package metadata, repository links, documentation and tests.
