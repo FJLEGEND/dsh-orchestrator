@@ -36,6 +36,13 @@ git fetch upstream tag vX.Y.Z
 git merge --no-commit --no-ff vX.Y.Z
 ```
 
+若 github.com 超时或连接被重置，而浏览器 / GitHub API 可访问，通常是本机代理（WinINET）未被 git/curl 使用；可临时带上系统代理：
+
+```powershell
+git -c http.proxy=http://127.0.0.1:10808 fetch upstream tag vX.Y.Z
+git -c http.proxy=http://127.0.0.1:10808 push origin main
+```
+
 ### 2.2 备用：github.com 被重置时用 GitHub API 重建上游树
 
 `api.github.com` 通常仍可访问。下载 vX.Y.Z 的 tarball，在**上一次合并的上游基线提交**（例如 `305fe59` = v1.15.0）之上构造一个树内容等同上游发布的提交，再合并。这样 git 能做正确的三方合并，且 merge-base 仍是真实上游基线。
