@@ -8,7 +8,7 @@
   <p>English | <a href="README.zh-CN.md">简体中文</a></p>
 </div>
 
-> **Fork notice**: This is an independently maintained fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.15.0`, published under the package name `@fjlegend/dsh-orchestrator` and the original Apache-2.0 license. The upstream project and its content remain the property of its original author.
+> **Fork notice**: This is an independently maintained fork of [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) at `v1.15.0`, published under the package name `@fjlegend/dsh-orchestrator` and the original Apache-2.0 license. The upstream project and its content remain the property of its original author. See [LICENSE](LICENSE) for the full license text and [NOTICE](NOTICE) for attribution and modification notices.
 >
 > Compared with upstream, this fork keeps DSH's native Think / reasoning rows visible inside Orchestrator phases, so the complete reasoning and DSH's built-in reasoning translation stay available. Reply and tool-call rows are still collapsed into the phase cards. Everything else matches upstream.
 

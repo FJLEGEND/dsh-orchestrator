@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity updated). See NOTICE.
 /**
  * Real Web UI smoke: boots a scratch `dsh` profile with `dsh-web-app` +
  * `@fjlegend/dsh-orchestrator`, opens the served Web UI in headless Chrome over

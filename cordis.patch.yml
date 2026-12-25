@@ -1,3 +1,4 @@
+# Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package name updated). See NOTICE.
 # dsh-orchestrator bundle patch: mounts the Host plugin under a stable id.
 # The row injects the host's `llm` service before the plugin's apply() runs.
 - insert:

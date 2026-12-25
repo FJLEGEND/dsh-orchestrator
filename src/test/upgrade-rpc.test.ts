@@ -1,4 +1,6 @@
 /**
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (self-update package name updated in fixtures). See NOTICE.
+ *
  * The upgrade endpoint behind the settings page's version chip: envelope
  * validation, the check action against npmjs dist-tags, the run guard chain
  * (pnpm@10.33.0 profile, exact newer target, in-flight dedup), a stubbed-spawn

@@ -8,7 +8,7 @@
   <p><a href="README.md">English</a> | 简体中文</p>
 </div>
 
-> **Fork 说明**：本项目是基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0` 的独立维护分支，包名为 `@fjlegend/dsh-orchestrator`，遵循原项目的 Apache-2.0 许可。原项目及其内容归原作者所有。
+> **Fork 说明**：本项目是基于 [fan56/dsh-orchestrator](https://github.com/fan56/dsh-orchestrator) `v1.15.0` 的独立维护分支，包名为 `@fjlegend/dsh-orchestrator`，遵循原项目的 Apache-2.0 许可。原项目及其内容归原作者所有。许可证全文见 [LICENSE](LICENSE)，归属与修改声明见 [NOTICE](NOTICE)。
 >
 > 与上游相比，本分支在 Orchestrator 阶段保留 DSH 原生的 Think / 思考行，因此可以展开查看完整思考并使用 DSH 内置的「思考过程翻译」；回复与工具调用行仍由阶段卡片承载。其余功能与上游一致。
 

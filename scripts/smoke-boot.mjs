@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity updated). See NOTICE.
 // Boot-smoke: mount the freshly built plugin into a scratch dsh profile
 // (bundle patch + packed tarball) and boot it with the real dsh CLI.
 //

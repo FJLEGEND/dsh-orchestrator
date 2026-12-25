@@ -1,0 +1,36 @@
+@fjlegend/dsh-orchestrator
+
+Original project: dsh-orchestrator (https://github.com/fan56/dsh-orchestrator), v1.15.0.
+Original project Copyright (c) fliu56 and the dsh-orchestrator contributors.
+This fork's modifications Copyright (c) FJLEGEND and contributors.
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+The upstream project did not ship a NOTICE file; this NOTICE is added by the fork
+maintainer to document attribution and changes.
+
+Modifications made by FJLEGEND relative to upstream v1.15.0:
+
+- Renamed the package from @aiwayds/dsh-orchestrator to @fjlegend/dsh-orchestrator
+  and updated package metadata, repository links, documentation and tests.
+  Client bundle id / ROW_KEY, OpenTUI PLUGIN_ID, host plugin id / definitionId,
+  self-update package name and API paths that contain the package name were
+  updated for the new identity; the Loader row id, route paths and session
+  record names remain `dsh-orchestrator` for compatibility with existing
+  profiles and sessions.
+- client/index.js: mutePhaseReplies() no longer mutes native reasoning rows
+  (data-chat-group-part="reasoning") and no longer hides data-step-process
+  groups that contain a reasoning row; DOCK_CSS no longer hides reasoning
+  rows. Native response and tool-call rows remain muted. This keeps DSH's
+  native Think rows, full reasoning and built-in reasoning translation
+  available inside Orchestrator phases.
+- src/test/client.test.ts: updated mute-related assertions and added cases
+  for reasoning rows and mixed/step-only groups.
+- README.md, README.zh-CN.md, detail/DETAIL.md, detail/DETAIL.zh-CN.md,
+  docs/configuration.md, docs/configuration.zh-CN.md, docs/ci-release.md,
+  LOCAL-PATCH.md, scripts/smoke-boot.mjs, scripts/smoke-web-ui.mjs and
+  .github/workflows/release.yml: updated for the new package identity,
+  attribution and fork instructions.
+- package.json: package identity, repository metadata and contributors updated.
+
+A fuller description is in LOCAL-PATCH.md. Modified source files carry a
+per-file notice pointing back to this NOTICE.

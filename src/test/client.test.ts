@@ -1,4 +1,6 @@
 /**
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (assertions updated; native reasoning visibility cases added). See NOTICE.
+ *
  * The browser half (client/index.js) is a plain module-loader artifact, not a
  * TS module: this test evaluates it with a fake `window` and fake React, then pins the contract the Plugins page dispatches on (slot name and
  * key), the dictionaries it registers, and the pure draft/validation/ops

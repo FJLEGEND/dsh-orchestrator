@@ -1,4 +1,6 @@
 /**
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (self-update package name/URL updated). See NOTICE.
+ *
  * Host-side exact `/api` route behind the settings page's version chip: one
  * `check` action compares the installed version against npmjs `latest`, one
  * `run` action upgrades this package's pin inside the profile directory with

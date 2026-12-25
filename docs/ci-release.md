@@ -1,5 +1,7 @@
 # CI and release
 
+> Fork note: modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (repository guard and package name updated). See [NOTICE](../NOTICE).
+
 Both pipelines live in `.github/workflows/` and run on `ubuntu-latest` with Node 24 (`^24.22.3 || >=26.13.1`) and pnpm 10.
 
 ## CI — [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)

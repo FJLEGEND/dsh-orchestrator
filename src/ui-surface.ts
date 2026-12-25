@@ -1,6 +1,8 @@
 /**
  * Optional Tier-A declarative UI integration for `ctx.uiSurface` (ADR-0015).
  *
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity renamed). See NOTICE.
+ *
  * Zero runtime dependencies: uses structural typing only so headless, web,
  * Feishu, and `dsh-tui-pi` hosts remain completely unaffected. When
  * `ctx.uiSurface` is absent, `mountOrchestratorUiSurface()` degrades cleanly

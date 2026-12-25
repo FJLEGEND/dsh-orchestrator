@@ -1,3 +1,4 @@
+# Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (repository guard and package name updated). See NOTICE.
 # Release: publish to npm + create the GitHub Release when a v* tag is pushed.
 #
 # Adapted from fan56/dsh-model-sync's hardened release template (gate + real

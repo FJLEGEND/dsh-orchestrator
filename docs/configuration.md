@@ -1,5 +1,7 @@
 # Configuration and commands
 
+> Fork note: modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package name updated). See [NOTICE](../NOTICE).
+
 Every setting, the YAML form, the optional decision layer and telemetry, notes and development. For the quick tour, see the [README](../README.md).
 
 ## Commands

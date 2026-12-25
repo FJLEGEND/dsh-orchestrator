@@ -2,6 +2,8 @@
 
 这是基于 [`fan56/dsh-orchestrator`](https://github.com/fan56/dsh-orchestrator) `v1.15.0` 的独立 fork（Apache-2.0）。本仓库使用独立包名 **`@fjlegend/dsh-orchestrator`**，由 FJLEGEND 维护。
 
+合规声明：许可证全文见 [LICENSE](LICENSE)；版权归属与修改摘要见 [NOTICE](NOTICE)。对上游文件的修改均带有修改声明，源码文件顶部注释指向 NOTICE。
+
 ## 本 fork 改了什么
 
 除包身份外，唯一的功能改动是：**Orchestrator 阶段保留 DSH 原生 Think / 思考行**。

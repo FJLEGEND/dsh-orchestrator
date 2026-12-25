@@ -1,6 +1,8 @@
 /**
  * dsh-orchestrator, browser half.
  *
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity renamed; native reasoning rows kept visible). See NOTICE.
+ *
  * Registers the row's configuration page on the Web/Desktop Plugins page
  * (`plugins.row.config`, keyed `<package>#<row>`), so planner/executor routes
  * and the loop limits are editable without the `/orchestrator config` wizard.

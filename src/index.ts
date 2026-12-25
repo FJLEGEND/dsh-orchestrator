@@ -1,6 +1,8 @@
 /**
  * dsh-orchestrator — loop-layer role switching (wayfinder tickets 003 / 004 v2 / 009).
  *
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity renamed). See NOTICE.
+ *
  * A `orchestrator/role` log event + session projection records the current
  * role (planner | executor | inactive). The plugin switches the role at the
  * step boundary (`agent/pre-step`), enforces the planner's capability rule at

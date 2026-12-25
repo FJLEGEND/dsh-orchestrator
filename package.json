@@ -51,6 +51,8 @@
     "README.md",
     "README.zh-CN.md",
     "LOCAL-PATCH.md",
+    "LICENSE",
+    "NOTICE",
     "icon.svg"
   ],
   "scripts": {

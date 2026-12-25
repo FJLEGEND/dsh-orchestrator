@@ -1,6 +1,8 @@
 /**
  * Tier-B OpenTUI Slot plugin entry for `@fjlegend/dsh-orchestrator` (ADR-0015).
  *
+ * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (package identity renamed). See NOTICE.
+ *
  * Pure zero-build ESM using `@opentui/solid`'s runtime reconciler primitives
  * (`createElement`, `setProp`, `insert`) injected as host singletons by
  * `@opentui/core/runtime-plugin`. No JSX transpilation or Solid build step is

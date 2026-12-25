@@ -1,5 +1,7 @@
 # 配置与命令
 
+> Fork 说明：本文件由 FJLEGEND 为 @fjlegend/dsh-orchestrator 分支修改（更新包名）。见 [NOTICE](../NOTICE)。
+
 全部配置项、YAML 写法、可选的决策层与埋点、注意事项与开发说明。快速上手见 [README](../README.zh-CN.md)。
 
 ## 命令一览
