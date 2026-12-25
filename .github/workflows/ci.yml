@@ -1,5 +1,5 @@
 # CI: build, typecheck, test, and a real-host boot smoke on every push to
-# master and every pull request.
+# main/master and every pull request.
 #
 # Adapted from fan56/dsh-model-sync's battle-tested template (dsh closure
 # install, link-dsh-closure, boot smoke) — see the workflow history there for
@@ -11,7 +11,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [main, master]
   pull_request:
 
 permissions:

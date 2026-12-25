@@ -41,6 +41,11 @@ Modifications made by FJLEGEND relative to upstream v1.16.0:
   LOCAL-PATCH.md, scripts/smoke-boot.mjs, scripts/smoke-web-ui.mjs and
   .github/workflows/release.yml: updated for the new package identity,
   attribution and fork instructions.
+- .github/workflows/release.yml, .github/workflows/ci.yml, .npmrc,
+  package.json and pnpm-lock.yaml: fail-closed npm publish guard (opt-in via
+  FJLEGEND_PUBLISH_NPM), CI on main/master, and reproducible rc.4 dev
+  dependencies via auto-install-peers.
+- docs/fork-upstream-merge.md: upstream merge runbook for this fork.
 - package.json: package identity, repository metadata and contributors updated.
 
 A fuller description is in LOCAL-PATCH.md. Modified source files carry a

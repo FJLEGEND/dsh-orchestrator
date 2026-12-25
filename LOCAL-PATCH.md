@@ -60,6 +60,14 @@ pnpm build
 pnpm test
 ```
 
+`devDependencies` 已固定 5 个源码引用的 `@deepseek-ai/*@0.3.0-rc.4` 包（`dsh-client-connection`、`dsh-goal`、`dsh-skill`、`dsh-user-questions`、`dsh-working-directory`），`.npmrc` 开启 `auto-install-peers=true` 让传递依赖进入 `pnpm-lock.yaml`，因此 `pnpm install --frozen-lockfile` 与 `pnpm run build` 可重复执行，不需要手工往 `node_modules` 补链接。运行时仍由 `scripts/link-dsh-closure.mjs` 统一指向宿主 DSH 的单一闭包。
+
+## 合并上游新版本
+
+见 [docs/fork-upstream-merge.md](docs/fork-upstream-merge.md)：包含拉取上游的直连/API 备用方案、冲突解决顺序、基线升级清单、验证基线与打标规则。
+
+仓库发布工作流 `.github/workflows/release.yml` 已改为 fail-closed（需显式设置仓库变量 `FJLEGEND_PUBLISH_NPM=true` 才会发布 npm）；CI 工作流覆盖 `main` 与 `master` 分支。本 fork 只使用 `fjlegend-*` 标签，不推 `v*` 标签。
+
 安装到 DSH（本机 desktop profile 已配置）：
 
 ```powershell

@@ -1,5 +1,7 @@
-# Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (repository guard and package name updated). See NOTICE.
+# Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (fail-closed publish guard and package name updated). See NOTICE.
 # Release: publish to npm + create the GitHub Release when a v* tag is pushed.
+# This fork is local/link-only by default; publishing requires explicitly
+# setting the repository variable FJLEGEND_PUBLISH_NPM=true.
 #
 # Adapted from fan56/dsh-model-sync's hardened release template (gate + real
 # boot smoke before publish, idempotent publish, npm-view landing check,
@@ -18,9 +20,12 @@ permissions:
 jobs:
   publish:
     name: Gate, Smoke & Publish
-    # Only the upstream repo publishes; forks skip this job (and the release
-    # job below is skipped with it via needs).
-    if: github.repository == 'FJLEGEND/dsh-orchestrator'
+    # Fail-closed for this fork: the earlier upstream guard compared
+    # github.repository to FJLEGEND/dsh-orchestrator, which MATCHES this fork
+    # after the rename, so pushing any v* tag could trigger an npm publish.
+    # Publishing is now opt-in via a repository variable; the release job
+    # below is skipped with it via needs.
+    if: github.repository == 'FJLEGEND/dsh-orchestrator' && vars.FJLEGEND_PUBLISH_NPM == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
