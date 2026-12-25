@@ -217,6 +217,8 @@ window.__ModuleLoader__.load({
         scopeBack: '切回全局',
         versionLatest: '已是最新',
         versionUpdate: '有新版本 {latest}',
+        upstreamLabel: '原包',
+        upstreamLatest: '已是最新',
         upgrade: '升级',
         upgrading: '升级中…',
         upgradeConfirm: '升级到 {version}？升级后需重启应用才能生效。',
@@ -560,6 +562,8 @@ window.__ModuleLoader__.load({
         scopeBack: 'Back to global',
         versionLatest: 'up to date',
         versionUpdate: 'new version {latest}',
+        upstreamLabel: 'upstream',
+        upstreamLatest: 'up to date',
         upgrade: 'Upgrade',
         upgrading: 'Upgrading…',
         upgradeConfirm: 'Upgrade to {version}? The app must be restarted after the upgrade to load it.',
@@ -1608,6 +1612,24 @@ window.__ModuleLoader__.load({
       return { state: 'update', text: `v${reply.current} → v${reply.latest}`, button: true, latest: reply.latest }
     }
 
+    /**
+     * The original (upstream) package's chip from the same check reply. It is
+     * independent from our own chip: a fork that is not published to npm yet
+     * has no own version chip, but still shows whether upstream released
+     * something newer than the baseline this fork is built on.
+     */
+    function upstreamChipOf(reply, t) {
+      if (typeof t !== 'function') t = (key) => key
+      const upstream = reply !== null && typeof reply === 'object' ? reply.upstream : null
+      if (upstream === null || typeof upstream !== 'object') return null
+      if (typeof upstream.baseline !== 'string' || upstream.baseline === '') return null
+      if (typeof upstream.latest !== 'string' || upstream.latest === '') return null
+      if (upstream.updateAvailable === true) {
+        return { state: 'update', text: `${t('upstreamLabel')} v${upstream.baseline} → v${upstream.latest}`, latest: upstream.latest }
+      }
+      return { state: 'current', text: `${t('upstreamLabel')} v${upstream.baseline} · ${t('upstreamLatest')}` }
+    }
+
     /** Soonest reset countdown across the windows, as `2h 15m` / `3d`; '' when none discloses one. */
     function quotaResetIn(windows, now = Date.now()) {
       let soonest
@@ -1907,6 +1929,7 @@ window.__ModuleLoader__.load({
         fontWeight: 600,
       },
       tabRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' },
+      chipGroup: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' },
       chipIdle: {
         fontSize: '12px',
         color: 'var(--orc-cfg-ink-2, var(--dsw-alias-label-secondary))',
@@ -3771,6 +3794,7 @@ window.__ModuleLoader__.load({
         ),
       )
       const upgradeChip = upgradeChipOf(upgrade.reply, t)
+      const upstreamChip = upstreamChipOf(upgrade.reply, t)
       // A tab of the segmented tab bar (03-ia-design-spec-v2 §2.2): roving
       // tabindex, aria-selected, ids literal-concatenated from the tab key —
       // the two host paths never render on the same page, so ids cannot repeat.
@@ -3836,37 +3860,50 @@ window.__ModuleLoader__.load({
             tabButton('decision', 'tabDecision'),
             tabButton('tools', 'tabTools'),
           ),
-          // Top-right version chip. Hidden while the check is pending/failed
+          // Top-right version chips. Hidden while the check is pending/failed
           // (an old host has no upgrade route yet — silence, not an error);
           // grey when current; amber with an Upgrade button when a newer
-          // npmjs release exists; green/red result chips after a run.
-          upgrade.phase === 'done' && upgrade.upgradedTo !== undefined
-            ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip', 'data-chip-state': 'done' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
-            : upgrade.phase === 'failed'
-              ? h('span', { style: S.chipFailed, 'data-role': 'version-chip', 'data-chip-state': 'failed' },
-                t('upgradeFailed'),
-                h('button', {
-                  type: 'button',
-                  style: S.button,
-                  'data-action': 'upgrade-retry',
-                  onClick: retryUpgrade,
-                }, t('retry')),
-              )
-              : upgrade.phase === 'running'
-                ? h('span', { style: S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': 'running' }, t('upgrading'))
-                : upgradeChip !== null
-                  ? h('span', { style: upgradeChip.button ? S.chipUpdate : S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': upgradeChip.state },
-                    upgradeChip.text,
-                    upgradeChip.button
-                      ? h('button', {
-                        type: 'button',
-                        style: S.primary,
-                        'data-action': 'upgrade-run',
-                        onClick: openUpgradeAsk,
-                      }, t('upgrade'))
-                      : null,
-                  )
-                  : null,
+          // npmjs release exists; green/red result chips after a run. The
+          // upstream chip uses the same check reply and stays visible even
+          // when our own package has no npm release yet.
+          h('span', { style: S.chipGroup, 'data-version-chips': '' },
+            upgrade.phase === 'done' && upgrade.upgradedTo !== undefined
+              ? h('span', { style: S.chipUpgraded, 'data-role': 'version-chip', 'data-chip-state': 'done' }, t('versionUpgraded', { version: upgrade.upgradedTo }))
+              : upgrade.phase === 'failed'
+                ? h('span', { style: S.chipFailed, 'data-role': 'version-chip', 'data-chip-state': 'failed' },
+                  t('upgradeFailed'),
+                  h('button', {
+                    type: 'button',
+                    style: S.button,
+                    'data-action': 'upgrade-retry',
+                    onClick: retryUpgrade,
+                  }, t('retry')),
+                )
+                : upgrade.phase === 'running'
+                  ? h('span', { style: S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': 'running' }, t('upgrading'))
+                  : upgradeChip !== null
+                    ? h('span', { style: upgradeChip.button ? S.chipUpdate : S.chipIdle, 'data-role': 'version-chip', 'data-chip-state': upgradeChip.state },
+                      upgradeChip.text,
+                      upgradeChip.button
+                        ? h('button', {
+                          type: 'button',
+                          style: S.primary,
+                          'data-action': 'upgrade-run',
+                          onClick: openUpgradeAsk,
+                        }, t('upgrade'))
+                        : null,
+                    )
+                    : null,
+            upstreamChip === null
+              ? null
+              : h('span', {
+                style: upstreamChip.state === 'update' ? S.chipUpdate : S.chipIdle,
+                'data-role': 'upstream-chip',
+                'data-chip-state': upstreamChip.state,
+                'data-upstream-latest': upstreamChip.latest ?? '',
+                title: upstreamChip.state === 'update' ? `${t('upstreamLabel')} v${upstreamChip.latest}` : undefined,
+              }, upstreamChip.text),
+          ),
         ),
         // The notice bar (03-ia-design-spec-v2 §6.6): the only failure surface
         // for a write that was sent and refused/threw. Full row under the tab
@@ -7394,7 +7431,7 @@ body[data-ds-dark-theme] .dsh-orc-cfg{
         trailingTokenOf, boundedEditDistance, matchToolCandidates, applyToolPick,
         selectionProviderOf, catalogStoreOf: () => catalogStore,
         OrchestratorToggle, toggleTargetOf, comboOptionsOf, COMBO_NAME_RE, FormBody, RoleSection,
-        DECISION_BACKENDS, DECISION_KEYS, isNewerVersion, upgradeChipOf, UPGRADE_RPC_METHOD,
+        DECISION_BACKENDS, DECISION_KEYS, isNewerVersion, upgradeChipOf, upstreamChipOf, UPGRADE_RPC_METHOD,
         createQuotaStore, formatQuota, quotaLevelOf, quotaResetIn, QuotaChip, dockGaugeIcon, OrchestratorDock, QUOTA_API_PATH, quotaStoreOf: () => quotaStore,
       },
     }

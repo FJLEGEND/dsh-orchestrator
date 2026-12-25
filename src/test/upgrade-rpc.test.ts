@@ -21,6 +21,8 @@ import {
   registerUpgradeRpc,
   resolvePnpmCommand,
   installedVersionOf,
+  UPSTREAM_BASELINE_VERSION,
+  UPSTREAM_PACKAGE_NAME,
   type SpawnedProcess,
 } from '../upgrade-rpc.js'
 
@@ -243,6 +245,72 @@ describe('upgrade-rpc: check', () => {
       fetch: (async () => new Response('<html>not json</html>', { status: 200, headers: { 'content-type': 'text/html' } })) as unknown as typeof fetch,
     }))
     assert.equal((await (await post(handler, envelope({ action: 'check' }))).json() as { result: { error: { code: string } } }).result.error.code, 'upstream_error')
+  })
+
+  it('reports a newer original-package release independently from our own package', async () => {
+    const urls: string[] = []
+    const fetchImpl = (async (url: string) => {
+      urls.push(url)
+      if (url.includes('@aiwayds')) return jsonReply({ latest: '99.0.0' })
+      return jsonReply({ latest: UPSTREAM_BASELINE_VERSION })
+    }) as unknown as typeof fetch
+    const handler = registeredHandler(service(ctxOf(undefined), { fetch: fetchImpl }))
+    const json = await (await post(handler, envelope({ action: 'check' }))).json() as {
+      result: { ok: boolean, value: { current: string, latest: string, updateAvailable: boolean, upstream?: { name: string, baseline: string, latest: string, updateAvailable: boolean } } }
+    }
+    assert.equal(json.result.ok, true)
+    assert.equal(urls.length, 2, 'both our own dist-tags and the upstream dist-tags are checked')
+    assert.deepEqual(json.result.value.upstream, {
+      name: UPSTREAM_PACKAGE_NAME,
+      baseline: UPSTREAM_BASELINE_VERSION,
+      latest: '99.0.0',
+      updateAvailable: true,
+    })
+    assert.equal(json.result.value.updateAvailable, false, 'our own package is still current')
+  })
+
+  it('reports the original package as current when its latest equals our baseline', async () => {
+    const fetchImpl = (async (url: string) => jsonReply({
+      latest: url.includes('@aiwayds') ? UPSTREAM_BASELINE_VERSION : UPSTREAM_BASELINE_VERSION,
+    })) as unknown as typeof fetch
+    const handler = registeredHandler(service(ctxOf(undefined), { fetch: fetchImpl }))
+    const json = await (await post(handler, envelope({ action: 'check' }))).json() as {
+      result: { ok: boolean, value: { upstream?: { latest: string, updateAvailable: boolean } } }
+    }
+    assert.equal(json.result.ok, true)
+    assert.equal(json.result.value.upstream?.latest, UPSTREAM_BASELINE_VERSION)
+    assert.equal(json.result.value.upstream?.updateAvailable, false)
+  })
+
+  it('keeps the upstream status when our own package is not published on npm yet', async () => {
+    const fetchImpl = (async (url: string) => {
+      if (url.includes('@aiwayds')) return jsonReply({ latest: '99.0.0' })
+      return new Response('not found', { status: 404 })
+    }) as unknown as typeof fetch
+    const handler = registeredHandler(service(ctxOf(undefined), { fetch: fetchImpl }))
+    const json = await (await post(handler, envelope({ action: 'check' }))).json() as {
+      result: { ok: boolean, value: { current: string, latest: string, updateAvailable: boolean, upstream?: { latest: string, updateAvailable: boolean } } }
+    }
+    assert.equal(json.result.ok, true, 'own 404 must not hide the upstream status')
+    assert.equal(json.result.value.latest, '')
+    assert.equal(json.result.value.updateAvailable, false)
+    assert.equal(json.result.value.upstream?.latest, '99.0.0')
+    assert.equal(json.result.value.upstream?.updateAvailable, true)
+  })
+
+  it('keeps our own status when only the upstream lookup fails', async () => {
+    const fetchImpl = (async (url: string) => {
+      if (url.includes('@aiwayds')) return new Response('upstream down', { status: 503 })
+      return jsonReply({ latest: '99.0.0' })
+    }) as unknown as typeof fetch
+    const handler = registeredHandler(service(ctxOf(undefined), { fetch: fetchImpl }))
+    const json = await (await post(handler, envelope({ action: 'check' }))).json() as {
+      result: { ok: boolean, value: { latest: string, updateAvailable: boolean, upstream?: unknown } }
+    }
+    assert.equal(json.result.ok, true)
+    assert.equal(json.result.value.latest, '99.0.0')
+    assert.equal(json.result.value.updateAvailable, true)
+    assert.equal(json.result.value.upstream, undefined, 'a failed upstream check is omitted instead of failing our own')
   })
 })
 

@@ -23,8 +23,13 @@ Modifications made by FJLEGEND relative to upstream v1.15.0:
   rows. Native response and tool-call rows remain muted. This keeps DSH's
   native Think rows, full reasoning and built-in reasoning translation
   available inside Orchestrator phases.
+- src/upgrade-rpc.ts and client/index.js: the settings-page check now also
+  queries npm dist-tags for the original @aiwayds/dsh-orchestrator package
+  and compares its latest release with UPSTREAM_BASELINE_VERSION, showing an
+  "upstream" update chip independently of this fork's own (unpublished) npm
+  status. This is a read-only check; it never installs or changes anything.
 - src/test/client.test.ts: updated mute-related assertions and added cases
-  for reasoning rows and mixed/step-only groups.
+  for reasoning rows, mixed/step-only groups and the upstream update chip.
 - README.md, README.zh-CN.md, detail/DETAIL.md, detail/DETAIL.zh-CN.md,
   docs/configuration.md, docs/configuration.zh-CN.md, docs/ci-release.md,
   LOCAL-PATCH.md, scripts/smoke-boot.mjs, scripts/smoke-web-ui.mjs and

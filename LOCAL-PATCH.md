@@ -6,7 +6,12 @@
 
 ## 本 fork 改了什么
 
-除包身份外，唯一的功能改动是：**Orchestrator 阶段保留 DSH 原生 Think / 思考行**。
+除包身份外，本 fork 有两项功能改动：
+
+1. **Orchestrator 阶段保留 DSH 原生 Think / 思考行**（让完整思考与 DSH 内置翻译可用）。
+2. **自动检查原包更新**：插件设置页打开时会自动请求 npm 上原包 `@aiwayds/dsh-orchestrator` 的 `latest`，与 fork 基线 `UPSTREAM_BASELINE_VERSION`（当前 `1.15.0`）比较，在设置页头部显示「原包 v1.15.0 · 已是最新」或「原包 v1.15.0 → vX.Y.Z」徽标。它和本包自己的更新检查共用 `upgrade-rpc` 的一次 `check` 请求（`upstream` 字段），只读查询 npm registry，不会自动安装或修改任何东西。
+
+### 原生思考显示的实现位置
 
 - `client/index.js` `mutePhaseReplies()`：
   - 不再标记 `data-chat-group-part="reasoning"` 的 `assistant-step` 行；
@@ -14,6 +19,7 @@
   - `[data-step-process]` 分组只有在**不包含 reasoning 行**时才隐藏；含 reasoning 行的分组保持可见，否则会连带把原生 Think 行藏掉。
 - `client/index.js` `DOCK_CSS`：隐藏规则去掉 `[data-orchestrator-muted][data-chat-group-part="reasoning"]`，保留 response、tool-call、step-process 三项。
 - `src/test/client.test.ts`：更新静音相关断言，新增「含 reasoning 的混合分组保持可见、仅含工具的分组仍隐藏」等用例。
+- `src/upgrade-rpc.ts` / `client/index.js`：`check` 增加 `upstream: { name, baseline, latest, updateAvailable }`（`UPSTREAM_PACKAGE_NAME = '@aiwayds/dsh-orchestrator'`、`UPSTREAM_BASELINE_VERSION = '1.15.0'`）；原包查询与本包查询互相独立，本包未发布 npm 时仍能显示原包状态，原包查询失败时只是隐藏原包徽标、不影响本包检查。`src/test/upgrade-rpc.test.ts` 与 `src/test/client.test.ts` 已补相应用例。
 - 包身份改为 `@fjlegend/dsh-orchestrator`：`package.json`、`cordis.patch.yml`、客户端 bundle id / `ROW_KEY`、OpenTUI `PLUGIN_ID`、Host 的 `ORCHESTRATOR_PLUGIN_ID` / `definitionId`、自更新包名、脚本与文档。
 
 ### 为兼容已有会话/配置而保留的内部标识
@@ -26,8 +32,9 @@
 
 - `node --check client/index.js` 通过。
 - `tsc --noEmit -p tsconfig.json` 通过。
-- `node --test lib/test/client.test.js`：301/301 通过（重命名为 `@fjlegend/dsh-orchestrator` 后复跑）。
-- 全量 `node --test "lib/test/*.test.js"`：810 项中 803 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关（重命名后复跑结果一致）。
+- `node --test lib/test/client.test.js`：306/306 通过（含原包更新徽标用例）。
+- `node --test lib/test/upgrade-rpc.test.js`：29/29 通过（含原包更新与独立失败隔离用例）。
+- 全量 `node --test "lib/test/*.test.js"`：819 项中 812 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关。
 
 ## 构建与测试
 
@@ -79,3 +86,4 @@ D:\RuanJian\dsh\resources\runtime\cli\bin\dsh.cmd plugin --profile desktop add '
 
 - Executor 设为 `low` 时命令网关返回的 reasoning 文本是 `" "`，这是模型/网关输出，与本补丁无关；如需 Executor 可读思考，请调高其 reasoning effort 或换模型。
 - 合并上游新版本时在 fork 内 rebase/merge，并重新验证本补丁与包名引用。
+- 合并上游新版本后，把 `src/upgrade-rpc.ts` 里的 `UPSTREAM_BASELINE_VERSION` 改成新基线，设置页才能正确显示「已是最新」。

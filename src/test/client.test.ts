@@ -149,6 +149,7 @@ interface Mod {
     DECISION_KEYS: readonly string[]
     isNewerVersion?: (candidate: string, installed: string) => boolean
     upgradeChipOf?: (reply: unknown, t?: Translate) => { state: string, text: string, button: boolean, latest?: string } | null
+    upstreamChipOf?: (reply: unknown, t?: Translate) => { state: string, text: string, latest?: string } | null
     UPGRADE_RPC_METHOD?: string
     TOOL_CATALOG_RPC_METHOD?: string
     TOOL_CATALOG_TTL_MS?: number
@@ -1503,6 +1504,61 @@ describe('named combination editing in the config page and model-menu select', (
       assert.equal(__test.upgradeChipOf!('nope'), null)
       assert.equal(__test.upgradeChipOf!({ current: '0.7.2', updateAvailable: true }, (key) => key), null, 'missing latest hides the chip')
       assert.equal(__test.upgradeChipOf!({ latest: '0.7.3', updateAvailable: true }, (key) => key), null, 'missing current hides the chip')
+    })
+
+    it('upstreamChipOf reports the original package as current relative to our baseline', () => {
+      const chip = __test.upstreamChipOf!({
+        current: '1.15.0', latest: '', updateAvailable: false,
+        upstream: { baseline: '1.15.0', latest: '1.15.0', updateAvailable: false },
+      }, (key) => key)
+      assert.deepEqual(chip, { state: 'current', text: 'upstreamLabel v1.15.0 · upstreamLatest' })
+    })
+
+    it('upstreamChipOf shows the newer original-package release', () => {
+      const chip = __test.upstreamChipOf!({
+        current: '1.15.0', latest: '', updateAvailable: false,
+        upstream: { baseline: '1.15.0', latest: '1.16.0', updateAvailable: true },
+      }, (key) => key)
+      assert.equal(chip?.state, 'update')
+      assert.equal(chip?.latest, '1.16.0')
+      assert.equal(chip?.text, 'upstreamLabel v1.15.0 → v1.16.0')
+    })
+
+    it('upstreamChipOf hides on missing or malformed upstream data', () => {
+      assert.equal(__test.upstreamChipOf!(null, (key) => key), null)
+      assert.equal(__test.upstreamChipOf!({ current: '1.15.0', latest: '1.15.0', updateAvailable: false }, (key) => key), null)
+      assert.equal(__test.upstreamChipOf!({ upstream: { baseline: '1.15.0', updateAvailable: true } }, (key) => key), null)
+      assert.equal(__test.upstreamChipOf!({ upstream: { latest: '1.16.0', updateAvailable: true } }, (key) => key), null)
+    })
+
+    it('renders the upstream update chip even when our own package has no npm release yet', async () => {
+      const { ctx, upgradeCalls } = fakeContext({
+        upgradeResult: {
+          ok: true,
+          value: {
+            current: '1.15.0', latest: '', updateAvailable: false,
+            upstream: { name: '@aiwayds/dsh-orchestrator', baseline: '1.15.0', latest: '1.16.0', updateAvailable: true },
+          },
+        },
+      })
+      mod.apply(ctx)
+      const { render, byProp } = renderPage({})
+      render()
+      await flush()
+      assert.equal(upgradeCalls.length, 1, 'one automatic check also carries the upstream status')
+      const page = render()
+      assert.equal(byProp(page, 'data-role').find(p => p['data-role'] === 'version-chip'), undefined, 'our own chip stays hidden without a published version')
+      const chip = byProp(page, 'data-role').find(p => p['data-role'] === 'upstream-chip')
+      assert.ok(chip, 'the upstream chip renders from the same check reply')
+      assert.equal(chip!['data-chip-state'], 'update')
+      assert.equal(chip!['data-upstream-latest'], '1.16.0')
+    })
+
+    it('ships upstream chip labels in both locales', () => {
+      for (const key of ['upstreamLabel', 'upstreamLatest']) {
+        assert.ok(__test.dictionaries.zh?.[key], `missing zh key ${key}`)
+        assert.ok(__test.dictionaries.en?.[key], `missing en key ${key}`)
+      }
     })
 
     it('renders the current chip after a successful mount check, with no upgrade button', async () => {

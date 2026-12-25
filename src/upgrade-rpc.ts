@@ -1,11 +1,13 @@
 /**
  * Modified by FJLEGEND for the @fjlegend/dsh-orchestrator fork (self-update package name/URL updated). See NOTICE.
  *
- * Host-side exact `/api` route behind the settings page's version chip: one
- * `check` action compares the installed version against npmjs `latest`, one
- * `run` action upgrades this package's pin inside the profile directory with
- * pnpm. Mirrors quota-rpc's envelope handling and always answers a structured
- * envelope, never a thrown exception.
+ * Host-side exact `/api` route behind the settings page's version chips: one
+ * `check` action compares the installed version against npmjs `latest` AND
+ * looks up the original upstream package this fork tracks (`@aiwayds/dsh-orchestrator`)
+ * against our embedded upstream baseline, one `run` action upgrades this
+ * package's pin inside the profile directory with pnpm. Mirrors quota-rpc's
+ * envelope handling and always answers a structured envelope, never a thrown
+ * exception.
  *
  * The registry is pinned to registry.npmjs.org on purpose: mirrors (npmmirror)
  * lag hours behind, so "is there an update" must be answered from the source
@@ -37,6 +39,12 @@ const METHOD = UPGRADE_API_PATH.slice('/api/'.length)
 const PACKAGE_NAME = '@fjlegend/dsh-orchestrator'
 /** dist-tags is a tiny stable document; the full packument is megabytes. */
 const DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@fjlegend%2fdsh-orchestrator/dist-tags'
+/** The original upstream package this fork tracks for update notices. */
+export const UPSTREAM_PACKAGE_NAME = '@aiwayds/dsh-orchestrator'
+/** The upstream release our fork currently incorporates. Bump this when merging a newer upstream release. */
+export const UPSTREAM_BASELINE_VERSION = '1.15.0'
+/** dist-tags of the original package — tiny and cache-friendly like our own. */
+const UPSTREAM_DIST_TAGS_URL = 'https://registry.npmjs.org/-/package/@aiwayds%2fdsh-orchestrator/dist-tags'
 const CHECK_TIMEOUT_MS = 8000
 const RUN_TIMEOUT_MS = 10 * 60 * 1000
 /** The node_modules layout this profile's tree was installed with; a mismatch refuses the run. */
@@ -46,11 +54,26 @@ const TARGET_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
 const FALLBACK_PNPM_PATH = '/opt/homebrew/bin/pnpm'
 const STDERR_TAIL_CHARS = 400
 
-/** What `check` answers: the installed version, npmjs latest, and the comparison. */
+/** What `check` reports about the original upstream package. */
+export interface UpstreamCheckReply {
+  name: string
+  baseline: string
+  latest: string
+  updateAvailable: boolean
+}
+
+/**
+ * What `check` answers: our installed version, our npmjs latest, and the
+ * comparison. `latest` is empty when our own name has no npm release yet (a
+ * local-only link); `upstream` is present only when the upstream lookup
+ * succeeded. Both lookups are independent so a fork that is not published to
+ * npm can still receive upstream update notices.
+ */
 export interface UpgradeCheckReply {
   current: string
   latest: string
   updateAvailable: boolean
+  upstream?: UpstreamCheckReply
 }
 
 /** What `run` answers after a successful upgrade. */
@@ -164,15 +187,54 @@ export class UpgradeService {
     private readonly options: { checkTimeoutMs?: number; runTimeoutMs?: number } = {},
   ) {}
 
-  /** Compare the installed version with npmjs `latest`. Throws on network failure. */
+  /**
+   * Compare the installed version with npmjs `latest`, and independently look
+   * up the original upstream package's latest dist-tag. Throws only when both
+   * lookups fail (or the installed version is unreadable): a 404 for our
+   * unpublished fork name still returns the upstream status, and a failed
+   * upstream lookup leaves our own status intact.
+   */
   async check(): Promise<UpgradeCheckReply> {
     const current = installedVersionOf(this.moduleUrl)
     if (current === '') throw new UpgradeRpcError('io_error', 'cannot read the installed package version')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.options.checkTimeoutMs ?? CHECK_TIMEOUT_MS)
+    let results: [PromiseSettledResult<string>, PromiseSettledResult<string>]
+    try {
+      results = await Promise.allSettled([
+        this.latestOf(DIST_TAGS_URL, controller.signal),
+        this.latestOf(UPSTREAM_DIST_TAGS_URL, controller.signal),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    const [own, upstreamLookup] = results
+    const upstream: UpstreamCheckReply | undefined = upstreamLookup.status === 'fulfilled'
+      ? {
+          name: UPSTREAM_PACKAGE_NAME,
+          baseline: UPSTREAM_BASELINE_VERSION,
+          latest: upstreamLookup.value,
+          updateAvailable: isNewerVersion(upstreamLookup.value, UPSTREAM_BASELINE_VERSION),
+        }
+      : undefined
+    if (own.status === 'rejected') {
+      // Preserve the old failure semantics when nothing could be checked.
+      if (upstream === undefined) throw own.reason
+      return { current, latest: '', updateAvailable: false, upstream }
+    }
+    return {
+      current,
+      latest: own.value,
+      updateAvailable: isNewerVersion(own.value, current),
+      ...(upstream === undefined ? {} : { upstream }),
+    }
+  }
+
+  /** Fetch one package dist-tags document and return its `latest` tag. */
+  private async latestOf(url: string, signal: AbortSignal): Promise<string> {
     let tags: unknown
     try {
-      const response = await this.fetchImpl(DIST_TAGS_URL, { signal: controller.signal, redirect: 'error' })
+      const response = await this.fetchImpl(url, { signal, redirect: 'error' })
       if (!response.ok) throw new UpgradeRpcError('upstream_error', `registry answered ${response.status}`)
       try {
         tags = await response.json()
@@ -182,12 +244,10 @@ export class UpgradeService {
     } catch (error) {
       if (error instanceof UpgradeRpcError) throw error
       throw new UpgradeRpcError('upstream_unavailable', error instanceof Error ? error.message : String(error))
-    } finally {
-      clearTimeout(timer)
     }
     const latest = distTagLatestOf(tags)
     if (latest === '') throw new UpgradeRpcError('upstream_error', 'registry reply has no latest dist-tag')
-    return { current, latest, updateAvailable: isNewerVersion(latest, current) }
+    return latest
   }
 
   /** Guarded upgrade of this package inside the profile directory. */
