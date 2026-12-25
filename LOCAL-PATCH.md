@@ -24,8 +24,8 @@
 
 - `node --check client/index.js` 通过。
 - `tsc --noEmit -p tsconfig.json` 通过。
-- `node --test lib/test/client.test.js`：301/301 通过（重命名前最后一次运行；重命名后见下方最新记录）。
-- 全量 `node --test "lib/test/*.test.js"`：810 项中 803 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关。
+- `node --test lib/test/client.test.js`：301/301 通过（重命名为 `@fjlegend/dsh-orchestrator` 后复跑）。
+- 全量 `node --test "lib/test/*.test.js"`：810 项中 803 通过，4 项为上游在 Windows 下的已知环境失败（`git-inspect` 假定 macOS git 路径、`opentui` ESM URL 处理、`planner-store` 符号链接 EPERM），与改动无关（重命名后复跑结果一致）。
 
 ## 构建与测试
 
